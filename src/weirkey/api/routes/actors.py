@@ -1,9 +1,10 @@
 from fastapi import APIRouter, status
+from sqlalchemy import select
 
 from weirkey import evidence
 from weirkey.api.deps import ActorDep, AdminDep, SessionDep
 from weirkey.auth import issue_token
-from weirkey.errors import InvalidInputError, NotFoundError
+from weirkey.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey.models import Actor, ActorKind
 from weirkey.schemas import ActorCreate, ActorOut, ActorWithToken, TokenOut
 
@@ -12,6 +13,11 @@ router = APIRouter(prefix="/v1/actors", tags=["actors"])
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=ActorWithToken)
 def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> ActorWithToken:
+    if (
+        body.external_id is not None
+        and session.scalars(select(Actor).where(Actor.external_id == body.external_id)).first()
+    ):
+        raise ConflictError(f"an actor with external_id {body.external_id} already exists")
     if body.owner_id is not None:
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
