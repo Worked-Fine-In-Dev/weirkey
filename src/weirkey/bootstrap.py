@@ -18,11 +18,13 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
         return
     digest = hash_token(settings.bootstrap_admin_token.get_secret_value())
     existing = session.scalars(select(ApiToken).where(ApiToken.token_hash == digest)).first()
-    if existing is not None and not existing.revoked:
+    if existing is not None:
+        if existing.revoked:
+            raise RuntimeError(
+                "WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked by a rotation; set a new token"
+            )
         return
     admin = session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
-    if existing is not None and (admin is None or existing.actor_id != admin.id):
-        raise RuntimeError("the bootstrap admin token was issued to a different actor")
     if admin is None:
         admin = Actor(
             kind=ActorKind.HUMAN,
@@ -36,9 +38,6 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     else:
         session.execute(update(ApiToken).where(ApiToken.actor_id == admin.id).values(revoked=True))
         event = "token.rotated"
-    if existing is None:
-        session.add(ApiToken(actor_id=admin.id, token_hash=digest))
-    else:
-        existing.revoked = False
+    session.add(ApiToken(actor_id=admin.id, token_hash=digest))
     evidence.record(session, event, actor_id=admin.id, payload={"name": admin.name})
     session.commit()

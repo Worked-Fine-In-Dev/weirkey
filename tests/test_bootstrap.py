@@ -1,3 +1,4 @@
+import pytest
 from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
@@ -28,12 +29,13 @@ def _with_token(settings: Settings, token: str, name: str = "admin") -> Settings
     )
 
 
-def test_rolling_back_to_old_token_reactivates_it(session: Session, settings: Settings) -> None:
+def test_revoked_bootstrap_token_is_rejected(session: Session, settings: Settings) -> None:
     ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
     ensure_bootstrap_admin(session, _with_token(settings, "wk_two"))
-    ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
-    assert actor_for_token(session, "wk_one") is not None
-    assert actor_for_token(session, "wk_two") is None
+    with pytest.raises(RuntimeError, match="revoked"):
+        ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
+    assert actor_for_token(session, "wk_one") is None
+    assert actor_for_token(session, "wk_two") is not None
 
 
 def test_rotation_ignores_other_admins_with_same_name(session: Session, settings: Settings) -> None:
