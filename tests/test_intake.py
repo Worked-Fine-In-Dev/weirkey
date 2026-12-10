@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text as sa_text
 
 from tests.conftest import ADMIN_TOKEN, auth
 from weirkey.api.app import create_app
@@ -243,3 +244,31 @@ def test_proposal_for_unlisted_system_is_ignored(settings: Settings) -> None:
         assert req["status"] == "submitted"
         reason = _events(client, req["id"])[1]["payload"]["reason"]
         assert reason == "proposal named an unknown system"
+
+
+class _WritesWhileProposing:
+    """Proposes nothing, but first commits from another session, as a concurrent request would."""
+
+    model = "probe"
+
+    def __init__(self) -> None:
+        self.factory: Any = None
+
+    def propose(self, text: str, systems: Any) -> NoProposal:
+        with self.factory() as other:
+            other.execute(sa_text("UPDATE systems SET name = name"))
+            other.commit()
+        return NoProposal("probe", self.model)
+
+
+def test_proposer_runs_without_holding_database_locks(settings: Settings) -> None:
+    probe = _WritesWhileProposing()
+    for client in _client(settings, probe):
+        probe.factory = client.app.state.session_factory  # type: ignore[attr-defined]
+        client.post(
+            "/v1/systems", json={"name": "s", "kind": "kubernetes", "environment": "staging"}
+        )
+        dev = client.post("/v1/actors", json={"kind": "human", "name": "dev"}).json()
+        r = client.post("/v1/requests", json={"text": "anything"}, headers=auth(dev["token"]))
+        assert r.status_code == 201, r.text
+        assert r.json()["status"] == "submitted"

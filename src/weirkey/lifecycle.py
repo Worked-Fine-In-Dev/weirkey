@@ -190,6 +190,9 @@ def _propose(
     candidates = [Candidate(s.id, s.name, s.kind, s.environment) for s in session.scalars(stmt)]
     if not candidates:
         return NoProposal("no systems registered", proposer.model)
+    # Nothing is written yet; end the transaction so a slow model holds no locks (SQLite's
+    # BEGIN IMMEDIATE would block every other request until the model replies).
+    session.rollback()
     outcome = proposer.propose(text, candidates)
     if not isinstance(outcome, Proposal):
         return outcome
