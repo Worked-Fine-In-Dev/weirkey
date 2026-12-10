@@ -1,9 +1,10 @@
 from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
-from weirkey.auth import actor_for_token
+from weirkey.auth import actor_for_token, issue_token
 from weirkey.bootstrap import ensure_bootstrap_admin
 from weirkey.config import Settings
+from weirkey.models import Actor, ActorKind
 
 
 def test_rotating_bootstrap_token_revokes_old(session: Session, settings: Settings) -> None:
@@ -19,3 +20,31 @@ def test_rotating_bootstrap_token_revokes_old(session: Session, settings: Settin
     assert actor_for_token(session, "wk_one") is None
     second = actor_for_token(session, "wk_two")
     assert second is not None and second.id == first.id
+
+
+def _with_token(settings: Settings, token: str, name: str = "admin") -> Settings:
+    return settings.model_copy(
+        update={"bootstrap_admin_token": SecretStr(token), "bootstrap_admin_name": name}
+    )
+
+
+def test_rolling_back_to_old_token_reactivates_it(session: Session, settings: Settings) -> None:
+    ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
+    ensure_bootstrap_admin(session, _with_token(settings, "wk_two"))
+    ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
+    assert actor_for_token(session, "wk_one") is not None
+    assert actor_for_token(session, "wk_two") is None
+
+
+def test_rotation_ignores_other_admins_with_same_name(session: Session, settings: Settings) -> None:
+    ensure_bootstrap_admin(session, _with_token(settings, "wk_one", name="root"))
+    other = Actor(kind=ActorKind.HUMAN, name="ops", is_admin=True)
+    session.add(other)
+    session.flush()
+    other_token = issue_token(session, other)
+    session.commit()
+
+    ensure_bootstrap_admin(session, _with_token(settings, "wk_two", name="ops"))
+    assert actor_for_token(session, other_token) is not None
+    rotated = actor_for_token(session, "wk_two")
+    assert rotated is not None and rotated.id != other.id
