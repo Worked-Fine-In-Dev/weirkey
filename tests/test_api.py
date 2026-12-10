@@ -181,3 +181,9 @@ def test_approval_expires(client: TestClient, make_actor, staging) -> None:  # t
 
     time.sleep(1.1)
     assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "expired"
+
+
+def test_timestamps_are_utc_aware(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    dev = make_actor("dev")
+    req = client.post("/v1/requests", json={"text": "x"}, headers=auth(dev["token"])).json()
+    assert req["created_at"].endswith(("Z", "+00:00"))

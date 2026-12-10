@@ -3,10 +3,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from weirkey.db import Base
+from weirkey.db import Base, UTCDateTime
 
 
 def utcnow() -> datetime:
@@ -61,7 +61,7 @@ class Actor(Base):
     external_id: Mapped[str | None] = mapped_column(String(500), unique=True)
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class ApiToken(Base):
@@ -71,7 +71,7 @@ class ApiToken(Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     actor: Mapped[Actor] = relationship()
 
@@ -86,7 +86,7 @@ class System(Base):
     kind: Mapped[str] = mapped_column(String(64))
     environment: Mapped[str] = mapped_column(String(64))
     config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class AccessRequest(Base):
@@ -100,11 +100,9 @@ class AccessRequest(Base):
     system_id: Mapped[str | None] = mapped_column(ForeignKey("systems.id"))
     scope: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus), index=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
     requester: Mapped[Actor] = relationship(foreign_keys=[requester_id])
     on_behalf_of: Mapped[Actor | None] = relationship(foreign_keys=[on_behalf_of_id])
@@ -124,7 +122,7 @@ class AIProposal(Base):
     model: Mapped[str] = mapped_column(String(200))
     proposed_scope: Mapped[dict[str, Any]] = mapped_column(JSON)
     rationale: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class PolicyDecision(Base):
@@ -137,7 +135,7 @@ class PolicyDecision(Base):
     engine: Mapped[str] = mapped_column(String(100))
     policy_version: Mapped[str | None] = mapped_column(String(200))
     input: Mapped[dict[str, Any]] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Approval(Base):
@@ -148,7 +146,7 @@ class Approval(Base):
     approver_id: Mapped[str] = mapped_column(ForeignKey("actors.id"))
     verdict: Mapped[ApprovalVerdict] = mapped_column(_enum(ApprovalVerdict))
     comment: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class EvidenceEvent(Base):
@@ -163,7 +161,7 @@ class EvidenceEvent(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     prev_hash: Mapped[str] = mapped_column(String(64))
     hash: Mapped[str] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class EvidenceChainHead(Base):
