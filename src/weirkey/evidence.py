@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
 from weirkey.models import EvidenceChainHead, EvidenceEvent, utcnow
@@ -44,6 +45,16 @@ def compute_hash(
     return hashlib.sha256(body.encode()).hexdigest()
 
 
+_LOCK_HEAD = select(EvidenceChainHead).where(EvidenceChainHead.id == 1).with_for_update()
+
+
+def _create_head_if_missing(session: Session) -> None:
+    # Concurrent first appends both see no head; ON CONFLICT lets the loser fall through.
+    insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
+    stmt = insert(EvidenceChainHead).values(id=1, seq=0, hash=GENESIS_HASH)
+    session.execute(stmt.on_conflict_do_nothing(index_elements=["id"]))
+
+
 def record(
     session: Session,
     event_type: str,
@@ -54,12 +65,10 @@ def record(
 ) -> EvidenceEvent:
     """Append an event to the chain. Caller owns the transaction."""
     payload = json.loads(_canonical(payload or {}))
-    head = session.scalars(
-        select(EvidenceChainHead).where(EvidenceChainHead.id == 1).with_for_update()
-    ).one_or_none()
+    head = session.scalars(_LOCK_HEAD).one_or_none()
     if head is None:
-        head = EvidenceChainHead(id=1, seq=0, hash=GENESIS_HASH)
-        session.add(head)
+        _create_head_if_missing(session)
+        head = session.scalars(_LOCK_HEAD).one()
 
     seq = head.seq + 1
     created_at = utcnow()
