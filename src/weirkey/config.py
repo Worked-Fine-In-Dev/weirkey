@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     bootstrap_admin_token: SecretStr | None = None
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
+    opa_url: str | None = None
+    opa_decision_path: str = "weirkey/decision"
+    opa_timeout_seconds: float = 5.0
 
 
 @lru_cache

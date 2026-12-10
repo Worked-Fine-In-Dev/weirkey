@@ -20,3 +20,7 @@ class ConflictError(WeirkeyError):
 
 class InvalidInputError(WeirkeyError):
     status_code = 422
+
+
+class PolicyUnavailableError(WeirkeyError):
+    status_code = 503

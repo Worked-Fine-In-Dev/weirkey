@@ -1,0 +1,56 @@
+package weirkey_test
+
+import data.weirkey
+
+req(action, env, kind) := {
+	"request": {"scope": {"action": action, "resources": ["deployment/payments"], "duration_seconds": 900}},
+	"requester": {"kind": kind},
+	"system": {"env": env},
+}
+
+test_staging_restart_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as req("kubernetes.rollout_restart", "staging", "human")
+}
+
+test_prod_restart_needs_approval if {
+	d := weirkey.decision with input as req("kubernetes.rollout_restart", "prod", "human")
+	d.outcome == "require_approval"
+	"production changes need human approval" in d.reasons
+}
+
+test_prod_read_by_human_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as req("kubernetes.pods.logs", "prod", "human")
+}
+
+test_prod_read_by_agent_needs_approval if {
+	weirkey.decision.outcome == "require_approval" with input as req("kubernetes.pods.logs", "prod", "agent")
+}
+
+test_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("kubernetes.namespace.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_iam_needs_approval if {
+	d := weirkey.decision with input as req("aws.iam.attach_role_policy", "dev", "human")
+	"IAM changes need human approval" in d.reasons
+}
+
+test_unlisted_write_needs_approval if {
+	weirkey.decision.outcome == "require_approval" with input as req("terraform.apply", "dev", "human")
+}
+
+test_wildcard_is_denied if {
+	pin := json.patch(req("kubernetes.rollout_restart", "staging", "human"), [{"op": "replace", "path": "/request/scope/resources", "value": ["deployment/*"]}])
+	weirkey.decision.outcome == "deny" with input as pin
+}
+
+test_long_prod_duration_is_denied if {
+	pin := json.patch(req("kubernetes.pods.logs", "prod", "human"), [{"op": "replace", "path": "/request/scope/duration_seconds", "value": 7200}])
+	weirkey.decision.outcome == "deny" with input as pin
+}
+
+test_missing_system_is_denied if {
+	pin := json.remove(req("kubernetes.pods.logs", "dev", "human"), ["system"])
+	weirkey.decision.outcome == "deny" with input as pin
+}

@@ -10,7 +10,13 @@ from weirkey.bootstrap import ensure_bootstrap_admin
 from weirkey.config import Settings, get_settings
 from weirkey.db import make_engine, make_session_factory
 from weirkey.errors import WeirkeyError
-from weirkey.policy import PolicyEngine, RequireApprovalPolicy
+from weirkey.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
+
+
+def default_policy(settings: Settings) -> PolicyEngine:
+    if settings.opa_url:
+        return OPAPolicy(settings.opa_url, settings.opa_decision_path, settings.opa_timeout_seconds)
+    return RequireApprovalPolicy()
 
 
 def create_app(settings: Settings | None = None, policy: PolicyEngine | None = None) -> FastAPI:
@@ -29,7 +35,7 @@ def create_app(settings: Settings | None = None, policy: PolicyEngine | None = N
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
-    app.state.policy = policy or RequireApprovalPolicy()
+    app.state.policy = policy or default_policy(settings)
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:

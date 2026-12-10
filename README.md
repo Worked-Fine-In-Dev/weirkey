@@ -5,7 +5,7 @@ infrastructure access or actions in plain language; AI scopes the request, deter
 policy decides, a human approves when needed, and every step lands in a tamper-evident
 evidence log.
 
-> Status: early scaffold. The core API, data model, and evidence log exist. OPA policy,
+> Status: early scaffold. The core API, data model, evidence log, and OPA policy exist.
 > AI intake, Slack/CLI, and the Kubernetes executor are next — see [Roadmap](#roadmap).
 
 ## How a request flows
@@ -39,7 +39,24 @@ Guardrails built into the core:
 - **Tamper-evident evidence.** Each event's SHA-256 covers the previous event's hash;
   `GET /v1/evidence/verify` re-walks the chain.
 
-Until the OPA integration lands, the built-in policy requires human approval for every request.
+## Policy
+
+Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
+The policy must return `{"outcome": "allow" | "require_approval" | "deny", "reasons": [...],
+"version": "..."}`. If OPA is unreachable or returns anything else, the request is rejected
+with HTTP 503 and nothing is recorded (fail closed). Without `WEIRKEY_OPA_URL`, every request
+needs human approval.
+
+The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
+
+| Rule                                                          | Outcome            |
+|---------------------------------------------------------------|--------------------|
+| No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
+| Production write, agent acting in production, IAM, delete, or write not on the low-risk list | require approval |
+| Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
+
+The requester can never approve their own request; the core enforces that regardless of policy.
+Test policies with `opa test policies`.
 
 ## Quick start
 
@@ -113,6 +130,9 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
 | `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
+| `WEIRKEY_OPA_URL`                 | unset (approval for all) |
+| `WEIRKEY_OPA_DECISION_PATH`       | `weirkey/decision`       |
+| `WEIRKEY_OPA_TIMEOUT_SECONDS`     | `5.0`                    |
 
 ## Development
 
@@ -123,6 +143,9 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run mypy src
 # Against Postgres:
 WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/weirkey uv run pytest
+# Policies, and the API against a local OPA server:
+opa test policies
+opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest tests/test_policy.py
 # New migration after changing models:
 uv run alembic revision --autogenerate -m "describe change"
 ```
@@ -132,8 +155,8 @@ Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request sta
 
 ## Roadmap
 
-1. Core API, data model, evidence log — *this scaffold*
-2. OPA policy engine + starter Rego pack (prod writes, deletes, IAM, segregation of duties)
+1. Core API, data model, evidence log — *done*
+2. OPA policy engine + starter Rego pack — *done*
 3. AI intake: plain language → scoped request, with a no-LLM stub
 4. Slack approvals and CLI
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens

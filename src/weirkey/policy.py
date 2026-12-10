@@ -1,6 +1,10 @@
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from weirkey.errors import PolicyUnavailableError
 from weirkey.models import DecisionOutcome
 
 
@@ -25,4 +29,42 @@ class RequireApprovalPolicy:
             reasons=["default policy: every request needs human approval"],
             engine="builtin.require_approval",
             version="1",
+        )
+
+
+class _OPADecision(BaseModel):
+    outcome: DecisionOutcome
+    reasons: list[str] = []
+    version: str | None = None
+
+
+class OPAPolicy:
+    """Asks an OPA server for a decision. Fails closed: no decision means no state change."""
+
+    def __init__(
+        self,
+        url: str,
+        decision_path: str = "weirkey/decision",
+        timeout_seconds: float = 5.0,
+        client: httpx.Client | None = None,
+    ) -> None:
+        self.endpoint = f"{url.rstrip('/')}/v1/data/{decision_path.strip('/')}"
+        self._client = client or httpx.Client(timeout=timeout_seconds)
+
+    def evaluate(self, policy_input: dict[str, Any]) -> PolicyResult:
+        try:
+            resp = self._client.post(self.endpoint, json={"input": policy_input})
+            resp.raise_for_status()
+            body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PolicyUnavailableError("policy engine unavailable") from exc
+        try:
+            decision = _OPADecision.model_validate(body.get("result"))
+        except ValidationError as exc:
+            raise PolicyUnavailableError("policy engine returned no valid decision") from exc
+        return PolicyResult(
+            outcome=decision.outcome,
+            reasons=decision.reasons,
+            engine="opa",
+            version=decision.version,
         )
