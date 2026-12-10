@@ -6,14 +6,16 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from tests.conftest import ADMIN_TOKEN, auth
+from weirkey import evidence
 from weirkey.api.app import create_app
 from weirkey.config import Settings
 from weirkey.db import Base
 from weirkey.errors import PolicyUnavailableError
 from weirkey.models import DecisionOutcome
-from weirkey.policy import OPAPolicy
+from weirkey.policy import OPAPolicy, PolicyEngine, PolicyResult
 
 SCOPE = {"action": "kubernetes.rollout_restart", "resources": ["deployment/payments"]}
 
@@ -71,7 +73,7 @@ def test_opa_unreachable_fails_closed() -> None:
         opa_with(handler).evaluate({})
 
 
-def _client(settings: Settings, policy: OPAPolicy | None = None) -> Iterator[TestClient]:
+def _client(settings: Settings, policy: PolicyEngine | None = None) -> Iterator[TestClient]:
     app = create_app(settings, policy)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
@@ -99,6 +101,31 @@ def test_policy_outage_records_nothing(settings: Settings) -> None:
         r = client.post("/v1/requests", json=body, headers=auth(token))
         assert r.status_code == 503
         assert client.get("/v1/requests").json() == []
+
+
+@pytest.mark.skipif(
+    not os.environ.get("WEIRKEY_TEST_DATABASE_URL", "").startswith("postgresql"),
+    reason="SQLite serializes all transactions",
+)
+def test_policy_evaluation_does_not_hold_evidence_lock(settings: Settings) -> None:
+    holder: dict[str, Any] = {}
+
+    class AppendsEvidence:
+        def evaluate(self, policy_input: dict[str, Any]) -> PolicyResult:
+            with holder["app"].state.session_factory() as s:
+                s.execute(text("SET LOCAL lock_timeout = '2s'"))
+                evidence.record(s, "concurrent.write")
+                s.commit()
+            return PolicyResult(DecisionOutcome.ALLOW, ["ok"], "test", "1")
+
+    for client in _client(settings, AppendsEvidence()):
+        holder["app"] = client.app
+        system_id, token = _setup(client, "staging")
+        body = {"system_id": system_id, "scope": {**SCOPE, "duration_seconds": 600}}
+        r = client.post("/v1/requests", json=body, headers=auth(token))
+        assert r.status_code == 201, r.text
+        assert r.json()["status"] == "approved"
+        assert client.get("/v1/evidence/verify").json()["valid"]
 
 
 OPA_URL = os.environ.get("WEIRKEY_TEST_OPA_URL")

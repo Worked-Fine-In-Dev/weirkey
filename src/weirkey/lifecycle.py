@@ -21,7 +21,7 @@ from weirkey.models import (
     System,
     utcnow,
 )
-from weirkey.policy import PolicyEngine
+from weirkey.policy import PolicyEngine, PolicyResult
 from weirkey.schemas import RequestCreate, Scope
 
 S = RequestStatus
@@ -150,6 +150,9 @@ def submit(
     )
     session.add(req)
     session.flush()
+    decision = None
+    if body.scope is not None and body.system_id is not None:
+        decision = _evaluate_scope(session, req, body.system_id, body.scope, policy)
     evidence.record(
         session,
         "request.submitted",
@@ -162,8 +165,8 @@ def submit(
             "on_behalf_of_id": on_behalf_of_id,
         },
     )
-    if body.scope is not None and body.system_id is not None:
-        _apply_scope(session, req, actor, body.system_id, body.scope, policy)
+    if decision is not None:
+        _record_scope(session, req, actor, *decision)
     return req
 
 
@@ -180,22 +183,34 @@ def set_scope(
         raise ForbiddenError("only the requester can set the scope")
     _check_scope(scope, settings)
     _get_system(session, system_id)
-    _apply_scope(session, req, actor, system_id, scope, policy)
+    decision = _evaluate_scope(session, req, system_id, scope, policy)
+    _record_scope(session, req, actor, *decision)
     return req
 
 
-def _apply_scope(
+def _evaluate_scope(
     session: Session,
     req: AccessRequest,
-    actor: Actor,
     system_id: str,
     scope: Scope,
     policy: PolicyEngine,
-) -> None:
+) -> tuple[dict[str, Any], PolicyResult]:
+    # Ask the policy engine before any evidence write: its latency must not hold the evidence lock.
     req.system_id = system_id
     req.scope = scope.model_dump()
-    _transition(session, req, S.SCOPED, actor.id, system_id=system_id, scope=req.scope)
-    _decide(session, req, policy)
+    pin = policy_input(session, req)
+    return pin, policy.evaluate(pin)
+
+
+def _record_scope(
+    session: Session,
+    req: AccessRequest,
+    actor: Actor,
+    pin: dict[str, Any],
+    result: PolicyResult,
+) -> None:
+    _transition(session, req, S.SCOPED, actor.id, system_id=req.system_id, scope=req.scope)
+    _record_decision(session, req, pin, result)
 
 
 def policy_input(session: Session, req: AccessRequest) -> dict[str, Any]:
@@ -220,9 +235,9 @@ def policy_input(session: Session, req: AccessRequest) -> dict[str, Any]:
     }
 
 
-def _decide(session: Session, req: AccessRequest, policy: PolicyEngine) -> None:
-    pin = policy_input(session, req)
-    result = policy.evaluate(pin)
+def _record_decision(
+    session: Session, req: AccessRequest, pin: dict[str, Any], result: PolicyResult
+) -> None:
     session.add(
         PolicyDecision(
             request_id=req.id,
