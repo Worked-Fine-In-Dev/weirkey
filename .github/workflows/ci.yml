@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: weirkey
+          POSTGRES_PASSWORD: weirkey
+          POSTGRES_DB: weirkey
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U weirkey"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      PG_URL: postgresql+psycopg://weirkey:weirkey@localhost:5432/weirkey
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - name: Migrations apply and match models
+        if: matrix.db == 'postgres'
+        env:
+          WEIRKEY_DATABASE_URL: ${{ env.PG_URL }}
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+      - name: Tests
+        env:
+          WEIRKEY_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && env.PG_URL || '' }}
+        run: uv run pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t weirkey:ci .

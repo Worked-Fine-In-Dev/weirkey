@@ -1,2 +1,144 @@
-# weirkey
-Weirkey — self-service control layer for AI agents and developers: AI-scoped infra requests, policy-as-code approval, short-lived credentials, audit evidence
+# Weirkey
+
+Self-service control layer for AI agents and developers. People and agents ask for
+infrastructure access or actions in plain language; AI scopes the request, deterministic
+policy decides, a human approves when needed, and every step lands in a tamper-evident
+evidence log.
+
+> Status: early scaffold. The core API, data model, and evidence log exist. OPA policy,
+> AI intake, Slack/CLI, and the Kubernetes executor are next — see [Roadmap](#roadmap).
+
+## How a request flows
+
+```
+ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved, with expiry
+   │             │              │                     │                         │
+   └─────────────┴──────────────┴─────── evidence log (hash-chained) ───────────┘
+```
+
+| Status             | Meaning                                                      |
+|--------------------|--------------------------------------------------------------|
+| `submitted`        | Text received, no scope yet (AI intake fills this in later)  |
+| `scoped`           | Precise scope set: system, action, resources, duration       |
+| `pending_approval` | Policy says a human must approve                             |
+| `approved`         | Granted until `expires_at`                                   |
+| `denied`           | Policy or approver said no                                   |
+| `expired`          | Approval window elapsed                                      |
+| `cancelled`        | Withdrawn by requester or admin                              |
+| `executing` / `completed` / `failed` | Reserved for executors                     |
+
+Guardrails built into the core:
+
+- **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
+  tables and separate evidence events.
+- **Segregation of duties.** The requester, the human an agent acts for, and an agent's owner
+  cannot approve. Agents cannot approve at all.
+- **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
+  on that owner's behalf.
+- **Request text is untrusted.** It is stored verbatim and never used as policy input.
+- **Tamper-evident evidence.** Each event's SHA-256 covers the previous event's hash;
+  `GET /v1/evidence/verify` re-walks the chain.
+
+Until the OPA integration lands, the built-in policy requires human approval for every request.
+
+## Quick start
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
+
+```bash
+uv sync
+uv run alembic upgrade head          # SQLite at ./weirkey.db by default
+WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uv run uvicorn weirkey.main:app --reload
+```
+
+Or with Postgres via Docker Compose:
+
+```bash
+WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin docker compose up --build
+```
+
+API docs: http://localhost:8000/docs
+
+### Walkthrough
+
+```bash
+API=http://localhost:8000
+JSON="Content-Type: application/json"
+ADMIN="Authorization: Bearer wk_dev_admin"
+
+# Register a target system and two people
+SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
+  -d '{"name":"staging-cluster","kind":"kubernetes","environment":"staging"}' | jq -r .id)
+DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
+LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead"}' | jq -r .token)
+
+# Dev asks for a scoped action
+REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
+  \"text\": \"Restart the payments pods in staging for 2 hours\",
+  \"system_id\": \"$SYS\",
+  \"scope\": {\"action\": \"kubernetes.rollout_restart\", \"resources\": [\"deployment/payments\"],
+            \"duration_seconds\": 7200, \"params\": {\"namespace\": \"payments\"}}
+}" | jq -r .id)
+
+# Lead approves; evidence shows every step
+curl -s -H "$JSON" -H "Authorization: Bearer $LEAD" -X POST $API/v1/requests/$REQ/approvals -d '{"verdict":"approve"}'
+curl -s -H "$ADMIN" "$API/v1/evidence?request_id=$REQ" | jq '.[].event_type'
+curl -s -H "$ADMIN" $API/v1/evidence/verify
+```
+
+## API
+
+| Method & path                         | Who            | Purpose                              |
+|---------------------------------------|----------------|--------------------------------------|
+| `GET /healthz`                        | anyone         | Liveness                             |
+| `POST /v1/actors`                     | admin          | Create a human or agent; returns token |
+| `GET /v1/actors`, `GET /v1/actors/me` | admin / any    | List actors / who am I               |
+| `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
+| `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
+| `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
+| `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
+| `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
+| `POST /v1/requests/{id}/approvals`    | human          | Approve or deny                      |
+| `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel                               |
+| `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |
+| `GET /v1/evidence/verify`             | admin          | Verify the hash chain                |
+
+\* Agents only see requests they made.
+
+## Configuration
+
+| Variable                          | Default                  |
+|-----------------------------------|--------------------------|
+| `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
+| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created) |
+| `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
+| `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
+
+## Development
+
+```bash
+uv sync
+uv run pre-commit install
+uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy src
+# Against Postgres:
+WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/weirkey uv run pytest
+# New migration after changing models:
+uv run alembic revision --autogenerate -m "describe change"
+```
+
+Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request state machine),
+`evidence.py` (hash chain), `policy.py` (policy engine interface), `api/` (FastAPI routes).
+
+## Roadmap
+
+1. Core API, data model, evidence log — *this scaffold*
+2. OPA policy engine + starter Rego pack (prod writes, deletes, IAM, segregation of duties)
+3. AI intake: plain language → scoped request, with a no-LLM stub
+4. Slack approvals and CLI
+5. Kubernetes executor with short-lived, scoped ServiceAccount tokens
+6. CI/CD gate, then Backstage plugin and thin web UI
+
+## License
+
+Not yet chosen. All rights reserved until a license is added.

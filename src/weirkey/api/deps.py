@@ -1,0 +1,59 @@
+from collections.abc import Iterator
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from weirkey.auth import actor_for_token
+from weirkey.config import Settings
+from weirkey.models import Actor
+from weirkey.policy import PolicyEngine
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_session(request: Request) -> Iterator[Session]:
+    with request.app.state.session_factory() as session:
+        yield session
+
+
+def get_settings(request: Request) -> Settings:
+    settings: Settings = request.app.state.settings
+    return settings
+
+
+def get_policy(request: Request) -> PolicyEngine:
+    policy: PolicyEngine = request.app.state.policy
+    return policy
+
+
+SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+PolicyDep = Annotated[PolicyEngine, Depends(get_policy)]
+
+
+def current_actor(
+    session: SessionDep,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Actor:
+    actor = actor_for_token(session, creds.credentials) if creds else None
+    if actor is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "missing or invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return actor
+
+
+ActorDep = Annotated[Actor, Depends(current_actor)]
+
+
+def admin_actor(actor: ActorDep) -> Actor:
+    if not actor.is_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "admin only")
+    return actor
+
+
+AdminDep = Annotated[Actor, Depends(admin_actor)]

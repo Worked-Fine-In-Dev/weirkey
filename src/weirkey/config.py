@@ -1,0 +1,19 @@
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="WEIRKEY_", env_file=".env", extra="ignore")
+
+    database_url: str = "sqlite:///./weirkey.db"
+    bootstrap_admin_name: str = "admin"
+    bootstrap_admin_token: SecretStr | None = None
+    default_request_ttl_seconds: int = 3600
+    max_request_ttl_seconds: int = 8 * 3600
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

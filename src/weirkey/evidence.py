@@ -1,0 +1,122 @@
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from weirkey.models import EvidenceChainHead, EvidenceEvent, utcnow
+
+GENESIS_HASH = "0" * 64
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _as_utc(ts: datetime) -> datetime:
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
+
+
+def compute_hash(
+    *,
+    seq: int,
+    prev_hash: str,
+    event_type: str,
+    request_id: str | None,
+    actor_id: str | None,
+    payload: dict[str, Any],
+    created_at: datetime,
+) -> str:
+    body = _canonical(
+        {
+            "seq": seq,
+            "prev_hash": prev_hash,
+            "event_type": event_type,
+            "request_id": request_id,
+            "actor_id": actor_id,
+            "payload": payload,
+            "created_at": _as_utc(created_at).isoformat(),
+        }
+    )
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def record(
+    session: Session,
+    event_type: str,
+    *,
+    request_id: str | None = None,
+    actor_id: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> EvidenceEvent:
+    """Append an event to the chain. Caller owns the transaction."""
+    payload = json.loads(_canonical(payload or {}))
+    head = session.scalars(
+        select(EvidenceChainHead).where(EvidenceChainHead.id == 1).with_for_update()
+    ).one_or_none()
+    if head is None:
+        head = EvidenceChainHead(id=1, seq=0, hash=GENESIS_HASH)
+        session.add(head)
+
+    seq = head.seq + 1
+    created_at = utcnow()
+    digest = compute_hash(
+        seq=seq,
+        prev_hash=head.hash,
+        event_type=event_type,
+        request_id=request_id,
+        actor_id=actor_id,
+        payload=payload,
+        created_at=created_at,
+    )
+    event = EvidenceEvent(
+        seq=seq,
+        event_type=event_type,
+        request_id=request_id,
+        actor_id=actor_id,
+        payload=payload,
+        prev_hash=head.hash,
+        hash=digest,
+        created_at=created_at,
+    )
+    head.seq, head.hash = seq, digest
+    session.add(event)
+    session.flush()
+    return event
+
+
+@dataclass
+class VerifyResult:
+    valid: bool
+    events_checked: int
+    first_invalid_seq: int | None = None
+    error: str | None = None
+
+
+def verify_chain(session: Session) -> VerifyResult:
+    prev_hash = GENESIS_HASH
+    expected_seq = 1
+    count = 0
+    for event in session.scalars(select(EvidenceEvent).order_by(EvidenceEvent.seq)):
+        if event.seq != expected_seq:
+            return VerifyResult(False, count, event.seq, f"gap: expected seq {expected_seq}")
+        if event.prev_hash != prev_hash:
+            return VerifyResult(False, count, event.seq, "prev_hash does not match")
+        digest = compute_hash(
+            seq=event.seq,
+            prev_hash=event.prev_hash,
+            event_type=event.event_type,
+            request_id=event.request_id,
+            actor_id=event.actor_id,
+            payload=event.payload,
+            created_at=event.created_at,
+        )
+        if digest != event.hash:
+            return VerifyResult(False, count, event.seq, "hash does not match contents")
+        prev_hash = event.hash
+        expected_seq += 1
+        count += 1
+    return VerifyResult(True, count)

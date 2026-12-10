@@ -1,0 +1,44 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from weirkey import __version__
+from weirkey.api.routes import actors, evidence, requests, systems
+from weirkey.bootstrap import ensure_bootstrap_admin
+from weirkey.config import Settings, get_settings
+from weirkey.db import make_engine, make_session_factory
+from weirkey.errors import WeirkeyError
+from weirkey.policy import PolicyEngine, RequireApprovalPolicy
+
+
+def create_app(settings: Settings | None = None, policy: PolicyEngine | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    engine = make_engine(settings.database_url)
+    session_factory = make_session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with session_factory() as session:
+            ensure_bootstrap_admin(session, settings)
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.policy = policy or RequireApprovalPolicy()
+
+    @app.exception_handler(WeirkeyError)
+    async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+    @app.get("/healthz", tags=["health"])
+    def healthz() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    for module in (actors, systems, requests, evidence):
+        app.include_router(module.router)
+    return app

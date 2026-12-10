@@ -1,0 +1,291 @@
+"""Request lifecycle: submit -> scope -> policy decision -> approval -> (execution, later PRs)."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from weirkey import evidence
+from weirkey.config import Settings
+from weirkey.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from weirkey.models import (
+    AccessRequest,
+    Actor,
+    ActorKind,
+    Approval,
+    ApprovalVerdict,
+    DecisionOutcome,
+    PolicyDecision,
+    RequestStatus,
+    System,
+    utcnow,
+)
+from weirkey.policy import PolicyEngine
+from weirkey.schemas import RequestCreate, Scope
+
+S = RequestStatus
+
+TRANSITIONS: dict[RequestStatus, set[RequestStatus]] = {
+    S.SUBMITTED: {S.SCOPED, S.CANCELLED},
+    S.SCOPED: {S.PENDING_APPROVAL, S.APPROVED, S.DENIED, S.CANCELLED},
+    S.PENDING_APPROVAL: {S.APPROVED, S.DENIED, S.CANCELLED},
+    S.APPROVED: {S.EXECUTING, S.EXPIRED, S.CANCELLED},
+    S.EXECUTING: {S.COMPLETED, S.FAILED},
+    S.DENIED: set(),
+    S.COMPLETED: set(),
+    S.FAILED: set(),
+    S.EXPIRED: set(),
+    S.CANCELLED: set(),
+}
+
+
+def _transition(
+    session: Session, req: AccessRequest, to: RequestStatus, actor_id: str | None, **extra: Any
+) -> None:
+    if to not in TRANSITIONS[req.status]:
+        raise ConflictError(f"cannot move request from {req.status} to {to}")
+    evidence.record(
+        session,
+        "request.status_changed",
+        request_id=req.id,
+        actor_id=actor_id,
+        payload={"from": req.status.value, "to": to.value, **extra},
+    )
+    req.status = to
+
+
+def _as_utc(ts: datetime) -> datetime:
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
+
+
+def _get_system(session: Session, system_id: str) -> System:
+    system = session.get(System, system_id)
+    if system is None:
+        raise InvalidInputError(f"unknown system {system_id}")
+    return system
+
+
+def _check_scope(scope: Scope, settings: Settings) -> None:
+    if scope.duration_seconds > settings.max_request_ttl_seconds:
+        raise InvalidInputError(
+            f"duration_seconds exceeds the maximum of {settings.max_request_ttl_seconds}"
+        )
+
+
+def can_view(actor: Actor, req: AccessRequest) -> bool:
+    if actor.is_admin or actor.kind is ActorKind.HUMAN:
+        return True
+    return actor.id in (req.requester_id, req.on_behalf_of_id)
+
+
+def get_request(session: Session, actor: Actor, request_id: str) -> AccessRequest:
+    req = session.get(AccessRequest, request_id)
+    if req is None or not can_view(actor, req):
+        raise NotFoundError("request not found")
+    return req
+
+
+def list_requests(
+    session: Session, actor: Actor, status: RequestStatus | None, limit: int
+) -> list[AccessRequest]:
+    stmt = select(AccessRequest).order_by(AccessRequest.created_at.desc()).limit(limit)
+    if status is not None:
+        stmt = stmt.where(AccessRequest.status == status)
+    if not (actor.is_admin or actor.kind is ActorKind.HUMAN):
+        stmt = stmt.where(
+            or_(AccessRequest.requester_id == actor.id, AccessRequest.on_behalf_of_id == actor.id)
+        )
+    return list(session.scalars(stmt))
+
+
+def expire_if_due(session: Session, req: AccessRequest) -> bool:
+    if (
+        req.status is S.APPROVED
+        and req.expires_at is not None
+        and _as_utc(req.expires_at) <= utcnow()
+    ):
+        _transition(session, req, S.EXPIRED, None, reason="approval window elapsed")
+        return True
+    return False
+
+
+def submit(
+    session: Session,
+    actor: Actor,
+    body: RequestCreate,
+    policy: PolicyEngine,
+    settings: Settings,
+) -> AccessRequest:
+    on_behalf_of_id = body.on_behalf_of_id
+    if actor.kind is ActorKind.AGENT:
+        if on_behalf_of_id not in (None, actor.owner_id):
+            raise ForbiddenError("agents may only act on behalf of their owner")
+        on_behalf_of_id = actor.owner_id
+    elif on_behalf_of_id is not None:
+        raise InvalidInputError("only agents may set on_behalf_of_id")
+
+    if body.scope is not None:
+        _check_scope(body.scope, settings)
+    if body.system_id is not None:
+        _get_system(session, body.system_id)
+
+    req = AccessRequest(
+        requester_id=actor.id,
+        on_behalf_of_id=on_behalf_of_id,
+        raw_text=body.text,
+        justification=body.justification,
+        system_id=body.system_id,
+        status=S.SUBMITTED,
+    )
+    session.add(req)
+    session.flush()
+    evidence.record(
+        session,
+        "request.submitted",
+        request_id=req.id,
+        actor_id=actor.id,
+        payload={
+            "raw_text": body.text,
+            "justification": body.justification,
+            "system_id": body.system_id,
+            "on_behalf_of_id": on_behalf_of_id,
+        },
+    )
+    if body.scope is not None and body.system_id is not None:
+        _apply_scope(session, req, actor, body.system_id, body.scope, policy)
+    return req
+
+
+def set_scope(
+    session: Session,
+    actor: Actor,
+    req: AccessRequest,
+    system_id: str,
+    scope: Scope,
+    policy: PolicyEngine,
+    settings: Settings,
+) -> AccessRequest:
+    if actor.id != req.requester_id:
+        raise ForbiddenError("only the requester can set the scope")
+    _check_scope(scope, settings)
+    _get_system(session, system_id)
+    _apply_scope(session, req, actor, system_id, scope, policy)
+    return req
+
+
+def _apply_scope(
+    session: Session,
+    req: AccessRequest,
+    actor: Actor,
+    system_id: str,
+    scope: Scope,
+    policy: PolicyEngine,
+) -> None:
+    req.system_id = system_id
+    req.scope = scope.model_dump()
+    _transition(session, req, S.SCOPED, actor.id, system_id=system_id, scope=req.scope)
+    _decide(session, req, policy)
+
+
+def policy_input(session: Session, req: AccessRequest) -> dict[str, Any]:
+    system = session.get(System, req.system_id) if req.system_id else None
+    requester = session.get(Actor, req.requester_id)
+    on_behalf_of = session.get(Actor, req.on_behalf_of_id) if req.on_behalf_of_id else None
+
+    def actor_view(a: Actor | None) -> dict[str, Any] | None:
+        if a is None:
+            return None
+        return {"id": a.id, "kind": a.kind.value, "name": a.name, "owner_id": a.owner_id}
+
+    return {
+        "request": {"id": req.id, "scope": req.scope},
+        "requester": actor_view(requester),
+        "on_behalf_of": actor_view(on_behalf_of),
+        "system": (
+            {"id": system.id, "name": system.name, "kind": system.kind, "env": system.environment}
+            if system
+            else None
+        ),
+    }
+
+
+def _decide(session: Session, req: AccessRequest, policy: PolicyEngine) -> None:
+    pin = policy_input(session, req)
+    result = policy.evaluate(pin)
+    session.add(
+        PolicyDecision(
+            request_id=req.id,
+            outcome=result.outcome,
+            reasons=result.reasons,
+            engine=result.engine,
+            policy_version=result.version,
+            input=pin,
+        )
+    )
+    evidence.record(
+        session,
+        "policy.decided",
+        request_id=req.id,
+        payload={
+            "outcome": result.outcome.value,
+            "reasons": result.reasons,
+            "engine": result.engine,
+            "policy_version": result.version,
+            "input": pin,
+        },
+    )
+    if result.outcome is DecisionOutcome.ALLOW:
+        _grant(session, req, None, reason="policy auto-approved")
+    elif result.outcome is DecisionOutcome.REQUIRE_APPROVAL:
+        _transition(session, req, S.PENDING_APPROVAL, None)
+    else:
+        _transition(session, req, S.DENIED, None, reason="policy denied")
+
+
+def _grant(session: Session, req: AccessRequest, actor_id: str | None, reason: str) -> None:
+    assert req.scope is not None  # noqa: S101 - scoped before any grant
+    req.expires_at = utcnow() + timedelta(seconds=int(req.scope["duration_seconds"]))
+    _transition(
+        session, req, S.APPROVED, actor_id, reason=reason, expires_at=req.expires_at.isoformat()
+    )
+
+
+def approve(
+    session: Session,
+    approver: Actor,
+    req: AccessRequest,
+    verdict: ApprovalVerdict,
+    comment: str | None,
+) -> AccessRequest:
+    if req.status is not S.PENDING_APPROVAL:
+        raise ConflictError(f"request is {req.status}, not pending_approval")
+    if approver.kind is not ActorKind.HUMAN:
+        raise ForbiddenError("only humans can approve requests")
+    requester = session.get(Actor, req.requester_id)
+    conflicted = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
+    if approver.id in conflicted:
+        raise ForbiddenError("segregation of duties: you cannot approve your own request")
+
+    session.add(
+        Approval(request_id=req.id, approver_id=approver.id, verdict=verdict, comment=comment)
+    )
+    evidence.record(
+        session,
+        "approval.recorded",
+        request_id=req.id,
+        actor_id=approver.id,
+        payload={"verdict": verdict.value, "comment": comment},
+    )
+    if verdict is ApprovalVerdict.APPROVE:
+        _grant(session, req, approver.id, reason="human approved")
+    else:
+        _transition(session, req, S.DENIED, approver.id, reason="human denied")
+    return req
+
+
+def cancel(session: Session, actor: Actor, req: AccessRequest) -> AccessRequest:
+    if not (actor.is_admin or actor.id in (req.requester_id, req.on_behalf_of_id)):
+        raise ForbiddenError("only the requester or an admin can cancel")
+    _transition(session, req, S.CANCELLED, actor.id)
+    return req
