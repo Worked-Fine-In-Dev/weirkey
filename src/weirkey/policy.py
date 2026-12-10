@@ -59,7 +59,8 @@ class OPAPolicy:
         except (httpx.HTTPError, ValueError) as exc:
             raise PolicyUnavailableError("policy engine unavailable") from exc
         try:
-            decision = _OPADecision.model_validate(body.get("result"))
+            result = body.get("result") if isinstance(body, dict) else None
+            decision = _OPADecision.model_validate(result)
         except ValidationError as exc:
             raise PolicyUnavailableError("policy engine returned no valid decision") from exc
         return PolicyResult(

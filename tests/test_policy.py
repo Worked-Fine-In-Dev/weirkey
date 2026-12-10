@@ -51,6 +51,8 @@ def test_opa_decision_is_mapped() -> None:
         httpx.Response(200, json={}),
         httpx.Response(200, json={"result": {"outcome": "maybe"}}),
         httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json=None),
+        httpx.Response(200, json=["allow"]),
     ],
 )
 def test_opa_fails_closed(response: httpx.Response) -> None:
