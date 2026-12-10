@@ -79,8 +79,10 @@ def can_view(actor: Actor, req: AccessRequest) -> bool:
     return actor.id in (req.requester_id, req.on_behalf_of_id)
 
 
-def get_request(session: Session, actor: Actor, request_id: str) -> AccessRequest:
-    req = session.get(AccessRequest, request_id)
+def get_request(
+    session: Session, actor: Actor, request_id: str, *, for_update: bool = False
+) -> AccessRequest:
+    req = session.get(AccessRequest, request_id, with_for_update=for_update)
     if req is None or not can_view(actor, req):
         raise NotFoundError("request not found")
     return req

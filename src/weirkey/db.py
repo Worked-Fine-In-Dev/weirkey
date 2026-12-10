@@ -33,10 +33,15 @@ def make_engine(url: str) -> Engine:
         connect_args["check_same_thread"] = False
     engine = create_engine(url, connect_args=connect_args)
     if url.startswith("sqlite"):
-
+        # SQLite ignores SELECT ... FOR UPDATE, so take the write lock at BEGIN instead.
         @event.listens_for(engine, "connect")
-        def _enable_fk(dbapi_conn: Any, _: Any) -> None:
+        def _on_connect(dbapi_conn: Any, _: Any) -> None:
+            dbapi_conn.isolation_level = None
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+        @event.listens_for(engine, "begin")
+        def _on_begin(conn: Any) -> None:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
 
     return engine
 
