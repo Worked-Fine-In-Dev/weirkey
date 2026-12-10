@@ -18,6 +18,10 @@ test_prod_restart_needs_approval if {
 	"production changes need human approval" in d.reasons
 }
 
+test_prod_label_is_case_insensitive if {
+	weirkey.decision.outcome == "require_approval" with input as req("kubernetes.rollout_restart", " Production", "human")
+}
+
 test_prod_read_by_human_is_allowed if {
 	weirkey.decision.outcome == "allow" with input as req("kubernetes.pods.logs", "prod", "human")
 }

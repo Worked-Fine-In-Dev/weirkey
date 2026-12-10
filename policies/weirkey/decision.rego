@@ -12,7 +12,7 @@ parts := split(action, ".")
 
 verb := parts[count(parts) - 1]
 
-prod if input.system.env in {"prod", "production"}
+prod if lower(trim_space(input.system.env)) in {"prod", "production"}
 
 read_only_verbs := {"get", "list", "describe", "logs", "read", "plan"}
 
