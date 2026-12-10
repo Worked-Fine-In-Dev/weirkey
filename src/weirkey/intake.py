@@ -48,7 +48,9 @@ DEFAULT_DURATION_SECONDS = 3600
 _UNIT_SECONDS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hr": 3600, "hour": 3600}
 _DURATION = re.compile(r"\bfor\s+(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?)\b")
 _RESOURCE = re.compile(r"\b([a-z0-9][a-z0-9-]*)\s+(?:pods?|deployment|service|app)\b")
-_KIND_FIRST_RESOURCE = re.compile(r"\b(?:deployment|service|app)\s+([a-z0-9][a-z0-9-]*)\b")
+# Word edges that keep hyphenated names like audit-logs or team-app whole.
+_START, _END = r"(?<![a-z0-9-])", r"(?![a-z0-9-])"
+_KIND_FIRST_RESOURCE = re.compile(_START + r"(?:deployment|service|app)\s+([a-z0-9][a-z0-9-]*)\b")
 _EXPLICIT_RESOURCE = re.compile(r"\bdeployment/([a-z0-9][a-z0-9-]*)\b")
 _NAMESPACE = re.compile(r"\bnamespace\s+([a-z0-9][a-z0-9-]*)\b")
 _REPLICAS = re.compile(r"\bto\s+(\d+)\s*(?:replicas?|pods?)?\b")
@@ -56,9 +58,9 @@ _VERB_OBJECT = re.compile(
     r"\b(?:restart|bounce|reboot|scale|logs?\s+(?:for|of|from))\s+(?:the\s+)?([a-z0-9][a-z0-9-]*)\b"
 )
 _ACTION_VERBS = {
-    "kubernetes.rollout_restart": r"\b(?:restart|bounce|reboot)\b",
-    "kubernetes.scale": r"\bscale\b",
-    "kubernetes.pods.logs": r"\blogs?\b",
+    "kubernetes.rollout_restart": _START + r"(?:restart|bounce|reboot)" + _END,
+    "kubernetes.scale": _START + r"scale" + _END,
+    "kubernetes.pods.logs": _START + r"logs?" + _END,
 }
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
@@ -83,12 +85,16 @@ class RuleBasedProposer:
 
     def propose(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
-        system = self._pick_system(t, [s for s in systems if s.kind == "kubernetes"])
+        explicit = _EXPLICIT_RESOURCE.search(t)
+        namespace = _NAMESPACE.search(t)
+        # Names after deployment/ and namespace are identifiers, not words to interpret.
+        prose = _NAMESPACE.sub(" ", _EXPLICIT_RESOURCE.sub(" ", t))
+        system = self._pick_system(prose, [s for s in systems if s.kind == "kubernetes"])
         if system is None:
             return NoProposal("could not tell which Kubernetes system is meant", self.model)
 
         params: dict[str, Any] = {}
-        actions = [a for a, verb in _ACTION_VERBS.items() if re.search(verb, t)]
+        actions = [a for a, verb in _ACTION_VERBS.items() if re.search(verb, prose)]
         if len(actions) != 1:
             reason = "more than one action mentioned" if actions else "no supported action"
             return NoProposal(reason, self.model)
@@ -98,11 +104,11 @@ class RuleBasedProposer:
                 return NoProposal("scale request without a replica count", self.model)
             params["replicas"] = int(m.group(1))
 
-        resource = self._resource(t)
+        resource = explicit.group(1) if explicit else self._resource(prose)
         if resource is None:
             return NoProposal("could not tell which workload is meant", self.model)
-        if m := _NAMESPACE.search(t):
-            params["namespace"] = m.group(1)
+        if namespace:
+            params["namespace"] = namespace.group(1)
 
         duration = DEFAULT_DURATION_SECONDS
         if m := _DURATION.search(t):
@@ -134,8 +140,6 @@ class RuleBasedProposer:
 
     @staticmethod
     def _resource(text: str) -> str | None:
-        if m := _EXPLICIT_RESOURCE.search(text):
-            return m.group(1)
         found = (_RESOURCE, _KIND_FIRST_RESOURCE, _VERB_OBJECT)
         names = [n for pattern in found for n in pattern.findall(text)]
         names = [n for n in names if n not in _STOPWORDS]

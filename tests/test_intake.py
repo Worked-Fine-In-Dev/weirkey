@@ -310,3 +310,22 @@ def test_rules_match_system_names_as_whole_words(text: str) -> None:
     assert isinstance(RuleBasedProposer().propose(text, [named_prod]), NoProposal)
     out = RuleBasedProposer().propose("restart payments on prod", [named_prod])
     assert isinstance(out, Proposal)
+
+
+@pytest.mark.parametrize(
+    ("text", "action", "resource"),
+    [
+        ("restart payments in namespace team-app please", "rollout_restart", "payments"),
+        ("restart deployment/audit-logs in staging", "rollout_restart", "audit-logs"),
+        ("restart the audit-logs deployment", "rollout_restart", "audit-logs"),
+        ("restart deployment/uat", "rollout_restart", "uat"),
+        ("show logs for my-app please", "pods.logs", "my-app"),
+    ],
+)
+def test_rules_keep_identifiers_whole(text: str, action: str, resource: str) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING])
+    assert isinstance(out, Proposal), out
+    assert (out.scope.action, out.scope.resources) == (
+        f"kubernetes.{action}",
+        [f"deployment/{resource}"],
+    )
