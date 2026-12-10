@@ -71,7 +71,7 @@ def test_truncated_tail_is_detected(session: Session) -> None:
     assert result.first_invalid_seq == 3
 
 
-def test_events_appended_after_head_are_ignored(session: Session) -> None:
+def test_events_beyond_head_are_detected(session: Session) -> None:
     for i in range(2):
         evidence.record(session, "evt", payload={"i": i})
     session.commit()
@@ -79,4 +79,4 @@ def test_events_appended_after_head_are_ignored(session: Session) -> None:
     session.query(EvidenceChainHead).update({"seq": 1, "hash": first.hash})
     session.commit()
     result = evidence.verify_chain(session)
-    assert result.valid and result.events_checked == 1
+    assert not result.valid

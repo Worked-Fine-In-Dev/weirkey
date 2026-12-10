@@ -97,14 +97,13 @@ class VerifyResult:
 
 
 def verify_chain(session: Session) -> VerifyResult:
-    # Read the head first: events up to head.seq are committed with it, later appends are ignored.
-    head = session.get(EvidenceChainHead, 1)
+    # Hold the head lock so no append commits between reading the events and the head.
+    head = session.get(EvidenceChainHead, 1, with_for_update=True)
     head_seq, head_hash = (head.seq, head.hash) if head else (0, GENESIS_HASH)
     prev_hash = GENESIS_HASH
     expected_seq = 1
     count = 0
-    events = select(EvidenceEvent).where(EvidenceEvent.seq <= head_seq).order_by(EvidenceEvent.seq)
-    for event in session.scalars(events):
+    for event in session.scalars(select(EvidenceEvent).order_by(EvidenceEvent.seq)):
         if event.seq != expected_seq:
             return VerifyResult(False, count, event.seq, f"gap: expected seq {expected_seq}")
         if event.prev_hash != prev_hash:
