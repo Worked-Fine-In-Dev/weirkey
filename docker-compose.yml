@@ -19,7 +19,7 @@ services:
       WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey:weirkey@postgres:5432/weirkey
       WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ${WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:?set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
