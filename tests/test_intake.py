@@ -272,3 +272,15 @@ def test_proposer_runs_without_holding_database_locks(settings: Settings) -> Non
         r = client.post("/v1/requests", json={"text": "anything"}, headers=auth(dev["token"]))
         assert r.status_code == 201, r.text
         assert r.json()["status"] == "submitted"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "show me the restart logs for the payments deployment",
+        "restart payments and scale it to 3 replicas",
+        "scale payments up",
+    ],
+)
+def test_rules_refuse_ambiguous_actions(text: str) -> None:
+    assert isinstance(RuleBasedProposer().propose(text, [STAGING]), NoProposal)

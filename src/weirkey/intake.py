@@ -54,6 +54,11 @@ _REPLICAS = re.compile(r"\bto\s+(\d+)\s*(?:replicas?|pods?)?\b")
 _VERB_OBJECT = re.compile(
     r"\b(?:restart|bounce|reboot|scale|logs?\s+(?:for|of|from))\s+(?:the\s+)?([a-z0-9][a-z0-9-]*)\b"
 )
+_ACTION_VERBS = {
+    "kubernetes.rollout_restart": r"\b(?:restart|bounce|reboot)\b",
+    "kubernetes.scale": r"\bscale\b",
+    "kubernetes.pods.logs": r"\blogs?\b",
+}
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "dev", "qa", "test", "sandbox"}
 _STOPWORDS = {"the", "my", "our", "all", "a", "an", "to", "up", "down", *_ENVS, *_ENV_ALIASES}
@@ -79,14 +84,15 @@ class RuleBasedProposer:
             return NoProposal("could not tell which Kubernetes system is meant", self.model)
 
         params: dict[str, Any] = {}
-        if re.search(r"\b(restart|bounce|reboot)\b", t):
-            action = "kubernetes.rollout_restart"
-        elif re.search(r"\bscale\b", t) and (m := _REPLICAS.search(t)):
-            action, params["replicas"] = "kubernetes.scale", int(m.group(1))
-        elif re.search(r"\blogs?\b", t):
-            action = "kubernetes.pods.logs"
-        else:
-            return NoProposal("no supported action recognized", self.model)
+        actions = [a for a, verb in _ACTION_VERBS.items() if re.search(verb, t)]
+        if len(actions) != 1:
+            reason = "more than one action mentioned" if actions else "no supported action"
+            return NoProposal(reason, self.model)
+        action = actions[0]
+        if action == "kubernetes.scale":
+            if not (m := _REPLICAS.search(t)):
+                return NoProposal("scale request without a replica count", self.model)
+            params["replicas"] = int(m.group(1))
 
         resource = self._resource(t)
         if resource is None:
