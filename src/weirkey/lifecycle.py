@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from weirkey import evidence
 from weirkey.config import Settings
 from weirkey.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
+from weirkey.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
 from weirkey.models import (
     AccessRequest,
     Actor,
     ActorKind,
+    AIProposal,
     Approval,
     ApprovalVerdict,
     DecisionOutcome,
@@ -126,6 +128,7 @@ def submit(
     body: RequestCreate,
     policy: PolicyEngine,
     settings: Settings,
+    proposer: Proposer | None = None,
 ) -> AccessRequest:
     on_behalf_of_id = body.on_behalf_of_id
     if actor.kind is ActorKind.AGENT:
@@ -139,6 +142,9 @@ def submit(
         _check_scope(body.scope, settings)
     if body.system_id is not None:
         _get_system(session, body.system_id)
+    intake = None
+    if body.scope is None and body.text and proposer is not None:
+        intake = _propose(session, proposer, body.text, body.system_id, settings)
 
     req = AccessRequest(
         requester_id=actor.id,
@@ -152,7 +158,9 @@ def submit(
     session.flush()
     decision = None
     if body.scope is not None and body.system_id is not None:
-        decision = _evaluate_scope(session, req, body.system_id, body.scope, policy)
+        decision = _evaluate_scope(session, req, body.system_id, body.scope, policy, "requester")
+    elif isinstance(intake, Proposal):
+        decision = _evaluate_scope(session, req, intake.system_id, intake.scope, policy, "ai")
     evidence.record(
         session,
         "request.submitted",
@@ -165,9 +173,66 @@ def submit(
             "on_behalf_of_id": on_behalf_of_id,
         },
     )
-    if decision is not None:
-        _record_scope(session, req, actor, *decision)
+    proposal_id = _record_intake(session, req, intake) if intake is not None else None
+    if decision is not None and proposal_id is not None:
+        _record_scope(session, req, None, *decision, source="ai", proposal_id=proposal_id)
+    elif decision is not None:
+        _record_scope(session, req, actor.id, *decision, source="requester")
     return req
+
+
+def _propose(
+    session: Session, proposer: Proposer, text: str, system_id: str | None, settings: Settings
+) -> Outcome:
+    stmt = select(System).order_by(System.name)
+    if system_id is not None:
+        stmt = stmt.where(System.id == system_id)
+    candidates = [Candidate(s.id, s.name, s.kind, s.environment) for s in session.scalars(stmt)]
+    if not candidates:
+        return NoProposal("no systems registered", proposer.model)
+    outcome = proposer.propose(text, candidates)
+    if not isinstance(outcome, Proposal):
+        return outcome
+    if outcome.system_id not in {c.id for c in candidates}:
+        return NoProposal("proposal named an unknown system", outcome.model)
+    try:
+        _check_scope(outcome.scope, settings)
+    except InvalidInputError as exc:
+        return NoProposal(exc.detail, outcome.model)
+    return outcome
+
+
+def _record_intake(session: Session, req: AccessRequest, intake: Outcome) -> str | None:
+    if isinstance(intake, NoProposal):
+        evidence.record(
+            session,
+            "ai.unscoped",
+            request_id=req.id,
+            payload={"model": intake.model, "reason": intake.reason},
+        )
+        return None
+    proposal = AIProposal(
+        request_id=req.id,
+        model=intake.model,
+        system_id=intake.system_id,
+        proposed_scope=intake.scope.model_dump(),
+        rationale=intake.rationale,
+    )
+    session.add(proposal)
+    session.flush()
+    evidence.record(
+        session,
+        "ai.proposed",
+        request_id=req.id,
+        payload={
+            "proposal_id": proposal.id,
+            "model": proposal.model,
+            "system_id": proposal.system_id,
+            "scope": proposal.proposed_scope,
+            "rationale": proposal.rationale,
+        },
+    )
+    return proposal.id
 
 
 def set_scope(
@@ -183,8 +248,8 @@ def set_scope(
         raise ForbiddenError("only the requester can set the scope")
     _check_scope(scope, settings)
     _get_system(session, system_id)
-    decision = _evaluate_scope(session, req, system_id, scope, policy)
-    _record_scope(session, req, actor, *decision)
+    decision = _evaluate_scope(session, req, system_id, scope, policy, "requester")
+    _record_scope(session, req, actor.id, *decision, source="requester")
     return req
 
 
@@ -194,26 +259,28 @@ def _evaluate_scope(
     system_id: str,
     scope: Scope,
     policy: PolicyEngine,
+    source: str,
 ) -> tuple[dict[str, Any], PolicyResult]:
     # Ask the policy engine before any evidence write: its latency must not hold the evidence lock.
     req.system_id = system_id
     req.scope = scope.model_dump()
-    pin = policy_input(session, req)
+    pin = policy_input(session, req, source)
     return pin, policy.evaluate(pin)
 
 
 def _record_scope(
     session: Session,
     req: AccessRequest,
-    actor: Actor,
+    actor_id: str | None,
     pin: dict[str, Any],
     result: PolicyResult,
+    **extra: Any,
 ) -> None:
-    _transition(session, req, S.SCOPED, actor.id, system_id=req.system_id, scope=req.scope)
+    _transition(session, req, S.SCOPED, actor_id, system_id=req.system_id, scope=req.scope, **extra)
     _record_decision(session, req, pin, result)
 
 
-def policy_input(session: Session, req: AccessRequest) -> dict[str, Any]:
+def policy_input(session: Session, req: AccessRequest, scope_source: str) -> dict[str, Any]:
     system = session.get(System, req.system_id) if req.system_id else None
     requester = session.get(Actor, req.requester_id)
     on_behalf_of = session.get(Actor, req.on_behalf_of_id) if req.on_behalf_of_id else None
@@ -224,7 +291,7 @@ def policy_input(session: Session, req: AccessRequest) -> dict[str, Any]:
         return {"id": a.id, "kind": a.kind.value, "name": a.name, "owner_id": a.owner_id}
 
     return {
-        "request": {"id": req.id, "scope": req.scope},
+        "request": {"id": req.id, "scope": req.scope, "scope_source": scope_source},
         "requester": actor_view(requester),
         "on_behalf_of": actor_view(on_behalf_of),
         "system": (

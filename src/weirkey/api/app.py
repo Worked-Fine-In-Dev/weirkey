@@ -10,6 +10,7 @@ from weirkey.bootstrap import ensure_bootstrap_admin
 from weirkey.config import Settings, get_settings
 from weirkey.db import make_engine, make_session_factory
 from weirkey.errors import WeirkeyError
+from weirkey.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 
 
@@ -19,7 +20,18 @@ def default_policy(settings: Settings) -> PolicyEngine:
     return RequireApprovalPolicy()
 
 
-def create_app(settings: Settings | None = None, policy: PolicyEngine | None = None) -> FastAPI:
+def default_proposer(settings: Settings) -> Proposer:
+    if settings.llm_url:
+        key = settings.llm_api_key.get_secret_value() if settings.llm_api_key else None
+        return LLMProposer(settings.llm_url, settings.llm_model, key, settings.llm_timeout_seconds)
+    return RuleBasedProposer()
+
+
+def create_app(
+    settings: Settings | None = None,
+    policy: PolicyEngine | None = None,
+    proposer: Proposer | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
     session_factory = make_session_factory(engine)
@@ -36,6 +48,7 @@ def create_app(settings: Settings | None = None, policy: PolicyEngine | None = N
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.policy = policy or default_policy(settings)
+    app.state.proposer = proposer or default_proposer(settings)
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:

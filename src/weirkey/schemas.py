@@ -100,6 +100,7 @@ class ApprovalCreate(BaseModel):
 class AIProposalOut(_Out):
     id: str
     model: str
+    system_id: str | None
     proposed_scope: dict[str, Any]
     rationale: str | None
     created_at: datetime

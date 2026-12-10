@@ -5,8 +5,8 @@ infrastructure access or actions in plain language; AI scopes the request, deter
 policy decides, a human approves when needed, and every step lands in a tamper-evident
 evidence log.
 
-> Status: early scaffold. The core API, data model, evidence log, and OPA policy exist.
-> AI intake, Slack/CLI, and the Kubernetes executor are next — see [Roadmap](#roadmap).
+> Status: early scaffold. The core API, data model, evidence log, OPA policy, and AI intake
+> exist. Slack/CLI and the Kubernetes executor are next — see [Roadmap](#roadmap).
 
 ## How a request flows
 
@@ -18,7 +18,7 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 
 | Status             | Meaning                                                      |
 |--------------------|--------------------------------------------------------------|
-| `submitted`        | Text received, no scope yet (AI intake fills this in later)  |
+| `submitted`        | Text received, no scope yet (AI intake could not scope it)   |
 | `scoped`           | Precise scope set: system, action, resources, duration       |
 | `pending_approval` | Policy says a human must approve                             |
 | `approved`         | Granted until `expires_at`                                   |
@@ -35,9 +35,24 @@ Guardrails built into the core:
   cannot approve. Agents cannot approve at all.
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
-- **Request text is untrusted.** It is stored verbatim and never used as policy input.
+- **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
+  the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
 - **Tamper-evident evidence.** Each event's SHA-256 covers the previous event's hash;
   `GET /v1/evidence/verify` re-walks the chain.
+
+## AI intake
+
+A request with `text` but no `scope` goes to the proposer, which picks one registered system
+(or only `system_id`, if given) and proposes the narrowest action, resources, and duration.
+The proposal is stored as an AI proposal with its own `ai.proposed` evidence event, then goes
+through policy like any other scope. If the proposer can't produce a valid scope (unclear text,
+unknown system, duration over the cap, model unreachable), the request stays `submitted`, an
+`ai.unscoped` event records why, and someone can set the scope with `POST /v1/requests/{id}/scope`.
+
+- **Built-in rules** (default): no LLM; understands restarts, scaling, and logs for a named
+  deployment, e.g. "restart the payments pods in staging for 2 hours".
+- **LLM**: set `WEIRKEY_LLM_URL` to any OpenAI-compatible `/v1` base URL. The prompt marks the
+  request text as untrusted, and replies are validated against the system list and scope schema.
 
 ## Policy
 
@@ -133,6 +148,10 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `WEIRKEY_OPA_URL`                 | unset (approval for all) |
 | `WEIRKEY_OPA_DECISION_PATH`       | `weirkey/decision`       |
 | `WEIRKEY_OPA_TIMEOUT_SECONDS`     | `5.0`                    |
+| `WEIRKEY_LLM_URL`                 | unset (built-in rules)   |
+| `WEIRKEY_LLM_MODEL`               | `gpt-4o-mini`            |
+| `WEIRKEY_LLM_API_KEY`             | unset                    |
+| `WEIRKEY_LLM_TIMEOUT_SECONDS`     | `20.0`                   |
 
 ## Development
 
@@ -151,13 +170,14 @@ uv run alembic revision --autogenerate -m "describe change"
 ```
 
 Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request state machine),
-`evidence.py` (hash chain), `policy.py` (policy engine interface), `api/` (FastAPI routes).
+`evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI proposers),
+`api/` (FastAPI routes).
 
 ## Roadmap
 
 1. Core API, data model, evidence log — *done*
 2. OPA policy engine + starter Rego pack — *done*
-3. AI intake: plain language → scoped request, with a no-LLM stub
+3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens
 6. CI/CD gate, then Backstage plugin and thin web UI

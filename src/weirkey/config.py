@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     opa_url: str | None = None
     opa_decision_path: str = "weirkey/decision"
     opa_timeout_seconds: float = 5.0
+    llm_url: str | None = None
+    llm_model: str = "gpt-4o-mini"
+    llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = 20.0
 
 
 @lru_cache

@@ -76,7 +76,9 @@ def test_scoped_request_flows_to_approval(client: TestClient, make_actor, stagin
 
 def test_text_only_request_waits_for_scope(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev = make_actor("dev")
-    r = client.post("/v1/requests", json={"text": "restart payments"}, headers=auth(dev["token"]))
+    r = client.post(
+        "/v1/requests", json={"text": "something is broken"}, headers=auth(dev["token"])
+    )
     req = r.json()
     assert req["status"] == "submitted"
 

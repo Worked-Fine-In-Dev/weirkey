@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query, status
 from sqlalchemy.orm import Session
 
 from weirkey import lifecycle
-from weirkey.api.deps import ActorDep, PolicyDep, SessionDep, SettingsDep
+from weirkey.api.deps import ActorDep, PolicyDep, ProposerDep, SessionDep, SettingsDep
 from weirkey.models import AccessRequest, Actor, RequestStatus
 from weirkey.schemas import ApprovalCreate, RequestCreate, RequestOut, ScopeUpdate
 
@@ -26,9 +26,10 @@ def submit_request(
     actor: ActorDep,
     session: SessionDep,
     policy: PolicyDep,
+    proposer: ProposerDep,
     settings: SettingsDep,
 ) -> AccessRequest:
-    req = lifecycle.submit(session, actor, body, policy, settings)
+    req = lifecycle.submit(session, actor, body, policy, settings, proposer)
     session.commit()
     session.refresh(req)
     return req

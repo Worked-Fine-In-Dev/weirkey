@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from weirkey.auth import actor_for_token
 from weirkey.config import Settings
+from weirkey.intake import Proposer
 from weirkey.models import Actor
 from weirkey.policy import PolicyEngine
 
@@ -28,9 +29,15 @@ def get_policy(request: Request) -> PolicyEngine:
     return policy
 
 
+def get_proposer(request: Request) -> Proposer:
+    proposer: Proposer = request.app.state.proposer
+    return proposer
+
+
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 PolicyDep = Annotated[PolicyEngine, Depends(get_policy)]
+ProposerDep = Annotated[Proposer, Depends(get_proposer)]
 
 
 def current_actor(

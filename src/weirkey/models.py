@@ -120,6 +120,7 @@ class AIProposal(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     request_id: Mapped[str] = mapped_column(ForeignKey("requests.id"), index=True)
     model: Mapped[str] = mapped_column(String(200))
+    system_id: Mapped[str | None] = mapped_column(ForeignKey("systems.id"))
     proposed_scope: Mapped[dict[str, Any]] = mapped_column(JSON)
     rationale: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
