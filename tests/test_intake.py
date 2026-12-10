@@ -302,3 +302,11 @@ def test_rules_find_workload_name(text: str, resource: str) -> None:
 
 def test_rules_need_a_workload_name() -> None:
     assert isinstance(RuleBasedProposer().propose("restart the deployment", [STAGING]), NoProposal)
+
+
+@pytest.mark.parametrize("text", ["restart payments in preprod", "restart payments on pre-prod"])
+def test_rules_match_system_names_as_whole_words(text: str) -> None:
+    named_prod = Candidate("sys-p", "prod", "kubernetes", "production")
+    assert isinstance(RuleBasedProposer().propose(text, [named_prod]), NoProposal)
+    out = RuleBasedProposer().propose("restart payments on prod", [named_prod])
+    assert isinstance(out, Proposal)

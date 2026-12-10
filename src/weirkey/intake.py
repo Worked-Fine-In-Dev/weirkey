@@ -61,7 +61,7 @@ _ACTION_VERBS = {
     "kubernetes.pods.logs": r"\blogs?\b",
 }
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
-_ENVS = {"production", "staging", "dev", "qa", "test", "sandbox"}
+_ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
 _FILLER = {"the", "my", "our", "all", "a", "an", "to", "up", "down", "in", "on", "for", "of"}
 _VERBS = {"restart", "bounce", "reboot", "scale", "show", "get", "me"}
@@ -121,7 +121,10 @@ class RuleBasedProposer:
     def _pick_system(text: str, systems: list[Candidate]) -> Candidate | None:
         words = _words(text)
         matches = [
-            s for s in systems if s.name.lower() in text or _env(s.environment.lower()) in words
+            s
+            for s in systems
+            if re.search(rf"(?<![a-z0-9-]){re.escape(s.name.lower())}(?![a-z0-9-])", text)
+            or _env(s.environment.lower()) in words
         ]
         if len(matches) == 1:
             return matches[0]
