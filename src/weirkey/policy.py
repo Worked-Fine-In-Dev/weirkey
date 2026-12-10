@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from weirkey.errors import PolicyUnavailableError
 from weirkey.models import DecisionOutcome
@@ -34,8 +34,8 @@ class RequireApprovalPolicy:
 
 class _OPADecision(BaseModel):
     outcome: DecisionOutcome
-    reasons: list[str] = []
-    version: str | None = None
+    reasons: list[str] = Field(min_length=1)
+    version: str = Field(min_length=1)
 
 
 class OPAPolicy:
