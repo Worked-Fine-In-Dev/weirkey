@@ -97,10 +97,14 @@ class VerifyResult:
 
 
 def verify_chain(session: Session) -> VerifyResult:
+    # Read the head first: events up to head.seq are committed with it, later appends are ignored.
+    head = session.get(EvidenceChainHead, 1)
+    head_seq, head_hash = (head.seq, head.hash) if head else (0, GENESIS_HASH)
     prev_hash = GENESIS_HASH
     expected_seq = 1
     count = 0
-    for event in session.scalars(select(EvidenceEvent).order_by(EvidenceEvent.seq)):
+    events = select(EvidenceEvent).where(EvidenceEvent.seq <= head_seq).order_by(EvidenceEvent.seq)
+    for event in session.scalars(events):
         if event.seq != expected_seq:
             return VerifyResult(False, count, event.seq, f"gap: expected seq {expected_seq}")
         if event.prev_hash != prev_hash:
@@ -119,8 +123,6 @@ def verify_chain(session: Session) -> VerifyResult:
         prev_hash = event.hash
         expected_seq += 1
         count += 1
-    head = session.get(EvidenceChainHead, 1)
-    head_seq, head_hash = (head.seq, head.hash) if head else (0, GENESIS_HASH)
     if (head_seq, head_hash) != (count, prev_hash):
         return VerifyResult(False, count, count + 1, "chain head does not match last event")
     return VerifyResult(True, count)

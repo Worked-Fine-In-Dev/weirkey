@@ -2,7 +2,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from weirkey import evidence
-from weirkey.models import EvidenceEvent
+from weirkey.models import EvidenceChainHead, EvidenceEvent
 
 
 def test_chain_appends_and_verifies(session: Session) -> None:
@@ -69,3 +69,14 @@ def test_truncated_tail_is_detected(session: Session) -> None:
     result = evidence.verify_chain(session)
     assert not result.valid
     assert result.first_invalid_seq == 3
+
+
+def test_events_appended_after_head_are_ignored(session: Session) -> None:
+    for i in range(2):
+        evidence.record(session, "evt", payload={"i": i})
+    session.commit()
+    first = session.query(EvidenceEvent).filter(EvidenceEvent.seq == 1).one()
+    session.query(EvidenceChainHead).update({"seq": 1, "hash": first.hash})
+    session.commit()
+    result = evidence.verify_chain(session)
+    assert result.valid and result.events_checked == 1
