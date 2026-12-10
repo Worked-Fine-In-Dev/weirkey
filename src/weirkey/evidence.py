@@ -119,4 +119,8 @@ def verify_chain(session: Session) -> VerifyResult:
         prev_hash = event.hash
         expected_seq += 1
         count += 1
+    head = session.get(EvidenceChainHead, 1)
+    head_seq, head_hash = (head.seq, head.hash) if head else (0, GENESIS_HASH)
+    if (head_seq, head_hash) != (count, prev_hash):
+        return VerifyResult(False, count, count + 1, "chain head does not match last event")
     return VerifyResult(True, count)

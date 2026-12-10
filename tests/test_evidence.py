@@ -41,3 +41,31 @@ def test_deleted_event_is_detected(session: Session) -> None:
     result = evidence.verify_chain(session)
     assert not result.valid
     assert result.first_invalid_seq == 3
+
+
+def test_concurrent_appends_stay_gap_free(app) -> None:  # type: ignore[no-untyped-def]
+    from concurrent.futures import ThreadPoolExecutor
+
+    def append(i: int) -> None:
+        with app.state.session_factory() as s:
+            evidence.record(s, "evt", payload={"i": i})
+            s.commit()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(append, range(40)))
+
+    with app.state.session_factory() as s:
+        result = evidence.verify_chain(s)
+    assert result.valid and result.events_checked == 40
+
+
+def test_truncated_tail_is_detected(session: Session) -> None:
+    for i in range(3):
+        evidence.record(session, "evt", payload={"i": i})
+    session.commit()
+    session.query(EvidenceEvent).filter(EvidenceEvent.seq == 3).delete()
+    session.commit()
+
+    result = evidence.verify_chain(session)
+    assert not result.valid
+    assert result.first_invalid_seq == 3
