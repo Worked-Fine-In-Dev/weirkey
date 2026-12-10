@@ -284,3 +284,21 @@ def test_proposer_runs_without_holding_database_locks(settings: Settings) -> Non
 )
 def test_rules_refuse_ambiguous_actions(text: str) -> None:
     assert isinstance(RuleBasedProposer().propose(text, [STAGING]), NoProposal)
+
+
+@pytest.mark.parametrize(
+    ("text", "resource"),
+    [
+        ("restart the deployment payments", "deployment/payments"),
+        ("restart deployment payments for 1 hour", "deployment/payments"),
+        ("restart the payments deployment in staging", "deployment/payments"),
+    ],
+)
+def test_rules_find_workload_name(text: str, resource: str) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING])
+    assert isinstance(out, Proposal)
+    assert out.scope.resources == [resource]
+
+
+def test_rules_need_a_workload_name() -> None:
+    assert isinstance(RuleBasedProposer().propose("restart the deployment", [STAGING]), NoProposal)

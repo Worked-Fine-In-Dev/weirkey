@@ -48,6 +48,7 @@ DEFAULT_DURATION_SECONDS = 3600
 _UNIT_SECONDS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hr": 3600, "hour": 3600}
 _DURATION = re.compile(r"\bfor\s+(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?)\b")
 _RESOURCE = re.compile(r"\b([a-z0-9][a-z0-9-]*)\s+(?:pods?|deployment|service|app)\b")
+_KIND_FIRST_RESOURCE = re.compile(r"\b(?:deployment|service|app)\s+([a-z0-9][a-z0-9-]*)\b")
 _EXPLICIT_RESOURCE = re.compile(r"\bdeployment/([a-z0-9][a-z0-9-]*)\b")
 _NAMESPACE = re.compile(r"\bnamespace\s+([a-z0-9][a-z0-9-]*)\b")
 _REPLICAS = re.compile(r"\bto\s+(\d+)\s*(?:replicas?|pods?)?\b")
@@ -61,7 +62,10 @@ _ACTION_VERBS = {
 }
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "dev", "qa", "test", "sandbox"}
-_STOPWORDS = {"the", "my", "our", "all", "a", "an", "to", "up", "down", *_ENVS, *_ENV_ALIASES}
+_KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
+_FILLER = {"the", "my", "our", "all", "a", "an", "to", "up", "down", "in", "on", "for", "of"}
+_VERBS = {"restart", "bounce", "reboot", "scale", "show", "get", "me"}
+_STOPWORDS = _FILLER | _KINDS | _VERBS | _ENVS | set(_ENV_ALIASES)
 
 
 def _env(word: str) -> str:
@@ -129,7 +133,8 @@ class RuleBasedProposer:
     def _resource(text: str) -> str | None:
         if m := _EXPLICIT_RESOURCE.search(text):
             return m.group(1)
-        names = _RESOURCE.findall(text) + _VERB_OBJECT.findall(text)
+        found = (_RESOURCE, _KIND_FIRST_RESOURCE, _VERB_OBJECT)
+        names = [n for pattern in found for n in pattern.findall(text)]
         names = [n for n in names if n not in _STOPWORDS]
         return names[0] if names else None
 
