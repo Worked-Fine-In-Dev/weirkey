@@ -17,7 +17,8 @@ COPY migrations ./migrations
 COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 
-RUN useradd --system --uid 10001 weirkey
+RUN useradd --system --uid 10001 weirkey && mkdir -p /app/data && chown weirkey /app/data
+ENV WEIRKEY_DATABASE_URL=sqlite:////app/data/weirkey.db
 USER weirkey
 
 EXPOSE 8000
