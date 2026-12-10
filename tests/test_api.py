@@ -187,3 +187,29 @@ def test_timestamps_are_utc_aware(client: TestClient, make_actor, staging) -> No
     dev = make_actor("dev")
     req = client.post("/v1/requests", json={"text": "x"}, headers=auth(dev["token"])).json()
     assert req["created_at"].endswith(("Z", "+00:00"))
+
+
+def test_duplicate_external_id_conflicts(client: TestClient) -> None:
+    body = {"kind": "human", "name": "a", "external_id": "a@example.com"}
+    assert client.post("/v1/actors", json=body).status_code == 201
+    assert client.post("/v1/actors", json=body).status_code == 409
+
+
+def test_cancel_after_expiry_records_expiry(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    import time
+
+    dev, lead = make_actor("dev"), make_actor("lead")
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": {**SCOPE, "duration_seconds": 1}},
+        headers=auth(dev["token"]),
+    ).json()
+    client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(lead["token"]),
+    )
+    time.sleep(1.1)
+    r = client.post(f"/v1/requests/{req['id']}/cancel", headers=auth(dev["token"]))
+    assert r.status_code == 409
+    assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "expired"

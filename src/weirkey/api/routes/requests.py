@@ -1,13 +1,23 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
+from sqlalchemy.orm import Session
 
 from weirkey import lifecycle
 from weirkey.api.deps import ActorDep, PolicyDep, SessionDep, SettingsDep
-from weirkey.models import AccessRequest, RequestStatus
+from weirkey.models import AccessRequest, Actor, RequestStatus
 from weirkey.schemas import ApprovalCreate, RequestCreate, RequestOut, ScopeUpdate
 
 router = APIRouter(prefix="/v1/requests", tags=["requests"])
+
+
+def _load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRequest:
+    """Lock the request and record a lapsed approval before any state change is attempted."""
+    req = lifecycle.get_request(session, actor, request_id, for_update=True)
+    if lifecycle.expire_if_due(session, req):
+        session.commit()
+        req = lifecycle.get_request(session, actor, request_id, for_update=True)
+    return req
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=RequestOut)
@@ -56,7 +66,7 @@ def set_scope(
     policy: PolicyDep,
     settings: SettingsDep,
 ) -> AccessRequest:
-    req = lifecycle.get_request(session, actor, request_id)
+    req = _load_for_update(session, actor, request_id)
     lifecycle.set_scope(session, actor, req, body.system_id, body.scope, policy, settings)
     session.commit()
     session.refresh(req)
@@ -67,7 +77,7 @@ def set_scope(
 def approve(
     request_id: str, body: ApprovalCreate, actor: ActorDep, session: SessionDep
 ) -> AccessRequest:
-    req = lifecycle.get_request(session, actor, request_id)
+    req = _load_for_update(session, actor, request_id)
     lifecycle.approve(session, actor, req, body.verdict, body.comment)
     session.commit()
     session.refresh(req)
@@ -76,7 +86,7 @@ def approve(
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
 def cancel(request_id: str, actor: ActorDep, session: SessionDep) -> AccessRequest:
-    req = lifecycle.get_request(session, actor, request_id)
+    req = _load_for_update(session, actor, request_id)
     lifecycle.cancel(session, actor, req)
     session.commit()
     session.refresh(req)
