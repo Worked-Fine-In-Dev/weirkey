@@ -42,10 +42,13 @@ def list_requests(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[AccessRequest]:
     reqs = lifecycle.list_requests(session, actor, status, limit)
-    if any([lifecycle.expire_if_due(session, r) for r in reqs]):
-        session.commit()
-        if status is not None:
-            reqs = [r for r in reqs if r.status is status]
+    expired = False
+    for r in reqs:
+        if lifecycle.expire_if_due(session, r):
+            session.commit()
+            expired = True
+    if expired and status is not None:
+        reqs = [r for r in reqs if r.status is status]
     return reqs
 
 

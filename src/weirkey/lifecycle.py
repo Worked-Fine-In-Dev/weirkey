@@ -101,12 +101,20 @@ def list_requests(
     return list(session.scalars(stmt))
 
 
-def expire_if_due(session: Session, req: AccessRequest) -> bool:
-    if (
+def _is_due(req: AccessRequest) -> bool:
+    return (
         req.status is S.APPROVED
         and req.expires_at is not None
         and _as_utc(req.expires_at) <= utcnow()
-    ):
+    )
+
+
+def expire_if_due(session: Session, req: AccessRequest) -> bool:
+    if not _is_due(req):
+        return False
+    # Lock the request before the evidence head, the same order as other state changes.
+    session.refresh(req, with_for_update=True)
+    if _is_due(req):
         _transition(session, req, S.EXPIRED, None, reason="approval window elapsed")
         return True
     return False
