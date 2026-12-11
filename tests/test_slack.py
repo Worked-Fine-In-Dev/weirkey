@@ -24,6 +24,7 @@ from weirkey.slack import (
     ApprovalCard,
     SlackClient,
     clip,
+    duration_text,
     escape,
     verify_signature,
 )
@@ -214,6 +215,11 @@ def test_card_with_clipped_scope_offers_only_deny() -> None:
     assert [b["action_id"] for b in blocks[-1]["elements"]] == [DENY_ACTION]
     assert "weirkey show r1" in blocks[0]["text"]["text"]
     assert [b["action_id"] for b in _card("x")[-1]["elements"]] == [APPROVE_ACTION, DENY_ACTION]
+
+
+def test_duration_text_is_exact() -> None:
+    assert duration_text(1800) == "30 min"
+    assert duration_text(90) == "90 s"
 
 
 def test_clip_does_not_cut_entities() -> None:

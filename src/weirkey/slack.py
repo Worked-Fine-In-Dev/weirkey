@@ -45,6 +45,11 @@ def escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def duration_text(seconds: int) -> str:
+    """Exact duration: whole minutes when they divide evenly, else seconds."""
+    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"
+
+
 def clip(escaped: str, limit: int) -> str:
     """Shorten escaped text to `limit` characters without cutting an `&amp;`-style entity."""
     if len(escaped) <= limit:
@@ -102,7 +107,8 @@ class ApprovalCard:
             resources = ", ".join(str(r) for r in self.scope.get("resources", []))
             action = show(str(self.scope.get("action")), 200)
             lines.append(f"*Action:* `{action}` on {show(resources, 600)}")
-            lines.append(f"*Duration:* {int(self.scope.get('duration_seconds', 0)) // 60} min")
+            seconds = int(self.scope.get("duration_seconds", 0))
+            lines.append(f"*Duration:* {duration_text(seconds)}")
             if params := self.scope.get("params"):
                 lines.append(f"*Params:* `{show(str(params), 600)}`")
         if self.reasons:

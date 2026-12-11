@@ -7,6 +7,8 @@ from typing import Annotated, Any, NoReturn
 import httpx
 import typer
 
+from weirkey.slack import duration_text
+
 app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
 systems_app = typer.Typer(help="Target systems.")
 actors_app = typer.Typer(help="People and agents (admin).")
@@ -79,7 +81,7 @@ def _print_request(req: dict[str, Any]) -> None:
         typer.echo(f"  system:   {req['system_id']}")
         resources = ", ".join(scope["resources"])
         typer.echo(f"  action:   {_safe(scope['action'])} on {_safe(resources)}")
-        typer.echo(f"  duration: {scope['duration_seconds'] // 60} min")
+        typer.echo(f"  duration: {duration_text(scope['duration_seconds'])}")
         if scope.get("params"):
             typer.echo(f"  params:   {json.dumps(scope['params'])}")
     if req.get("proposals"):
