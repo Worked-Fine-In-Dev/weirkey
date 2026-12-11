@@ -228,6 +228,8 @@ def verify(as_json: JsonOpt = False) -> None:
     result = _call("GET", "/v1/evidence/verify")
     if as_json:
         _print_json(result)
+        if not result["valid"]:
+            raise typer.Exit(1)
     elif result["valid"]:
         typer.echo(f"valid: {result['events_checked']} events checked")
     else:

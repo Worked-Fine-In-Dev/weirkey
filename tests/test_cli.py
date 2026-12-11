@@ -138,3 +138,10 @@ def test_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEIRKEY_API_URL", "http://127.0.0.1:9")
     result = runner.invoke(cli.app, ["whoami"])
     assert result.exit_code == 1 and "could not reach Weirkey" in result.output
+
+
+@pytest.mark.parametrize("args", [["verify"], ["verify", "--json"]])
+def test_verify_fails_on_broken_chain(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
+    broken = {"valid": False, "events_checked": 3, "first_invalid_seq": 2, "error": "bad hash"}
+    monkeypatch.setattr(cli, "_call", lambda *a, **k: broken)
+    assert runner.invoke(cli.app, args).exit_code == 1
