@@ -238,12 +238,15 @@ Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sideca
 starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 
 ```bash
-export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 helm install weirkey charts/weirkey -n weirkey --create-namespace \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" \
-  --set secrets.WEIRKEY_EVIDENCE_KEY="$(openssl rand -hex 32)" \
+  --set secrets.WEIRKEY_EVIDENCE_KEY="$WEIRKEY_EVIDENCE_KEY" \
   --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
 ```
+
+Save `WEIRKEY_EVIDENCE_KEY` somewhere safe. The data volume is kept when you uninstall, and a
+reinstall must reuse the same key, or the existing evidence fails verification.
 
 The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
