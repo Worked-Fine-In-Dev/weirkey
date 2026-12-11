@@ -134,9 +134,13 @@ class Client:
         deadline = None if timeout is None else time.monotonic() + timeout
         req = current or self.get(request_id)
         while req["status"] in WAITING:
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError(f"request {request_id} is still {req['status']}")
-            time.sleep(poll_interval)
+            pause = poll_interval
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"request {request_id} is still {req['status']}")
+                pause = min(pause, remaining)
+            time.sleep(pause)
             req = self.get(request_id)
         return req
 

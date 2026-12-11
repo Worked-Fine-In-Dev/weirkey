@@ -89,3 +89,22 @@ def test_unreachable_server() -> None:
     with pytest.raises(WeirkeyError, match="could not reach") as err:
         Client("http://127.0.0.1:9", "wk_x").whoami()
     assert err.value.status_code is None
+
+
+def test_wait_never_sleeps_past_the_timeout(
+    connect, people, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    dev = connect(people["dev"]["token"])
+    pending = dev.request("restart the payments pods in staging")
+    clock = [0.0]
+    naps: list[float] = []
+
+    def nap(seconds: float) -> None:
+        naps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr("weirkey.client.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("weirkey.client.time.sleep", nap)
+    with pytest.raises(TimeoutError):
+        dev.wait(pending["id"], timeout=5, poll_interval=60)
+    assert naps == [5]
