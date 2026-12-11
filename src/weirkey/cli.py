@@ -238,6 +238,7 @@ def credentials(
         try:
             issued = _call("POST", f"/v1/requests/{request_id}/credentials")
         except BaseException:
+            f.close()  # Windows can't delete an open file
             if not existed:
                 path.unlink(missing_ok=True)
             raise
