@@ -208,10 +208,14 @@ def cancel(request_id: str, as_json: JsonOpt = False) -> None:
 @app.command()
 def evidence(
     request_id: Annotated[str | None, typer.Option("--request", help="Only this request.")] = None,
+    after_seq: Annotated[int, typer.Option(min=0, help="Start after this seq (paging).")] = 0,
+    limit: Annotated[int, typer.Option(min=1, max=1000)] = 200,
     as_json: JsonOpt = False,
 ) -> None:
-    """Read the evidence log (all of it needs admin)."""
-    params = {"request_id": request_id} if request_id else {}
+    """Read the evidence log (all of it needs admin). Page with --after-seq <last seq shown>."""
+    params: dict[str, Any] = {"after_seq": after_seq, "limit": limit}
+    if request_id:
+        params["request_id"] = request_id
     events = _call("GET", "/v1/evidence", params=params)
     if as_json:
         _print_json(events)

@@ -145,3 +145,10 @@ def test_verify_fails_on_broken_chain(monkeypatch: pytest.MonkeyPatch, args: lis
     broken = {"valid": False, "events_checked": 3, "first_invalid_seq": 2, "error": "bad hash"}
     monkeypatch.setattr(cli, "_call", lambda *a, **k: broken)
     assert runner.invoke(cli.app, args).exit_code == 1
+
+
+def test_evidence_pages(run: Run, people: dict[str, Any]) -> None:
+    first = _json(run("evidence", "--limit", "2", "--json"))
+    after = str(first[-1]["seq"])
+    second = _json(run("evidence", "--after-seq", after, "--limit", "2", "--json"))
+    assert len(first) == 2 and second and second[0]["seq"] > first[-1]["seq"]
