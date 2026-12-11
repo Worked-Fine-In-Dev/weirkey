@@ -33,3 +33,26 @@ default
 {{- define "weirkey.secretName" -}}
 {{- default (include "weirkey.fullname" .) .Values.existingSecret -}}
 {{- end -}}
+
+{{/*
+The release revision in which the chart-managed secrets last changed: kept from the running
+Deployment while the Secret's data is unchanged, else the current revision.
+*/}}
+{{- define "weirkey.secretsVersion" -}}
+{{- $name := include "weirkey.fullname" . -}}
+{{- $want := dict -}}
+{{- range $key, $value := .Values.secrets -}}
+{{- if $value -}}{{- $_ := set $want $key (toString $value | b64enc) -}}{{- end -}}
+{{- end -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- $deployment := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
+{{- $previous := "" -}}
+{{- if $deployment -}}
+{{- $previous = index ($deployment.spec.template.metadata.annotations | default dict) "weirkey.dev/secrets-version" | default "" -}}
+{{- end -}}
+{{- if and $secret $previous (eq (toJson ($secret.data | default dict)) (toJson $want)) -}}
+{{- $previous -}}
+{{- else -}}
+{{- .Release.Revision -}}
+{{- end -}}
+{{- end }}
