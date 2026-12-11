@@ -134,3 +134,21 @@ def test_execute_has_weirkey_make_the_change(connect, people, staging, app) -> N
     done = dev.execute(req["id"])
     assert done["status"] == "completed"
     assert done["execution"]["result"]["deployments"]
+
+
+def test_admin_can_link_disable_and_revoke(connect, people) -> None:  # type: ignore[no-untyped-def]
+    from tests.conftest import ADMIN_TOKEN
+
+    admin, dev = connect(ADMIN_TOKEN), people["dev"]
+    linked = admin.update_actor(dev["id"], external_id="slack:UDEV", approver=True)
+    assert linked["external_id"] == "slack:UDEV" and linked["is_approver"] is True
+
+    fresh = connect(dev["token"]).rotate_token()
+    with pytest.raises(WeirkeyError):
+        connect(dev["token"]).whoami()
+    assert connect(fresh).whoami()["id"] == dev["id"]
+
+    assert admin.revoke_tokens(dev["id"]) == 1
+    with pytest.raises(WeirkeyError):
+        connect(fresh).whoami()
+    assert admin.update_actor(dev["id"], disabled=True)["disabled"] is True

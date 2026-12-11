@@ -1,23 +1,27 @@
 from fastapi import APIRouter, status
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
 from weirkey_server.api.deps import ActorDep, AdminDep, SessionDep
-from weirkey_server.auth import issue_token
+from weirkey_server.auth import issue_token, revoke_tokens
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.models import Actor, ActorKind
-from weirkey_server.schemas import ActorCreate, ActorOut, ActorWithToken, TokenOut
+from weirkey_server.schemas import (
+    ActorCreate,
+    ActorOut,
+    ActorUpdate,
+    ActorWithToken,
+    RevokedOut,
+    TokenOut,
+)
 
 router = APIRouter(prefix="/v1/actors", tags=["actors"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=ActorWithToken)
 def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> ActorWithToken:
-    if (
-        body.external_id is not None
-        and session.scalars(select(Actor).where(Actor.external_id == body.external_id)).first()
-    ):
-        raise ConflictError(f"an actor with external_id {body.external_id} already exists")
+    _check_external_id_free(session, body.external_id)
     if body.owner_id is not None:
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
@@ -25,7 +29,7 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
     actor = Actor(**body.model_dump())
     session.add(actor)
     session.flush()
-    token = issue_token(session, actor)
+    token = issue_token(session, actor, issued_by=admin)
     evidence.record(
         session,
         "actor.created",
@@ -46,12 +50,74 @@ def me(actor: ActorDep) -> Actor:
     return actor
 
 
+@router.post("/me/tokens", status_code=status.HTTP_201_CREATED, response_model=TokenOut)
+def rotate_my_token(actor: ActorDep, session: SessionDep) -> TokenOut:
+    """Replace every token you hold, including any an admin minted, with one only you know."""
+    revoke_tokens(session, actor)
+    token = issue_token(session, actor, issued_by=actor)
+    evidence.record(session, "token.rotated", actor_id=actor.id, payload={"for_actor": actor.id})
+    session.commit()
+    return TokenOut(token=token)
+
+
+@router.patch("/{actor_id}", response_model=ActorOut)
+def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: SessionDep) -> Actor:
+    actor = _get(session, actor_id)
+    changes = body.model_dump(exclude_unset=True)
+    if "external_id" in changes and changes["external_id"] != actor.external_id:
+        _check_external_id_free(session, changes["external_id"])
+    if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
+        raise InvalidInputError("agents cannot be approvers")
+    if changes.get("disabled") and actor.id == admin.id:
+        raise InvalidInputError("you cannot disable yourself")
+    for field in ("is_approver", "disabled"):
+        if field in changes and changes[field] is None:
+            raise InvalidInputError(f"{field} must be true or false")
+    for field, value in changes.items():
+        setattr(actor, field, value)
+    if actor.disabled:
+        revoke_tokens(session, actor)
+    evidence.record(
+        session, "actor.updated", actor_id=admin.id, payload={"actor": actor.id, "changes": changes}
+    )
+    session.commit()
+    return actor
+
+
 @router.post("/{actor_id}/tokens", status_code=status.HTTP_201_CREATED, response_model=TokenOut)
 def create_token(actor_id: str, admin: AdminDep, session: SessionDep) -> TokenOut:
-    actor = session.get(Actor, actor_id)
-    if actor is None:
-        raise NotFoundError("actor not found")
-    token = issue_token(session, actor)
+    actor = _get(session, actor_id)
+    if actor.disabled:
+        raise InvalidInputError("actor is disabled")
+    token = issue_token(session, actor, issued_by=admin)
     evidence.record(session, "token.issued", actor_id=admin.id, payload={"for_actor": actor.id})
     session.commit()
     return TokenOut(token=token)
+
+
+@router.delete("/{actor_id}/tokens", response_model=RevokedOut)
+def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> RevokedOut:
+    actor = _get(session, actor_id)
+    if actor.id == admin.id:
+        raise InvalidInputError("rotate your own token with POST /v1/actors/me/tokens instead")
+    count = revoke_tokens(session, actor)
+    evidence.record(
+        session, "token.revoked", actor_id=admin.id, payload={"for_actor": actor.id, "count": count}
+    )
+    session.commit()
+    return RevokedOut(revoked=count)
+
+
+def _get(session: Session, actor_id: str) -> Actor:
+    actor = session.get(Actor, actor_id)
+    if actor is None:
+        raise NotFoundError("actor not found")
+    return actor
+
+
+def _check_external_id_free(session: Session, external_id: str | None) -> None:
+    if (
+        external_id is not None
+        and session.scalars(select(Actor).where(Actor.external_id == external_id)).first()
+    ):
+        raise ConflictError(f"an actor with external_id {external_id} already exists")

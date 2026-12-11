@@ -122,6 +122,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
           "external_id": {
             "anyOf": [
               {
@@ -172,9 +176,51 @@
           "owner_id",
           "is_admin",
           "is_approver",
+          "disabled",
           "created_at"
         ],
         "title": "ActorOut",
+        "type": "object"
+      },
+      "ActorUpdate": {
+        "description": "Fields an admin may change. Omitted fields are left as they are.",
+        "properties": {
+          "disabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "is_approver": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Approver"
+          }
+        },
+        "title": "ActorUpdate",
         "type": "object"
       },
       "ActorWithToken": {
@@ -183,6 +229,10 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
           },
           "external_id": {
             "anyOf": [
@@ -238,6 +288,7 @@
           "owner_id",
           "is_admin",
           "is_approver",
+          "disabled",
           "created_at",
           "token"
         ],
@@ -705,6 +756,19 @@
         "title": "RequestStatus",
         "type": "string"
       },
+      "RevokedOut": {
+        "properties": {
+          "revoked": {
+            "title": "Revoked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "RevokedOut",
+        "type": "object"
+      },
       "Scope": {
         "description": "A precise, least-privilege description of what is being asked for.",
         "properties": {
@@ -733,8 +797,11 @@
               ]
             ],
             "items": {
+              "maxLength": 253,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 50,
             "minItems": 1,
             "title": "Resources",
             "type": "array"
@@ -928,6 +995,10 @@
             ],
             "title": "First Invalid Seq"
           },
+          "keyed": {
+            "title": "Keyed",
+            "type": "boolean"
+          },
           "valid": {
             "title": "Valid",
             "type": "boolean"
@@ -937,7 +1008,8 @@
           "valid",
           "events_checked",
           "first_invalid_seq",
-          "error"
+          "error",
+          "keyed"
         ],
         "title": "VerifyOut",
         "type": "object"
@@ -1081,7 +1153,136 @@
         ]
       }
     },
+    "/v1/actors/me/tokens": {
+      "post": {
+        "description": "Replace every token you hold, including any an admin minted, with one only you know.",
+        "operationId": "rotate_my_token_v1_actors_me_tokens_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rotate My Token",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/actors/{actor_id}": {
+      "patch": {
+        "operationId": "update_actor_v1_actors__actor_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActorUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Actor",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
     "/v1/actors/{actor_id}/tokens": {
+      "delete": {
+        "operationId": "revoke_actor_tokens_v1_actors__actor_id__tokens_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Actor Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
       "post": {
         "operationId": "create_token_v1_actors__actor_id__tokens_post",
         "parameters": [

@@ -7,19 +7,22 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings
 from weirkey_server.models import Actor, ActorKind
 
+ONE = "wk_one_" + "1" * 32
+TWO = "wk_two_" + "2" * 32
+
 
 def test_rotating_bootstrap_token_revokes_old(session: Session, settings: Settings) -> None:
     ensure_bootstrap_admin(
-        session, settings.model_copy(update={"bootstrap_admin_token": SecretStr("wk_one")})
+        session, settings.model_copy(update={"bootstrap_admin_token": SecretStr(ONE)})
     )
-    first = actor_for_token(session, "wk_one")
+    first = actor_for_token(session, ONE)
     assert first is not None and first.is_admin
 
     ensure_bootstrap_admin(
-        session, settings.model_copy(update={"bootstrap_admin_token": SecretStr("wk_two")})
+        session, settings.model_copy(update={"bootstrap_admin_token": SecretStr(TWO)})
     )
-    assert actor_for_token(session, "wk_one") is None
-    second = actor_for_token(session, "wk_two")
+    assert actor_for_token(session, ONE) is None
+    second = actor_for_token(session, TWO)
     assert second is not None and second.id == first.id
 
 
@@ -30,23 +33,40 @@ def _with_token(settings: Settings, token: str, name: str = "admin") -> Settings
 
 
 def test_revoked_bootstrap_token_is_rejected(session: Session, settings: Settings) -> None:
-    ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
-    ensure_bootstrap_admin(session, _with_token(settings, "wk_two"))
+    ensure_bootstrap_admin(session, _with_token(settings, ONE))
+    ensure_bootstrap_admin(session, _with_token(settings, TWO))
     with pytest.raises(RuntimeError, match="revoked"):
-        ensure_bootstrap_admin(session, _with_token(settings, "wk_one"))
-    assert actor_for_token(session, "wk_one") is None
-    assert actor_for_token(session, "wk_two") is not None
+        ensure_bootstrap_admin(session, _with_token(settings, ONE))
+    assert actor_for_token(session, ONE) is None
+    assert actor_for_token(session, TWO) is not None
 
 
 def test_rotation_ignores_other_admins_with_same_name(session: Session, settings: Settings) -> None:
-    ensure_bootstrap_admin(session, _with_token(settings, "wk_one", name="root"))
+    ensure_bootstrap_admin(session, _with_token(settings, ONE, name="root"))
     other = Actor(kind=ActorKind.HUMAN, name="ops", is_admin=True)
     session.add(other)
     session.flush()
-    other_token = issue_token(session, other)
+    other_token = issue_token(session, other, issued_by=other)
     session.commit()
 
-    ensure_bootstrap_admin(session, _with_token(settings, "wk_two", name="ops"))
+    ensure_bootstrap_admin(session, _with_token(settings, TWO, name="ops"))
     assert actor_for_token(session, other_token) is not None
-    rotated = actor_for_token(session, "wk_two")
+    rotated = actor_for_token(session, TWO)
     assert rotated is not None and rotated.id != other.id
+
+
+def test_short_bootstrap_token_is_refused(settings: Settings) -> None:
+    with pytest.raises(ValueError, match="at least 32"):
+        Settings(database_url=settings.database_url, bootstrap_admin_token="wk_dev_admin")
+
+
+def test_unsetting_bootstrap_token_revokes_it(session: Session, settings: Settings) -> None:
+    ensure_bootstrap_admin(session, _with_token(settings, ONE))
+    admin = actor_for_token(session, ONE)
+    assert admin is not None
+    minted = issue_token(session, admin, issued_by=admin)
+    session.commit()
+
+    ensure_bootstrap_admin(session, settings.model_copy(update={"bootstrap_admin_token": None}))
+    assert actor_for_token(session, ONE) is None
+    assert actor_for_token(session, minted) is not None, "only the environment token is revoked"

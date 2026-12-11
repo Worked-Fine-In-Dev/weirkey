@@ -8,14 +8,18 @@ imagePullSecrets: []
 # Secret values, passed to the API as environment variables. Leave unset what you don't use.
 # For production, create the Secret yourself and set existingSecret instead.
 secrets:
-  # Creates an admin actor with this token on first start.
+  # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
+  # Remove it once you have created your own admin: unsetting it revokes the token.
   WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
+  # Required. Keys the evidence hash chain; 32+ characters, keep it stable and out of the database.
+  WEIRKEY_EVIDENCE_KEY: ""
   # Postgres, e.g. postgresql+psycopg://user:pass@host:5432/weirkey. Unset uses SQLite on the volume below.
   WEIRKEY_DATABASE_URL: ""
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
+# The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
 existingSecret: ""
 
 # Other settings as environment variables (see the README's Configuration table), e.g.
