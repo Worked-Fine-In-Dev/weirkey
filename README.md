@@ -254,7 +254,7 @@ The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor
 you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
 (the pod doesn't restart when that Secret changes, so run `kubectl rollout restart` after
-editing it; with chart-managed secrets, every `helm upgrade` restarts the pod).
+editing it; with chart-managed secrets, an upgrade that changes them restarts the pod).
 The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
 `image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
 restart and a log request end to end (CI runs it).
