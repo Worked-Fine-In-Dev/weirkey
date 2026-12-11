@@ -9,22 +9,35 @@ ns=weirkey-smoke
 apps=weirkey-smoke-apps
 token=wk_smoke_$(openssl rand -hex 16)
 work=$(mktemp -d)
+created=()
 cleanup() {
   [[ -n ${pf:-} ]] && kill "$pf" 2>/dev/null || true
-  helm uninstall weirkey -n "$ns" --wait >/dev/null 2>&1 || true
-  kubectl delete ns "$ns" "$apps" --ignore-not-found --wait=false >/dev/null
+  if ((${#created[@]})); then
+    helm uninstall weirkey -n "$ns" --wait >/dev/null 2>&1 || true
+    kubectl delete ns "${created[@]}" --ignore-not-found --wait=false >/dev/null
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+# Only ever delete namespaces this run created.
+for n in "$ns" "$apps"; do
+  if kubectl get ns "$n" >/dev/null 2>&1; then
+    echo "namespace $n already exists; delete it or use another cluster"; exit 1
+  fi
+done
 
 docker build -q -t weirkey-server:smoke -f server/Dockerfile .
 kind load docker-image weirkey-server:smoke --name "$cluster"
 
 kubectl create ns "$apps"
+created+=("$apps")
+kubectl create ns "$ns"
+created+=("$ns")
 kubectl -n "$apps" create deployment payments --image=registry.k8s.io/pause:3.10
 kubectl -n "$apps" create deployment ledger --image=registry.k8s.io/pause:3.10
 
-helm install weirkey charts/weirkey -n "$ns" --create-namespace --wait --timeout 3m \
+helm install weirkey charts/weirkey -n "$ns" --wait --timeout 3m \
   --set image.repository=weirkey-server --set image.tag=smoke \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$token" \
   --set "rbac.namespaces={$apps}"
