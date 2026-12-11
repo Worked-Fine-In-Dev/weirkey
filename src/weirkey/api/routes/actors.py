@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from weirkey import evidence
-from weirkey.api.deps import ActorDep, AdminDep, SessionDep
+from weirkey.api.deps import ActorDep, AdminDep, SessionDep, TokenDep
 from weirkey.auth import issue_token, revoke_tokens
 from weirkey.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey.models import Actor, ActorKind
@@ -44,10 +44,15 @@ def me(actor: ActorDep) -> Actor:
 
 
 @router.post("/me/tokens", status_code=status.HTTP_201_CREATED, response_model=TokenOut)
-def rotate_my_token(actor: ActorDep, session: SessionDep) -> TokenOut:
-    """Replace every token you hold, including any an admin minted, with one only you know."""
+def rotate_my_token(actor: ActorDep, current: TokenDep, session: SessionDep) -> TokenOut:
+    """Replace every token you hold with a new one.
+
+    The new token keeps the issuer of the one used to rotate: whoever minted your token could
+    have rotated it too, so rotating never makes it count as independently yours.
+    """
+    issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
-    token = issue_token(session, actor, issued_by=actor)
+    token = issue_token(session, actor, issued_by=issuer or actor)
     evidence.record(session, "token.rotated", actor_id=actor.id, payload={"for_actor": actor.id})
     session.commit()
     return TokenOut(token=token)
@@ -63,9 +68,6 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:
         raise InvalidInputError("you cannot disable yourself")
-    for field in ("is_approver", "disabled"):
-        if field in changes and changes[field] is None:
-            raise InvalidInputError(f"{field} must be true or false")
     for field, value in changes.items():
         setattr(actor, field, value)
     if actor.disabled:
