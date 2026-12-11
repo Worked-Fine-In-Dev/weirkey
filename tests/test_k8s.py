@@ -15,7 +15,14 @@ from kubernetes import client, config
 
 from weirkey.errors import ExecutorError, InvalidInputError
 from weirkey.execution import Grant
-from weirkey.k8s import KubernetesExecutor, kubeconfig, namespace_for, parse_resource, rules_for
+from weirkey.k8s import (
+    KubernetesExecutor,
+    kubeconfig,
+    label_selector,
+    namespace_for,
+    parse_resource,
+    rules_for,
+)
 from weirkey.models import utcnow
 
 
@@ -105,6 +112,22 @@ def test_plan_is_deterministic_and_secret_free() -> None:
     assert plan["namespace"] == "default"
     assert plan["system_config"] == {"context": "kind-weirkey", "in_cluster": None}
     assert "nope" not in json.dumps(plan)
+
+
+def test_label_selector_keeps_match_expressions() -> None:
+    req = client.V1LabelSelectorRequirement
+    selector = client.V1LabelSelector(
+        match_labels={"tier": "web", "app": "payments"},
+        match_expressions=[
+            req(key="track", operator="In", values=["stable", "canary"]),
+            req(key="env", operator="NotIn", values=["dev"]),
+            req(key="owner", operator="Exists"),
+            req(key="legacy", operator="DoesNotExist"),
+        ],
+    )
+    assert label_selector(selector) == (
+        "app=payments,tier=web,track in (stable,canary),env notin (dev),owner,!legacy"
+    )
 
 
 def test_kubeconfig_embeds_ca_and_token(tmp_path: Path) -> None:
@@ -234,8 +257,17 @@ def test_logs_token_reads_only_the_deployments_pods(cluster, tmp_path: Path) -> 
         if len(pods) == 2 and all(p.status.phase == "Running" for p in pods):
             break
         time.sleep(1)
+    # Carries the payments labels but isn't owned by the deployment.
+    imposter = client.V1Pod(
+        metadata=client.V1ObjectMeta(name="imposter", labels={"app": "payments"}),
+        spec=client.V1PodSpec(
+            containers=[client.V1Container(name="app", image="registry.k8s.io/pause:3.10")]
+        ),
+    )
+    core.create_namespaced_pod(ns, imposter)
     plan, cfg = issue(executor, grant("kubernetes.pods.logs", params={"namespace": ns}), tmp_path)
     names = {p.metadata.name: p.metadata.labels["app"] for p in pods}
+    names["imposter"] = "imposter"
     for pod, app in names.items():
         r = kubectl(cfg, "logs", pod)
         if app == "payments":

@@ -32,6 +32,7 @@ KINDS = {
     "po": "pod",
 }
 MIN_TOKEN_SECONDS = 600  # the API server rejects shorter TokenRequests
+TIMEOUT = 10  # seconds per Kubernetes API call, so a stalled cluster can't hang the sweeper
 MANAGED_BY = {"app.kubernetes.io/managed-by": "weirkey"}
 log = logging.getLogger(__name__)
 
@@ -163,15 +164,22 @@ class KubernetesExecutor:
         pods = set(rules[0]["resource_names"])
         for name in plan["log_deployments"]:
             try:
-                dep = apps.read_namespaced_deployment(name, ns)
-                labels = dep.spec.selector.match_labels or {}
-                selector = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
-                found = core.list_namespaced_pod(ns, label_selector=selector).items
+                dep: Any = apps.read_namespaced_deployment(name, ns, _request_timeout=TIMEOUT)
+                selector = label_selector(dep.spec.selector)
+                sets: Any = apps.list_namespaced_replica_set(
+                    ns, label_selector=selector, _request_timeout=TIMEOUT
+                ).items
+                found: Any = core.list_namespaced_pod(
+                    ns, label_selector=selector, _request_timeout=TIMEOUT
+                ).items
             except ApiException as exc:
                 raise _api_error(f"read deployment {name}", exc) from exc
-            if not selector or not found:
+            # Labels can overlap other workloads; only pods the deployment owns count.
+            owned_sets = {rs.metadata.uid for rs in sets if _controlled_by(rs, {dep.metadata.uid})}
+            owned = [p.metadata.name for p in found if _controlled_by(p, owned_sets)]
+            if not selector or not owned:
                 raise ExecutorError(f"deployment {name} has no pods to read logs from")
-            pods.update(p.metadata.name for p in found if p.metadata and p.metadata.name)
+            pods.update(owned)
         names = sorted(pods)
         return [{**r, "resource_names": names} for r in rules]
 
@@ -185,9 +193,13 @@ class KubernetesExecutor:
         meta = client.V1ObjectMeta(name=name, namespace=ns, labels=MANAGED_BY)
         core, rbac = client.CoreV1Api(api), client.RbacAuthorizationV1Api(api)
         try:
-            core.create_namespaced_service_account(ns, client.V1ServiceAccount(metadata=meta))
+            core.create_namespaced_service_account(
+                ns, client.V1ServiceAccount(metadata=meta), _request_timeout=TIMEOUT
+            )
             role_rules = [client.V1PolicyRule(**r) for r in rules]
-            rbac.create_namespaced_role(ns, client.V1Role(metadata=meta, rules=role_rules))
+            rbac.create_namespaced_role(
+                ns, client.V1Role(metadata=meta, rules=role_rules), _request_timeout=TIMEOUT
+            )
             binding = client.V1RoleBinding(
                 metadata=meta,
                 role_ref=client.V1RoleRef(
@@ -195,7 +207,7 @@ class KubernetesExecutor:
                 ),
                 subjects=[client.RbacV1Subject(kind="ServiceAccount", name=name, namespace=ns)],
             )
-            rbac.create_namespaced_role_binding(ns, binding)
+            rbac.create_namespaced_role_binding(ns, binding, _request_timeout=TIMEOUT)
         except ApiException as exc:
             raise _api_error(f"create access in namespace {ns}", exc) from exc
 
@@ -209,7 +221,7 @@ class KubernetesExecutor:
         )
         try:
             resp = client.CoreV1Api(api).create_namespaced_service_account_token(
-                name, ns, client.AuthenticationV1TokenRequest(spec=spec)
+                name, ns, client.AuthenticationV1TokenRequest(spec=spec), _request_timeout=TIMEOUT
             )
         except ApiException as exc:
             raise _api_error("issue a token", exc) from exc
@@ -235,10 +247,30 @@ class KubernetesExecutor:
         )
         for delete in deletes:
             try:
-                delete(name, ns)
+                delete(name, ns, _request_timeout=TIMEOUT)
             except ApiException as exc:
                 if exc.status != 404:
                     raise _api_error(f"revoke access in namespace {ns}", exc) from exc
+
+
+def label_selector(selector: client.V1LabelSelector) -> str:
+    parts = [f"{k}={v}" for k, v in sorted((selector.match_labels or {}).items())]
+    for e in selector.match_expressions or []:
+        values = ",".join(e.values or [])
+        parts.append(
+            {
+                "In": f"{e.key} in ({values})",
+                "NotIn": f"{e.key} notin ({values})",
+                "Exists": e.key,
+                "DoesNotExist": f"!{e.key}",
+            }[e.operator]
+        )
+    return ",".join(parts)
+
+
+def _controlled_by(obj: Any, owner_uids: set[Any]) -> bool:
+    refs = (obj.metadata.owner_references or []) if obj.metadata else []
+    return any(r.controller and r.uid in owner_uids for r in refs)
 
 
 def kubeconfig(
