@@ -18,6 +18,7 @@ from weirkey.models import AccessRequest, Actor, RequestStatus, utcnow
 
 S = RequestStatus
 log = logging.getLogger(__name__)
+CLEANUP_PENDING = "cleanup_pending"
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,10 @@ def issue(
     try:
         credential = executor.issue(grant, plan)
     except ExecutorError as exc:
+        cleaned = _try_revoke(executor, plan, request_id)
         req = _locked(session, request_id) or req
+        if not cleaned:
+            req.execution = {**plan, CLEANUP_PENDING: True}
         lifecycle.transition(session, req, S.FAILED, None, error=exc.detail)
         session.commit()
         raise
@@ -104,7 +108,10 @@ def issue(
     if req.status is not S.EXECUTING:
         # Cancelled while the credential was being made: take it back before anyone sees it.
         session.rollback()
-        executor.revoke(plan)
+        if not _try_revoke(executor, plan, request_id):
+            req = _locked(session, request_id) or req
+            req.execution = {**plan, CLEANUP_PENDING: True}
+            session.commit()
         raise ConflictError(f"request is {req.status}, not executing")
     req.execution = {**plan, "credential_expires_at": credential.expires_at.isoformat()}
     evidence.record(
@@ -116,6 +123,42 @@ def issue(
     )
     session.commit()
     return req, credential
+
+
+def _try_revoke(executor: Executor, plan: dict[str, Any], request_id: str) -> bool:
+    try:
+        executor.revoke(plan)
+    except Exception:
+        log.exception(
+            "could not clean up access for request %s; the sweeper will retry", request_id
+        )
+        return False
+    return True
+
+
+def _clean_up(session: Session, request_id: str, executors: dict[str, Executor]) -> None:
+    """Retry removing access left behind by a failed or cancelled issue."""
+    req = session.get(AccessRequest, request_id, populate_existing=True)
+    if req is None or not (req.execution or {}).get(CLEANUP_PENDING):
+        return
+    executor = _executor_for(req, executors)
+    plan = {k: v for k, v in (req.execution or {}).items() if k != CLEANUP_PENDING}
+    session.rollback()
+    executor.revoke(plan)
+
+    req = _locked(session, request_id)
+    if req is None or not (req.execution or {}).get(CLEANUP_PENDING):
+        session.rollback()
+        return
+    req.execution = plan
+    evidence.record(
+        session,
+        "credential.revoked",
+        request_id=req.id,
+        actor_id=None,
+        payload={"reason": "cleanup after unfinished issue"},
+    )
+    session.commit()
 
 
 def _revoke(
@@ -179,7 +222,20 @@ def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> Non
             AccessRequest.status.in_([S.APPROVED, S.EXECUTING]), AccessRequest.expires_at <= now
         )
         due = list(session.scalars(stmt))
+        leftovers = select(AccessRequest.id, AccessRequest.execution).where(
+            AccessRequest.status.in_([S.FAILED, S.CANCELLED]),
+            AccessRequest.execution.is_not(None),
+        )
+        stranded = [
+            rid for rid, ex in session.execute(leftovers) if (ex or {}).get(CLEANUP_PENDING)
+        ]
         session.rollback()
+        for request_id in stranded:
+            try:
+                _clean_up(session, request_id, executors)
+            except Exception:
+                session.rollback()
+                log.exception("could not clean up request %s; will retry", request_id)
         for request_id in due:
             try:
                 req = _locked(session, request_id)

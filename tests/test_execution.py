@@ -191,6 +191,24 @@ def test_executor_failure_marks_request_failed(client, fake, approved) -> None: 
     assert last["payload"]["error"] == "cluster said no"
 
 
+def test_failed_cleanup_is_retried_by_the_sweeper(client, fake, approved, app) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved()
+    fake.fail_issue = fake.fail_revoke = True
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 502
+    assert _status(client, rid) == "failed"
+    sweep(app.state.session_factory, app.state.executors)
+    assert fake.revoked == []
+
+    fake.fail_revoke = False
+    sweep(app.state.session_factory, app.state.executors)
+    assert fake.revoked == [{"executor": "fake", "name": f"weirkey-{rid}"}]
+    assert client.get(f"/v1/requests/{rid}").json()["execution"] == fake.revoked[0]
+    sweep(app.state.session_factory, app.state.executors)
+    assert len(fake.revoked) == 1
+    assert _events(client, rid)[-1]["event_type"] == "credential.revoked"
+
+
 def test_cancel_during_issue_revokes(client, fake, approved, app) -> None:  # type: ignore[no-untyped-def]
     rid, dev, _ = approved()
 
