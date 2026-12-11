@@ -375,8 +375,8 @@ def approve(
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
     if token_issued_by not in (None, approver.id) and token_issued_by in conflicted:
         raise ForbiddenError(
-            "segregation of duties: the requester issued this token; "
-            "rotate it with POST /v1/actors/me/tokens, then approve"
+            "segregation of duties: this token was issued by someone this request involves; "
+            "approve in Slack, or use a token another admin issued you"
         )
     if not (approver.is_approver or approver.is_admin):
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")
