@@ -58,3 +58,23 @@ test_missing_system_is_denied if {
 	pin := json.remove(req("kubernetes.pods.logs", "dev", "human"), ["system"])
 	weirkey.decision.outcome == "deny" with input as pin
 }
+
+scale(replicas) := {
+	"request": {"scope": {"action": "kubernetes.scale", "resources": ["deployment/payments"], "duration_seconds": 900, "params": {"replicas": replicas}}},
+	"requester": {"kind": "human"},
+	"system": {"env": "staging"},
+}
+
+test_small_scale_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as scale(10)
+}
+
+test_large_scale_needs_approval if {
+	d := weirkey.decision with input as scale(11)
+	"scaling above 10 replicas needs human approval" in d.reasons
+}
+
+test_scale_without_replica_count_needs_approval if {
+	d := weirkey.decision with input as req("kubernetes.scale", "staging", "human")
+	d.outcome == "require_approval"
+}
