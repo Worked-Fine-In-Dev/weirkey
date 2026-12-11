@@ -186,15 +186,8 @@
         "description": "Fields an admin may change. Omitted fields are left as they are.",
         "properties": {
           "disabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disabled"
+            "title": "Disabled",
+            "type": "boolean"
           },
           "external_id": {
             "anyOf": [
@@ -209,15 +202,8 @@
             "title": "External Id"
           },
           "is_approver": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Is Approver"
+            "title": "Is Approver",
+            "type": "boolean"
           }
         },
         "title": "ActorUpdate",
@@ -1155,7 +1141,7 @@
     },
     "/v1/actors/me/tokens": {
       "post": {
-        "description": "Replace every token you hold, including any an admin minted, with one only you know.",
+        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer of the one used to rotate: whoever minted your token could\nhave rotated it too, so rotating never makes it count as independently yours.",
         "operationId": "rotate_my_token_v1_actors_me_tokens_post",
         "responses": {
           "201": {
