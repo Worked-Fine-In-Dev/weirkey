@@ -1,0 +1,213 @@
+import json
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
+
+from weirkey_server.models import ActorKind, ApprovalVerdict, DecisionOutcome, RequestStatus
+
+MAX_SCOPE_RESOURCES = 50
+MAX_SCOPE_PARAMS_BYTES = 4096
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActorCreate(BaseModel):
+    kind: ActorKind
+    name: str = Field(min_length=1, max_length=200)
+    external_id: str | None = Field(default=None, max_length=500)
+    owner_id: str | None = None
+    is_admin: bool = False
+    is_approver: bool = False
+
+    @model_validator(mode="after")
+    def _agents_have_owners(self) -> "ActorCreate":
+        if self.kind is ActorKind.AGENT and self.owner_id is None:
+            raise ValueError("agents must have an owner_id")
+        if self.kind is ActorKind.AGENT and self.is_admin:
+            raise ValueError("agents cannot be admins")
+        if self.kind is ActorKind.AGENT and self.is_approver:
+            raise ValueError("agents cannot be approvers")
+        return self
+
+
+class ActorUpdate(BaseModel):
+    """Fields an admin may change. Omitted fields are left as they are."""
+
+    external_id: str | None = Field(default=None, max_length=500)
+    # Optional, but never null: omit a flag to leave it unchanged.
+    is_approver: bool | SkipJsonSchema[None] = None
+    disabled: bool | SkipJsonSchema[None] = None
+
+    @field_validator("is_approver", "disabled")
+    @classmethod
+    def _not_null(cls, value: bool | None) -> bool:
+        if value is None:
+            raise ValueError("must be true or false")
+        return value
+
+
+class ActorOut(_Out):
+    id: str
+    kind: ActorKind
+    name: str
+    external_id: str | None
+    owner_id: str | None
+    is_admin: bool
+    is_approver: bool
+    disabled: bool
+    created_at: datetime
+
+
+class TokenOut(BaseModel):
+    token: str
+
+
+class RevokedOut(BaseModel):
+    revoked: int
+
+
+class ActorWithToken(ActorOut):
+    token: str
+
+
+class SystemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: str = Field(min_length=1, max_length=64, examples=["kubernetes", "terraform"])
+    environment: str = Field(min_length=1, max_length=64, examples=["staging", "production"])
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class SystemOut(_Out):
+    id: str
+    name: str
+    kind: str
+    environment: str
+    config: dict[str, Any]
+    created_at: datetime
+
+
+class Scope(BaseModel):
+    """A precise, least-privilege description of what is being asked for."""
+
+    action: str = Field(
+        pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+)+$", examples=["kubernetes.rollout_restart"]
+    )
+    resources: list[Annotated[str, StringConstraints(min_length=1, max_length=253)]] = Field(
+        min_length=1, max_length=MAX_SCOPE_RESOURCES, examples=[["deployment/payments"]]
+    )
+    duration_seconds: int = Field(gt=0)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("params")
+    @classmethod
+    def _params_small(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, default=str)) > MAX_SCOPE_PARAMS_BYTES:
+            raise ValueError(f"params must be at most {MAX_SCOPE_PARAMS_BYTES} bytes of JSON")
+        return value
+
+
+class RequestCreate(BaseModel):
+    text: str | None = Field(default=None, max_length=4000)
+    justification: str | None = Field(default=None, max_length=4000)
+    system_id: str | None = None
+    scope: Scope | None = None
+    on_behalf_of_id: str | None = None
+
+    @model_validator(mode="after")
+    def _text_or_scope(self) -> "RequestCreate":
+        if not self.text and self.scope is None:
+            raise ValueError("provide text, scope, or both")
+        if self.scope is not None and self.system_id is None:
+            raise ValueError("system_id is required when scope is given")
+        return self
+
+
+class ScopeUpdate(BaseModel):
+    system_id: str
+    scope: Scope
+
+
+class ApprovalCreate(BaseModel):
+    verdict: ApprovalVerdict
+    comment: str | None = Field(default=None, max_length=4000)
+
+
+class AIProposalOut(_Out):
+    id: str
+    model: str
+    system_id: str | None
+    proposed_scope: dict[str, Any]
+    rationale: str | None
+    created_at: datetime
+
+
+class PolicyDecisionOut(_Out):
+    id: str
+    outcome: DecisionOutcome
+    reasons: list[str]
+    engine: str
+    policy_version: str | None
+    created_at: datetime
+
+
+class ApprovalOut(_Out):
+    id: str
+    approver_id: str
+    verdict: ApprovalVerdict
+    comment: str | None
+    created_at: datetime
+
+
+class RequestOut(_Out):
+    id: str
+    requester_id: str
+    on_behalf_of_id: str | None
+    raw_text: str | None
+    justification: str | None
+    system_id: str | None
+    scope: dict[str, Any] | None
+    status: RequestStatus
+    expires_at: datetime | None
+    execution: dict[str, Any] | None
+    created_at: datetime
+    updated_at: datetime
+    proposals: list[AIProposalOut]
+    decisions: list[PolicyDecisionOut]
+    approvals: list[ApprovalOut]
+
+
+class CredentialOut(BaseModel):
+    request: RequestOut
+    kind: str = Field(examples=["kubeconfig"])
+    expires_at: datetime
+    kubeconfig: str = Field(description="Shown once; Weirkey does not store it.")
+
+
+class EvidenceOut(_Out):
+    seq: int
+    event_type: str
+    request_id: str | None
+    actor_id: str | None
+    payload: dict[str, Any]
+    prev_hash: str
+    hash: str
+    created_at: datetime
+
+
+class VerifyOut(BaseModel):
+    valid: bool
+    events_checked: int
+    first_invalid_seq: int | None
+    error: str | None
+    keyed: bool

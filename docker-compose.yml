@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: weirkey
+      POSTGRES_PASSWORD: weirkey
+      POSTGRES_DB: weirkey
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weirkey"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  opa:
+    image: openpolicyagent/opa:1.23.2
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+    volumes:
+      - ./policies:/policies:ro
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey:weirkey@postgres:5432/weirkey
+      WEIRKEY_OPA_URL: http://opa:8181
+      WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ${WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:?set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN}
+      WEIRKEY_EVIDENCE_KEY: ${WEIRKEY_EVIDENCE_KEY:?set WEIRKEY_EVIDENCE_KEY}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opa:
+        condition: service_started
+
+volumes:
+  pgdata:

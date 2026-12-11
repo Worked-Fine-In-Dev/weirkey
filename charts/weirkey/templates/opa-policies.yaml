@@ -1,0 +1,14 @@
+{{- if and .Values.opa.enabled (not .Values.opa.policiesConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "weirkey.fullname" . }}-policies
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "policies/**.rego" }}
+  {{- if not (hasSuffix "_test.rego" $path) }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+  {{- end }}
+  {{- end }}
+{{- end }}

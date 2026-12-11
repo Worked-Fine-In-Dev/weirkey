@@ -1,0 +1,90 @@
+image:
+  repository: ghcr.io/worked-fine-in-dev/weirkey-server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Secret values, passed to the API as environment variables. Leave unset what you don't use.
+# For production, create the Secret yourself and set existingSecret instead.
+# `helm upgrade` restarts the pod when these change; manifests rendered with `helm template`
+# (e.g. by GitOps tools) don't, so run `kubectl rollout restart` after changing them there.
+secrets:
+  # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
+  # Remove it once you have created your own admin: unsetting it revokes the token.
+  WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
+  # Required. Keys the evidence hash chain; 32+ characters, keep it stable and out of the database.
+  # Save it: the volume survives `helm uninstall`, and a reinstall must reuse the same key.
+  WEIRKEY_EVIDENCE_KEY: ""
+  # Postgres, e.g. postgresql+psycopg://user:pass@host:5432/weirkey. Unset uses SQLite on the volume below.
+  WEIRKEY_DATABASE_URL: ""
+  WEIRKEY_LLM_API_KEY: ""
+  WEIRKEY_SLACK_SIGNING_SECRET: ""
+  WEIRKEY_SLACK_BOT_TOKEN: ""
+# Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
+# The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
+existingSecret: ""
+
+# Other settings as environment variables (see the README's Configuration table), e.g.
+#   WEIRKEY_SLACK_APPROVAL_CHANNEL: C0123ABCD
+#   WEIRKEY_LLM_URL: https://api.openai.com/v1
+config: {}
+
+opa:
+  # Runs OPA next to the API, listening only on localhost, with the chart's starter policies.
+  # Set false and add WEIRKEY_OPA_URL to `config` to use your own OPA.
+  enabled: true
+  image:
+    repository: openpolicyagent/opa
+    tag: 1.23.2
+  # Name of a ConfigMap of .rego files to load instead of the starter policies. OPA reloads
+  # edits to its files when the ConfigMap changes (after the kubelet syncs the volume, about a
+  # minute). If an update removes or renames files, OPA can keep the old ones loaded (it logs
+  # a compile error); restart the Weirkey deployment then.
+  policiesConfigMap: ""
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# SQLite storage, used when WEIRKEY_DATABASE_URL is unset.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+
+serviceAccount:
+  create: true
+  # Required when create is false and rbac.create is true.
+  name: ""
+  annotations: {}
+
+# Lets the Kubernetes executor issue request-scoped access in this cluster (systems with
+# {"in_cluster": true}). Weirkey can only grant what this role holds.
+rbac:
+  create: true
+  # Namespaces Weirkey may act and grant access in. Required unless clusterWide is true.
+  namespaces: []
+  # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
+  clusterWide: false
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: weirkey.example.com
+      paths: [/]
+  tls: []
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

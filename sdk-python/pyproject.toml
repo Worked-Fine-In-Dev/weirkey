@@ -1,0 +1,41 @@
+[project]
+name = "weirkey"
+version = "0.1.0"
+description = "Python client and CLI for Weirkey, the self-service control layer for AI agents and developers"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+authors = [{ name = "Worked Fine In Dev LLC" }]
+keywords = ["ai-agents", "access-control", "approval", "policy", "opa", "kubernetes", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "httpx>=0.27",
+    "typer>=0.12",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3,<3"]
+
+[project.scripts]
+weirkey = "weirkey.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Worked-Fine-In-Dev/weirkey"
+Source = "https://github.com/Worked-Fine-In-Dev/weirkey"
+Issues = "https://github.com/Worked-Fine-In-Dev/weirkey/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/weirkey"]

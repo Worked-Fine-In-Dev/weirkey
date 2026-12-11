@@ -1,0 +1,86 @@
+{{- if .Values.rbac.create }}
+{{- $name := printf "%s-executor" (include "weirkey.fullname" .) }}
+{{- $rules := `
+- apiGroups: [""]
+  resources: [serviceaccounts]
+  verbs: [create, delete]
+- apiGroups: [""]
+  resources: [serviceaccounts/token]
+  verbs: [create]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles, rolebindings]
+  verbs: [create, delete]
+# Kubernetes only lets Weirkey grant permissions it holds itself; these are the ones its
+# actions hand out, plus what it reads to find a deployment's pods.
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [get, patch]
+- apiGroups: [apps]
+  resources: [deployments/scale]
+  verbs: [get, patch, update]
+- apiGroups: [apps]
+  resources: [replicasets]
+  verbs: [list]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+` }}
+{{- $clusterWide := eq (toString .Values.rbac.clusterWide) "true" }}
+{{- if and .Values.rbac.namespaces $clusterWide }}
+{{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
+{{- end }}
+{{- if not (or .Values.rbac.namespaces $clusterWide) }}
+{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace" }}
+{{- end }}
+{{- if .Values.rbac.namespaces }}
+{{- range .Values.rbac.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ . }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+rules: {{- $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ . }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "weirkey.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- else }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s" .Release.Namespace $name | trunc 63 | trimSuffix "-" }}
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+rules: {{- $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s" .Release.Namespace $name | trunc 63 | trimSuffix "-" }}
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-%s" .Release.Namespace $name | trunc 63 | trimSuffix "-" }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "weirkey.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}

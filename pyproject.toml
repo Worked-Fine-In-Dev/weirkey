@@ -1,0 +1,48 @@
+# Development workspace. The published packages are server/ (weirkey-server) and sdk-python/ (weirkey).
+[project]
+name = "weirkey-workspace"
+version = "0"
+requires-python = ">=3.12"
+dependencies = ["weirkey[mcp]", "weirkey-server"]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    "pytest>=8.3",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["server", "sdk-python"]
+
+[tool.uv.sources]
+weirkey = { workspace = true }
+weirkey-server = { workspace = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["weirkey", "weirkey_server", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"server/tests/**" = ["S101", "S105", "S106"]
+"server/migrations/versions/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+exclude = ["server/migrations/"]
+
+[tool.pytest.ini_options]
+testpaths = ["server/tests"]

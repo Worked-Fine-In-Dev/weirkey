@@ -1,0 +1,18 @@
+Weirkey is starting in namespace {{ .Release.Namespace }}.
+
+Reach the API:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "weirkey.fullname" . }} 8000:{{ .Values.service.port }}
+  export WEIRKEY_API_URL=http://localhost:8000
+  export WEIRKEY_TOKEN=<your bootstrap admin token>
+  weirkey whoami
+
+Let it grant access in this cluster:
+  weirkey systems add my-cluster --kind kubernetes --environment staging \
+    --config '{"in_cluster": true, "namespace": "<namespace>"{{ if .Values.rbac.namespaces }}, "namespaces": {{ toJson .Values.rbac.namespaces }}{{ end }}}'
+{{- if not .Values.rbac.create }}
+  (rbac.create is false: give the {{ include "weirkey.serviceAccountName" . }} ServiceAccount the executor's permissions yourself.)
+{{- end }}
+{{- if and (not .Values.existingSecret) (not .Values.secrets.WEIRKEY_DATABASE_URL) }}
+
+Storage: SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim, kept on `helm uninstall`: reinstall with the same WEIRKEY_EVIDENCE_KEY, or delete the claim to wipe history{{ else }}an emptyDir (data is lost on restart){{ end }}. Set WEIRKEY_DATABASE_URL to use Postgres.
+{{- end }}

@@ -1,0 +1,37 @@
+# Releasing
+
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
+
+| What | Where |
+|---|---|
+| SDK, CLI and MCP server | PyPI `weirkey` |
+| Control plane | PyPI `weirkey-server` |
+| Container image (amd64, arm64) | `ghcr.io/worked-fine-in-dev/weirkey-server:X.Y.Z` and `:latest` |
+| Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` |
+| Release notes | GitHub Releases |
+
+Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
+`sdk-python/pyproject.toml`, `server/pyproject.toml`, and `version`/`appVersion` in
+`charts/weirkey/Chart.yaml`, and a reviewer approves the run in the `release` environment.
+
+## One-time setup
+
+1. **PyPI trusted publishing** (no API tokens). For `weirkey`, under the project's
+   *Publishing* settings, and for `weirkey-server` as a *pending publisher* under your account's
+   *Publishing* page, add: owner `Worked-Fine-In-Dev`, repository `weirkey`, workflow
+   `release.yml`, environment `release`.
+2. **GitHub environment** `release` in the repository settings (*Environments*):
+   - *Required reviewers*: the people who may approve a release. Turn on *Prevent self-review*.
+   - *Deployment branches and tags*: *Selected branches and tags*, add the tag rule `v*.*.*`.
+3. **Tag ruleset** (*Rules → Rulesets → New tag ruleset*): target `v*.*.*`, restrict creation,
+   update and deletion to maintainers, so nobody else can push or move a release tag.
+4. **GHCR visibility.** After the first release, set the `weirkey-server` and `charts/weirkey`
+   packages to public in the organization's package settings, and link them to this repository.
+
+## Cutting a release
+
+```bash
+# bump the four versions above, merge to main, then:
+git tag v0.1.0 && git push origin v0.1.0
+# then approve the run under Actions → release → Review deployments
+```

@@ -1,0 +1,11 @@
+apiVersion: v2
+name: weirkey
+description: Weirkey control plane - policy-checked, human-approved, short-lived access for AI agents and developers.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Worked-Fine-In-Dev/weirkey
+sources:
+  - https://github.com/Worked-Fine-In-Dev/weirkey
+license: Apache-2.0
+keywords: [access, approval, policy, opa, ai-agents, kubernetes]
