@@ -36,7 +36,13 @@ def grant(
     return Grant(
         request_id=str(uuid.uuid4()),
         system_name="staging-cluster",
-        system_config=system_config or {},
+        system_config=(
+            system_config
+            if system_config is not None
+            else {"namespace": params["namespace"]}
+            if params and "namespace" in params
+            else {}
+        ),
         scope={
             "action": action,
             "resources": resources or ["deployment/payments"],
@@ -100,16 +106,21 @@ def test_restart_and_scale_are_run_by_weirkey() -> None:
 def test_namespace_resolution() -> None:
     assert namespace_for(grant()) == "default"
     assert namespace_for(grant(system_config={"namespace": "apps"})) == "apps"
-    assert (
-        namespace_for(grant(params={"namespace": "shop"}, system_config={"namespace": "apps"}))
-        == "shop"
-    )
+    shop = grant(params={"namespace": "shop"}, system_config={"namespace": "apps"})
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        namespace_for(shop)
+    many = {"namespace": "apps", "namespaces": ["apps", "shop"]}
+    assert namespace_for(grant(params={"namespace": "shop"}, system_config=many)) == "shop"
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        namespace_for(grant(params={"namespace": "kube-system"}, system_config={}))
     with pytest.raises(InvalidInputError, match="invalid namespace"):
         namespace_for(grant(params={"namespace": "../kube-system"}))
     with pytest.raises(InvalidInputError, match="not allowed"):
         namespace_for(
             grant(params={"namespace": "kube-system"}, system_config={"namespaces": ["shop"]})
         )
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        namespace_for(grant(system_config={"namespace": "apps", "namespaces": []}))
 
 
 def test_plan_is_deterministic_and_secret_free() -> None:

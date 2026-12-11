@@ -34,8 +34,9 @@ Guardrails built into the core:
 
 - **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
   tables and separate evidence events.
-- **Segregation of duties.** The requester, the human an agent acts for, and an agent's owner
-  cannot approve. Agents cannot approve at all.
+- **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
+  approve. The requester, the human an agent acts for, and an agent's owner cannot approve.
+  Agents cannot approve at all.
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
@@ -109,7 +110,7 @@ weirkey list --status pending_approval
 weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
 weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
-weirkey actors add lead --external-id slack:U0123ABCD                         # admin
+weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
 ```
 
 ## Slack
@@ -126,10 +127,10 @@ human, and the `/weirkey` slash command lets people ask in plain language from S
    `external_id = slack:<Slack user ID>`.
 
 Every callback must carry a valid Slack signature less than five minutes old. Button clicks go
-through the same checks as the API: unknown Slack users and agents can't approve, and requesters
-can't approve their own requests. Approvals record `"via": "slack"` in the evidence log. Request
-text in cards is escaped, so it can't mention `@channel` or hide links. If a scope is too long to
-show in full, the card offers only Deny; review and approve it from the CLI. If Slack is down, the
+through the same checks as the API: unknown Slack users, non-approvers and agents can't approve,
+and requesters can't approve their own requests. Approvals record `"via": "slack"` in the evidence
+log. Request text in cards is escaped, so it can't mention `@channel` or hide links. If a scope is
+too long to show in full, the card offers only Deny; review and approve it from the CLI. If Slack is down, the
 request still goes through and approvers can use the CLI or API. A card isn't updated when
 someone decides through the CLI or API instead; clicking it afterwards says the request is no
 longer pending.
@@ -182,8 +183,10 @@ Each system's `config` picks the cluster and namespace:
 ```
 
 `context` selects a context in `WEIRKEY_KUBECONFIG` (or `~/.kube/config`); `"in_cluster": true`
-uses the pod's ServiceAccount instead. A request may pick a namespace with
-`params.namespace`, limited to `namespaces` when set. Weirkey's own identity needs to get and patch
+uses the pod's ServiceAccount instead. Requests run in `namespace` (default `default`); a
+request may pick another with `params.namespace` only if it is listed in `namespaces`. Policy
+judges a request by its system, so give production namespaces their own production system.
+Weirkey's own identity needs to get and patch
 deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
 create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
@@ -200,7 +203,7 @@ The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
 | Rule                                                          | Outcome            |
 |---------------------------------------------------------------|--------------------|
 | No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
-| Production write, agent acting in production, IAM, delete, or write not on the low-risk list | require approval |
+| Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
 | Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
 
 The requester can never approve their own request; the core enforces that regardless of policy.
@@ -236,11 +239,13 @@ starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 ```bash
 helm install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -n weirkey --create-namespace \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin \
-  --set 'rbac.namespaces={apps}'   # where Weirkey may grant access; empty = whole cluster
+  --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
 ```
 
-The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, so a
-system with `{"in_cluster": true}` grants access in the same cluster. Settings are in
+The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
+`rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
+`rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
+you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
 The chart runs `ghcr.io/worked-fine-in-dev/weirkey-server`; use `charts/weirkey` instead of the
 `oci://` reference to install from a checkout. `scripts/helm-smoke.sh` installs the chart on kind and walks a
@@ -257,7 +262,7 @@ ADMIN="Authorization: Bearer wk_dev_admin"
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
   -d '{"name":"prod-cluster","kind":"kubernetes","environment":"production"}' | jq -r .id)
 DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
-LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead"}' | jq -r .token)
+LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
 
 # Dev asks for a scoped action; production needs a human, so it waits in pending_approval
 REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
@@ -285,7 +290,7 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
 | `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
-| `POST /v1/requests/{id}/approvals`    | human          | Approve or deny                      |
+| `POST /v1/requests/{id}/approvals`    | approver/admin | Approve or deny                      |
 | `POST /v1/requests/{id}/execute`      | requester      | Weirkey makes the change (restart, scale) |
 | `POST /v1/requests/{id}/credentials`  | requester      | Issue short-lived credentials (once) |
 | `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel; revokes live credentials     |

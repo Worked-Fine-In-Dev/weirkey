@@ -35,7 +35,9 @@ opa:
   # minute). If an update removes or renames files, OPA can keep the old ones loaded (it logs
   # a compile error); restart the Weirkey deployment then.
   policiesConfigMap: ""
-  resources: {}
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {memory: 256Mi}
 
 # SQLite storage, used when WEIRKEY_DATABASE_URL is unset.
 persistence:
@@ -54,8 +56,10 @@ serviceAccount:
 # {"in_cluster": true}). Weirkey can only grant what this role holds.
 rbac:
   create: true
-  # Namespaces Weirkey may grant access in. Empty means every namespace (ClusterRole).
+  # Namespaces Weirkey may act and grant access in. Required unless clusterWide is true.
   namespaces: []
+  # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
+  clusterWide: false
 
 service:
   type: ClusterIP
@@ -70,7 +74,9 @@ ingress:
       paths: [/]
   tls: []
 
-resources: {}
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
 nodeSelector: {}
 tolerations: []
 affinity: {}

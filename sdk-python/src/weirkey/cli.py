@@ -114,7 +114,8 @@ def whoami(as_json: JsonOpt = False) -> None:
     if as_json:
         _print_json(me)
     else:
-        typer.echo(f"{me['name']} ({me['kind']}{', admin' if me['is_admin'] else ''})  {me['id']}")
+        roles = "".join(f", {role}" for role in ("admin", "approver") if me.get(f"is_{role}"))
+        typer.echo(f"{me['name']} ({me['kind']}{roles})  {me['id']}")
 
 
 @app.command()
@@ -345,13 +346,23 @@ def actors_add(
         str | None, typer.Option(help="Identity elsewhere, e.g. slack:U0123ABCD.")
     ] = None,
     admin: Annotated[bool, typer.Option(help="Make this human an admin.")] = False,
+    approver: Annotated[
+        bool, typer.Option(help="Let this human approve other people's requests.")
+    ] = False,
     as_json: JsonOpt = False,
 ) -> None:
     """Create an actor and print its API token (admin)."""
     if kind not in ("human", "agent"):
         _fail("--kind must be human or agent")
     actor = _api(
-        lambda c: c.add_actor(name, kind, owner=owner, external_id=external_id, admin=admin)  # type: ignore[arg-type]
+        lambda c: c.add_actor(
+            name,
+            kind,  # type: ignore[arg-type]
+            owner=owner,
+            external_id=external_id,
+            admin=admin,
+            approver=approver,
+        )
     )
     if as_json:
         _print_json(actor)

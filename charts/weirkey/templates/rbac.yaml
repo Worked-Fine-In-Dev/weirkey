@@ -28,6 +28,12 @@
   resources: [pods/log]
   verbs: [get]
 ` }}
+{{- if and .Values.rbac.namespaces .Values.rbac.clusterWide }}
+{{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
+{{- end }}
+{{- if not (or .Values.rbac.namespaces .Values.rbac.clusterWide) }}
+{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace" }}
+{{- end }}
 {{- if .Values.rbac.namespaces }}
 {{- range .Values.rbac.namespaces }}
 ---
