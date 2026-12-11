@@ -144,8 +144,10 @@ Each system's `config` picks the cluster and namespace:
 ```
 
 `context` selects a context in `WEIRKEY_KUBECONFIG` (or `~/.kube/config`); `"in_cluster": true`
-uses the pod's ServiceAccount instead. A request may pick a namespace with
-`params.namespace`, limited to `namespaces` when set. Weirkey's own identity needs to get and patch
+uses the pod's ServiceAccount instead. Requests run in `namespace` (default `default`); a
+request may pick another with `params.namespace` only if it is listed in `namespaces`. Policy
+judges a request by its system, so give production namespaces their own production system.
+Weirkey's own identity needs to get and patch
 deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
 create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
