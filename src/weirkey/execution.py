@@ -131,13 +131,17 @@ def _revoke(
     if req is None or req.status is not S.EXECUTING:
         return None
     executor = _executor_for(req, executors)
-    plan = dict(req.execution or {})
-    session.rollback()
-    executor.revoke(plan)
+    while True:
+        plan = dict(req.execution or {})
+        session.rollback()
+        executor.revoke(plan)
 
-    req = _locked(session, request_id)
-    if req is None or req.status is not S.EXECUTING:
-        return None
+        req = _locked(session, request_id)
+        if req is None or req.status is not S.EXECUTING:
+            return None
+        if (req.execution or {}) == plan:
+            break
+        # An issue finished while we were revoking and may have created access; revoke again.
     actor_id = actor.id if actor else None
     evidence.record(
         session,

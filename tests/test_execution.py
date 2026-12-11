@@ -20,6 +20,7 @@ class FakeExecutor:
         self.fail_issue = False
         self.fail_revoke = False
         self.during_issue: Any = None
+        self.during_revoke: Any = None
 
     def plan(self, grant: Grant) -> dict[str, Any]:
         if grant.scope["action"] != "kubernetes.rollout_restart":
@@ -35,6 +36,8 @@ class FakeExecutor:
         return Credential(kind="kubeconfig", secret=SECRET, expires_at=grant.expires_at)
 
     def revoke(self, plan: dict[str, Any]) -> None:
+        if self.during_revoke:
+            self.during_revoke()
         if self.fail_revoke:
             raise ExecutorError("cluster unreachable")
         self.revoked.append(plan)
@@ -201,6 +204,26 @@ def test_cancel_during_issue_revokes(client, fake, approved, app) -> None:  # ty
     assert r.status_code == 409
     assert SECRET not in r.text
     assert fake.revoked == [{"executor": "fake", "name": f"weirkey-{rid}"}]
+
+
+def test_cancel_racing_issue_revokes_again(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved()
+    plan = {"executor": "fake", "name": f"weirkey-{rid}"}
+    req = session.get(AccessRequest, rid)
+    req.status, req.execution = RequestStatus.EXECUTING, plan
+    session.commit()
+
+    def issue_finishes_elsewhere() -> None:
+        fake.during_revoke = None
+        with app.state.session_factory() as other:
+            other.get(AccessRequest, rid).execution = {**plan, "credential_expires_at": "x"}
+            other.commit()
+
+    fake.during_revoke = issue_finishes_elsewhere
+    r = client.post(f"/v1/requests/{rid}/cancel", headers=auth(dev["token"]))
+    assert r.status_code == 200, r.text
+    assert len(fake.revoked) == 2
+    assert fake.revoked[1]["credential_expires_at"] == "x"
 
 
 def test_cancel_while_executing_revokes(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
