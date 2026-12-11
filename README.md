@@ -37,8 +37,9 @@ Guardrails built into the core:
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input.
-- **Tamper-evident evidence.** Each event's SHA-256 covers the previous event's hash;
-  `GET /v1/evidence/verify` re-walks the chain.
+- **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,
+  covers the previous event's hash; `GET /v1/evidence/verify` re-walks the chain. Keep the key
+  outside the database: anyone holding both can rewrite the log undetected.
 
 Until the OPA integration lands, the built-in policy requires human approval for every request.
 
@@ -47,15 +48,16 @@ Until the OPA integration lands, the built-in policy requires human approval for
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 
 ```bash
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uv sync
 uv run alembic upgrade head          # SQLite at ./weirkey.db by default
-WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uv run uvicorn weirkey.main:app --reload
+uv run uvicorn weirkey.main:app --reload
 ```
 
-Or with Postgres via Docker Compose:
+Or with Postgres via Docker Compose, using the same two variables:
 
 ```bash
-WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin docker compose up --build
+docker compose up --build
 ```
 
 API docs: http://localhost:8000/docs
@@ -65,7 +67,7 @@ API docs: http://localhost:8000/docs
 ```bash
 API=http://localhost:8000
 JSON="Content-Type: application/json"
-ADMIN="Authorization: Bearer wk_dev_admin"
+ADMIN="Authorization: Bearer $WEIRKEY_BOOTSTRAP_ADMIN_TOKEN"
 
 # Register a target system and two people
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
@@ -94,7 +96,10 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `GET /healthz`                        | anyone         | Liveness                             |
 | `POST /v1/actors`                     | admin          | Create a human or agent; returns token |
 | `GET /v1/actors`, `GET /v1/actors/me` | admin / any    | List actors / who am I               |
+| `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its tokens) |
 | `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
+| `DELETE /v1/actors/{id}/tokens`       | admin          | Revoke all of an actor's tokens      |
+| `POST /v1/actors/me/tokens`           | any            | Replace your tokens with one only you know |
 | `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
@@ -111,9 +116,18 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | Variable                          | Default                  |
 |-----------------------------------|--------------------------|
 | `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
-| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created) |
+| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later revokes it) |
+| `WEIRKEY_EVIDENCE_KEY`            | unset (unkeyed SHA-256; set it in production) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
 | `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
+
+Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
+makes existing events fail verification.
+
+**Identities.** Give each person one human actor; to link Slack later, set `external_id` on
+that actor instead of creating another. Admins mint each actor's first token, so a request
+from an admin can only be approved with a token its approver rotated through
+`POST /v1/actors/me/tokens`.
 
 ## Development
 

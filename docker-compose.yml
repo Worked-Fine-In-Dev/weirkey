@@ -18,6 +18,7 @@ services:
     environment:
       WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey:weirkey@postgres:5432/weirkey
       WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ${WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:?set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN}
+      WEIRKEY_EVIDENCE_KEY: ${WEIRKEY_EVIDENCE_KEY:?set WEIRKEY_EVIDENCE_KEY}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
