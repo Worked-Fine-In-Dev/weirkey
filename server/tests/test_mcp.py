@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from weirkey import Client, WeirkeyError
+from weirkey import Client, WeirkeyError, scope
 from weirkey.mcp_server import build_server
 
 
@@ -50,6 +50,7 @@ def test_tools_offered_to_agents(server: MCPServer) -> None:
     assert names == {
         "request_access",
         "check_request",
+        "execute_change",
         "get_credentials",
         "cancel_request",
         "list_my_requests",
@@ -183,3 +184,20 @@ def test_weirkey_mcp_serves_over_stdio() -> None:
     tools, error = asyncio.run(session())
     assert "request_access" in tools
     assert "could not reach Weirkey" in error
+
+
+def test_execute_change_runs_an_approved_change(
+    server: MCPServer, connect, make_actor, agent, staging, app
+) -> None:  # type: ignore[no-untyped-def]
+    from tests.test_execution import FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    with connect(agent["token"]) as wk:
+        req = wk.request(
+            system=staging["id"],
+            scope=scope("kubernetes.scale", ["deployment/web"], 600, {"replicas": 3}),
+        )
+    connect(make_actor("lead")["token"]).approve(req["id"])
+    out = call(server, "execute_change", request_id=req["id"])
+    assert out["status"] == "completed"
+    assert out["result"]["deployments"]

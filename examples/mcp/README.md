@@ -11,5 +11,6 @@ Gives Claude, Cursor or any MCP client tools to ask Weirkey for infrastructure a
    claude mcp add weirkey --env WEIRKEY_TOKEN=<token> -- uvx --from 'weirkey[mcp]' weirkey mcp
    ```
 3. Ask the agent something like "restart the payments deployment in staging". It calls
-   `request_access`, waits for your approval in Slack or the CLI, then runs kubectl with the
-   short-lived kubeconfig from `get_credentials` and cancels the request when done.
+   `request_access`, waits for your approval in Slack or the CLI, then calls `execute_change`,
+   and Weirkey makes exactly the approved restart. For read access such as logs it collects a
+   short-lived kubeconfig with `get_credentials` and cancels the request when done.

@@ -1,8 +1,8 @@
 """MCP server that lets AI agents ask Weirkey for access: `weirkey mcp` (needs `weirkey[mcp]`).
 
-Agents can request, wait, collect credentials and cancel. They cannot approve: that needs a
-human, through Slack, the CLI or the API. Credentials are written to a private file and never
-returned to the model.
+Agents can request, wait, have Weirkey make an approved change, collect credentials and cancel.
+They cannot approve: that needs a human, through Slack, the CLI or the API. Credentials are
+written to a private file and never returned to the model.
 """
 
 import os
@@ -29,8 +29,14 @@ NEXT = {
     "pending_approval": (
         "A human must approve this. Call check_request with wait_seconds to wait for them."
     ),
-    "approved": "Call get_credentials to collect the credential. Cancel the request when done.",
-    "executing": "Credentials were collected. Call cancel_request as soon as you are done.",
+    "approved": (
+        "For a restart or scale, call execute_change and Weirkey makes the change. For other "
+        "access, call get_credentials, and cancel the request when done."
+    ),
+    "executing": (
+        "Weirkey is making the change, or credentials were collected; if so, call "
+        "cancel_request as soon as you are done."
+    ),
     "denied": "Denied. Do not resubmit the same request; see reasons.",
     "completed": CLOSED,
     "failed": CLOSED,
@@ -109,6 +115,15 @@ def build_server(make_client: Callable[[], Client] = Client) -> MCPServer:
     def check_request(request_id: str, wait_seconds: int = 0) -> dict[str, Any]:
         """Get a request's status. `wait_seconds` (up to 600) waits for an approval decision."""
         return summarize(api(lambda c: settle(c, c.get(request_id), wait_seconds)))
+
+    @server.tool()
+    def execute_change(request_id: str) -> dict[str, Any]:
+        """Have Weirkey make an approved restart or scale itself. No credentials are issued.
+
+        The result lists each deployment changed.
+        """
+        req = api(lambda c: c.execute(request_id))
+        return {**summarize(req), "result": (req.get("execution") or {}).get("result")}
 
     @server.tool()
     def get_credentials(request_id: str) -> dict[str, Any]:

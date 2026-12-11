@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import auth
 from weirkey_server.errors import ExecutorError, InvalidInputError
-from weirkey_server.execution import Credential, Grant, sweep
+from weirkey_server.execution import RUN_GRACE, Credential, Grant, sweep
 from weirkey_server.models import AccessRequest, RequestStatus, utcnow
 
 SECRET = "token-that-must-never-be-stored"
@@ -21,11 +21,25 @@ class FakeExecutor:
         self.fail_revoke = False
         self.during_issue: Any = None
         self.during_revoke: Any = None
+        self.ran: list[dict[str, Any]] = []
+        self.fail_run = False
+        self.during_run: Any = None
 
     def plan(self, grant: Grant) -> dict[str, Any]:
+        # Restart stands in for a credential action, scale for one Weirkey runs itself.
+        if grant.scope["action"] == "kubernetes.scale":
+            return {"executor": "fake", "mode": "run", "deployments": ["payments"]}
         if grant.scope["action"] != "kubernetes.rollout_restart":
             raise InvalidInputError(f"unsupported {grant.scope['action']}")
         return {"executor": "fake", "name": f"weirkey-{grant.request_id}"}
+
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        if self.during_run:
+            self.during_run()
+        if self.fail_run:
+            raise ExecutorError("cluster said no")
+        self.ran.append(plan)
+        return {"deployments": {"payments": {"replicas": 3}}}
 
     def issue(self, grant: Grant, plan: dict[str, Any]) -> Credential:
         if self.during_issue:
@@ -36,6 +50,8 @@ class FakeExecutor:
         return Credential(kind="kubeconfig", secret=SECRET, expires_at=grant.expires_at)
 
     def revoke(self, plan: dict[str, Any]) -> None:
+        if plan.get("mode") == "run":
+            return
         if self.during_revoke:
             self.during_revoke()
         if self.fail_revoke:
@@ -288,3 +304,104 @@ def test_sweep_ends_access_and_expires_approvals(client, fake, approved, app, se
     revoked = [e for e in _events(client, live) if e["event_type"] == "credential.revoked"]
     assert revoked[0]["payload"] == {"reason": "access window ended"}
     assert client.get("/v1/evidence/verify").json()["valid"]
+
+
+def test_execute_makes_the_change_and_completes(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "completed"
+    assert body["execution"]["result"] == {"deployments": {"payments": {"replicas": 3}}}
+    assert fake.ran == [{"executor": "fake", "mode": "run", "deployments": ["payments"]}]
+    assert fake.issued == []
+    events = _events(client, rid)
+    executed = [e for e in events if e["event_type"] == "action.executed"]
+    assert [e["payload"] for e in executed] == [body["execution"]["result"]]
+    assert events[-1]["payload"]["to"] == "completed"
+    assert client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"])).status_code == 409
+
+
+def test_actions_weirkey_runs_get_no_credentials(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 409
+    assert f"/v1/requests/{rid}/execute" in r.json()["detail"]
+    assert _status(client, rid) == "approved"
+    assert fake.issued == []
+
+
+def test_credential_actions_are_not_executed(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved()
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.status_code == 409
+    assert "collect credentials" in r.json()["detail"]
+    assert _status(client, rid) == "approved"
+
+
+def test_only_the_requester_executes(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, _, lead = approved("kubernetes.scale")
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(lead["token"]))
+    assert r.status_code == 403
+    assert client.post(f"/v1/requests/{rid}/execute").status_code == 403  # admin too
+    assert fake.ran == []
+
+
+def test_failed_execute_marks_request_failed(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    fake.fail_run = True
+    rid, dev, _ = approved("kubernetes.scale")
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.status_code == 502
+    assert _status(client, rid) == "failed"
+    assert _events(client, rid)[-1]["payload"]["error"] == "cluster said no"
+
+
+def test_change_made_after_cancel_is_still_recorded(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+
+    def cancel() -> None:
+        r = client.post(f"/v1/requests/{rid}/cancel", headers=auth(dev["token"]))
+        assert r.json()["status"] == "cancelled", r.text
+
+    fake.during_run = cancel
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.json()["status"] == "cancelled"
+    assert "action.executed" in [e["event_type"] for e in _events(client, rid)]
+
+
+def test_interrupted_run_is_not_marked_completed(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+
+    def crash() -> None:
+        raise RuntimeError("server stopped")
+
+    fake.during_run = crash
+    with pytest.raises(RuntimeError):
+        client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert _status(client, rid) == "executing"
+    session.get(AccessRequest, rid).expires_at = utcnow() - timedelta(seconds=1)
+    session.commit()
+    sweep(app.state.session_factory, app.state.executors)
+    assert _status(client, rid) == "executing"  # may still be finishing
+
+    session.get(AccessRequest, rid).expires_at = utcnow() - RUN_GRACE - timedelta(seconds=1)
+    session.commit()
+    sweep(app.state.session_factory, app.state.executors)
+    assert _status(client, rid) == "failed"
+    types = [e["event_type"] for e in _events(client, rid)]
+    assert "action.unconfirmed" in types
+    assert "credential.revoked" not in types
+    assert "action.executed" not in types
+
+
+def test_change_finishing_after_window_is_completed(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+
+    def window_ends() -> None:
+        session.get(AccessRequest, rid).expires_at = utcnow() - timedelta(seconds=1)
+        session.commit()
+        sweep(app.state.session_factory, app.state.executors)
+
+    fake.during_run = window_ends
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.json()["status"] == "completed", r.text
