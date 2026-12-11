@@ -11,6 +11,7 @@ from weirkey_server.api.deps import (
     ProposerDep,
     SessionDep,
     SettingsDep,
+    TokenDep,
 )
 from weirkey_server.models import AccessRequest, RequestStatus
 from weirkey_server.schemas import (
@@ -98,10 +99,13 @@ def set_scope(
 
 @router.post("/{request_id}/approvals", response_model=RequestOut)
 def approve(
-    request_id: str, body: ApprovalCreate, actor: ActorDep, session: SessionDep
+    request_id: str, body: ApprovalCreate, token: TokenDep, session: SessionDep
 ) -> AccessRequest:
+    actor = token.actor
     req = lifecycle.load_for_update(session, actor, request_id)
-    lifecycle.approve(session, actor, req, body.verdict, body.comment)
+    lifecycle.approve(
+        session, actor, req, body.verdict, body.comment, token_issued_by=token.issued_by_id
+    )
     session.commit()
     session.refresh(req)
     return req
