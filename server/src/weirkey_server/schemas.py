@@ -10,6 +10,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from weirkey_server.models import ActorKind, ApprovalVerdict, DecisionOutcome, RequestStatus
 
@@ -44,8 +45,16 @@ class ActorUpdate(BaseModel):
     """Fields an admin may change. Omitted fields are left as they are."""
 
     external_id: str | None = Field(default=None, max_length=500)
-    is_approver: bool | None = None
-    disabled: bool | None = None
+    # Optional, but never null: omit a flag to leave it unchanged.
+    is_approver: bool | SkipJsonSchema[None] = None
+    disabled: bool | SkipJsonSchema[None] = None
+
+    @field_validator("is_approver", "disabled")
+    @classmethod
+    def _not_null(cls, value: bool | None) -> bool:
+        if value is None:
+            raise ValueError("must be true or false")
+        return value
 
 
 class ActorOut(_Out):
