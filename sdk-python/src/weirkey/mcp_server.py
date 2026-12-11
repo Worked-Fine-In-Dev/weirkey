@@ -6,6 +6,7 @@ returned to the model.
 """
 
 import os
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -119,19 +120,17 @@ def build_server(make_client: Callable[[], Client] = Client) -> MCPServer:
         directory = credentials_dir()
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         path = directory / f"weirkey-{Path(request_id).name[:8]}.kubeconfig"
-        existed = path.exists()
-        # Open the file before collecting: the credential can be collected only once.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
-        with os.fdopen(fd, "w") as f:
-            try:
+        # Create a fresh private file before collecting: the credential can be collected only
+        # once, and a pre-existing file at `path` may have looser permissions.
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".weirkey-", suffix=".kubeconfig")
+        try:
+            with os.fdopen(fd, "w") as f:
                 issued = api(lambda c: c.credentials(request_id))
-            except BaseException:
-                f.close()
-                if not existed:
-                    path.unlink(missing_ok=True)
-                raise
-            f.write(issued["kubeconfig"])
-            f.truncate()
+                f.write(issued["kubeconfig"])
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
         return {
             "kubeconfig_path": str(path),
             "expires_at": issued["expires_at"],

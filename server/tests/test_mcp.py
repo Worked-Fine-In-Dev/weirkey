@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from weirkey import Client
+from weirkey import Client, WeirkeyError
 from weirkey.mcp_server import build_server
 
 
@@ -110,6 +110,42 @@ def test_credentials_go_to_a_private_file(
     if os.name == "posix":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         assert stat.S_IMODE(creds_dir.stat().st_mode) == 0o700
+
+
+def test_credentials_replace_a_looser_existing_file(
+    server: MCPServer, creds_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    creds_dir.mkdir(parents=True, exist_ok=True)
+    old = creds_dir / "weirkey-abcdef01.kubeconfig"
+    old.write_text("OLD")
+    old.chmod(0o644)
+    monkeypatch.setattr(
+        Client, "credentials", lambda self, rid: {"kubeconfig": "SECRET", "expires_at": "soon"}
+    )
+    out = call(server, "get_credentials", request_id="abcdef0123456789")
+    path = Path(out["kubeconfig_path"])
+    assert path == old
+    assert path.read_text() == "SECRET"
+    assert [p.name for p in creds_dir.iterdir()] == [old.name]
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_failed_collection_keeps_an_existing_file(
+    server: MCPServer, creds_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    creds_dir.mkdir(parents=True, exist_ok=True)
+    old = creds_dir / "weirkey-abcdef01.kubeconfig"
+    old.write_text("OLD")
+
+    def refuse(self: Client, rid: str) -> dict[str, str]:
+        raise WeirkeyError("409: already collected", 409)
+
+    monkeypatch.setattr(Client, "credentials", refuse)
+    with pytest.raises(ToolError, match="already collected"):
+        call(server, "get_credentials", request_id="abcdef0123456789")
+    assert old.read_text() == "OLD"
+    assert [p.name for p in creds_dir.iterdir()] == [old.name]
 
 
 def test_api_errors_become_tool_errors(server: MCPServer, creds_dir: Path) -> None:
