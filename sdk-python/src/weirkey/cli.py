@@ -9,7 +9,7 @@ from typing import Annotated, Any, NoReturn
 
 import typer
 
-from weirkey.client import Client, WeirkeyError
+from weirkey.client import UNSET, Client, Unset, WeirkeyError
 from weirkey.client import scope as make_scope
 
 app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
@@ -226,7 +226,10 @@ def credentials(
         return
     # Create a private temp file before collecting, since the credential can be collected only
     # once, then rename it into place: a symlink at the path is replaced, never followed.
-    path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
+    name = f"weirkey-{request_id[:8]}.kubeconfig"
+    path = out or Path(name)
+    if path.is_dir():
+        path = path / name
     try:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     except OSError as exc:
@@ -380,13 +383,15 @@ def actors_update(
         bool | None,
         typer.Option("--disable/--enable", help="Disabling also revokes every token."),
     ] = None,
+    unlink: Annotated[bool, typer.Option(help="Remove the linked identity.")] = False,
     as_json: JsonOpt = False,
 ) -> None:
     """Change an existing actor (admin)."""
+    if unlink and external_id is not None:
+        _fail("use either --external-id or --unlink")
+    link: str | None | Unset = None if unlink else (external_id or UNSET)
     actor = _api(
-        lambda c: c.update_actor(
-            actor_id, external_id=external_id, approver=approver, disabled=disable
-        )
+        lambda c: c.update_actor(actor_id, external_id=link, approver=approver, disabled=disable)
     )
     if as_json:
         _print_json(actor)
