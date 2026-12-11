@@ -1,9 +1,20 @@
+import json
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from weirkey_server.models import ActorKind, ApprovalVerdict, DecisionOutcome, RequestStatus
+
+MAX_SCOPE_RESOURCES = 50
+MAX_SCOPE_PARAMS_BYTES = 4096
 
 
 class _Out(BaseModel):
@@ -29,6 +40,14 @@ class ActorCreate(BaseModel):
         return self
 
 
+class ActorUpdate(BaseModel):
+    """Fields an admin may change. Omitted fields are left as they are."""
+
+    external_id: str | None = Field(default=None, max_length=500)
+    is_approver: bool | None = None
+    disabled: bool | None = None
+
+
 class ActorOut(_Out):
     id: str
     kind: ActorKind
@@ -37,11 +56,16 @@ class ActorOut(_Out):
     owner_id: str | None
     is_admin: bool
     is_approver: bool
+    disabled: bool
     created_at: datetime
 
 
 class TokenOut(BaseModel):
     token: str
+
+
+class RevokedOut(BaseModel):
+    revoked: int
 
 
 class ActorWithToken(ActorOut):
@@ -70,9 +94,18 @@ class Scope(BaseModel):
     action: str = Field(
         pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+)+$", examples=["kubernetes.rollout_restart"]
     )
-    resources: list[str] = Field(min_length=1, examples=[["deployment/payments"]])
+    resources: list[Annotated[str, StringConstraints(min_length=1, max_length=253)]] = Field(
+        min_length=1, max_length=MAX_SCOPE_RESOURCES, examples=[["deployment/payments"]]
+    )
     duration_seconds: int = Field(gt=0)
     params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("params")
+    @classmethod
+    def _params_small(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, default=str)) > MAX_SCOPE_PARAMS_BYTES:
+            raise ValueError(f"params must be at most {MAX_SCOPE_PARAMS_BYTES} bytes of JSON")
+        return value
 
 
 class RequestCreate(BaseModel):
@@ -168,3 +201,4 @@ class VerifyOut(BaseModel):
     events_checked: int
     first_invalid_seq: int | None
     error: str | None
+    keyed: bool

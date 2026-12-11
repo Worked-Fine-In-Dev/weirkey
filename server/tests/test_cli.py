@@ -243,3 +243,21 @@ def test_systems_add_with_config(run: Run) -> None:
             "systems", "add", "x", "--kind", "k", "--environment", "e", "--config", bad, ok=False
         )
         assert "--config" in out.output
+
+
+def test_actor_update_revoke_and_rotate(run: Run, people: dict[str, Any]) -> None:
+    dev = people["dev"]
+    out = run("actors", "update", dev["id"], "--external-id", "slack:UDEV", "--approver", "--json")
+    assert _json(out)["external_id"] == "slack:UDEV" and _json(out)["is_approver"] is True
+
+    new = run("token", "rotate", token=dev["token"]).stdout.strip()
+    run("whoami", token=dev["token"], ok=False)
+    assert "dev" in run("whoami", token=new).stdout
+
+    assert "revoked 1 token(s)" in run("actors", "revoke-tokens", dev["id"]).stdout
+    run("whoami", token=new, ok=False)
+    assert "(disabled)" in run("actors", "update", dev["id"], "--disable").stdout
+
+
+def test_cannot_link_an_identity_twice(run: Run, people: dict[str, Any]) -> None:
+    run("actors", "update", people["dev"]["id"], "--external-id", "slack:ULEAD", ok=False)

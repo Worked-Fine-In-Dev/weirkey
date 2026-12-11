@@ -10,7 +10,7 @@ from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
 
-ADMIN_TOKEN = "wk_test_admin_token"
+ADMIN_TOKEN = "wk_test_admin_token_0123456789abcdef"
 
 
 @pytest.fixture

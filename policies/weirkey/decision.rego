@@ -12,7 +12,10 @@ parts := split(action, ".")
 
 verb := parts[count(parts) - 1]
 
-prod if lower(trim_space(input.system.env)) in {"prod", "production"}
+# Fail closed: any environment label not known to be non-production is treated as production.
+non_production_envs := {"dev", "development", "test", "testing", "qa", "sandbox", "staging", "stage", "local"}
+
+prod if not lower(trim_space(input.system.env)) in non_production_envs
 
 read_only_verbs := {"get", "list", "describe", "logs", "read", "plan"}
 
