@@ -1,0 +1,36 @@
+Weirkey Enterprise License
+
+Copyright (c) 2026 Worked Fine In Dev LLC
+
+NOTE: This license applies only to files under the ee/ directory of this
+repository. Everything outside ee/ is licensed under the Apache License,
+Version 2.0 (see /LICENSE) and can be used, modified and run without this
+license.
+
+The software in this directory (the "Enterprise Software") may be used in
+production only if you (and any entity you represent) have a valid agreement
+with Worked Fine In Dev LLC for its use (a "Weirkey Enterprise subscription")
+and comply with it.
+
+Subject to the paragraph above, you may copy and modify the Enterprise
+Software, and publish patches to it. Worked Fine In Dev LLC retains all right,
+title and interest in and to such modifications and patches, which may only be
+used with a valid Weirkey Enterprise subscription. Without a subscription, you
+may copy and modify the Enterprise Software for development and testing only.
+
+You may not move, change, disable or circumvent any license-key functionality
+in the Enterprise Software, and you may not remove or obscure any licensing,
+copyright or other notices.
+
+Worked Fine In Dev LLC and its licensors reserve all rights not expressly
+granted in this license.
+
+THE ENTERPRISE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL WORKED FINE IN DEV LLC BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE ENTERPRISE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE ENTERPRISE SOFTWARE.
+
+Third-party components keep their original licenses.
