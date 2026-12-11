@@ -145,7 +145,7 @@ def build_server(make_client: Callable[[], Client] = Client) -> MCPServer:
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     def list_my_requests(status: str | None = None) -> list[dict[str, Any]]:
         """List your recent requests, optionally filtered by status (e.g. 'pending_approval')."""
-        return [summarize(r) for r in api(lambda c: c.list_requests(status, limit=50))]
+        return [summarize(r) for r in api(lambda c: c.list_requests(status, limit=50, mine=True))]
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     def list_systems() -> list[dict[str, Any]]:

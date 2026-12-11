@@ -57,8 +57,9 @@ def list_requests(
     session: SessionDep,
     status: RequestStatus | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    mine: Annotated[bool, Query(description="Only requests you made or that are for you")] = False,
 ) -> list[AccessRequest]:
-    reqs = lifecycle.list_requests(session, actor, status, limit)
+    reqs = lifecycle.list_requests(session, actor, status, limit, mine)
     expired = False
     for r in reqs:
         if lifecycle.expire_if_due(session, r):

@@ -72,6 +72,14 @@ def test_request_check_and_cancel(server: MCPServer, staging) -> None:  # type: 
     assert call(server, "check_request", request_id=req["id"])["next"].startswith("This request")
 
 
+def test_list_my_requests_skips_other_peoples(connect, make_actor, agent) -> None:  # type: ignore[no-untyped-def]
+    human = make_actor("alice")
+    mine = call(build_server(lambda: connect(human["token"])), "request_access", request="x")
+    call(build_server(lambda: connect(agent["token"])), "request_access", request="y")
+    listed = call(build_server(lambda: connect(human["token"])), "list_my_requests")
+    assert [r["id"] for r in listed] == [mine["id"]]
+
+
 def test_wait_for_human_approval(
     server: MCPServer, connect, make_actor, monkeypatch: pytest.MonkeyPatch
 ) -> None:  # type: ignore[no-untyped-def]

@@ -91,12 +91,12 @@ def get_request(
 
 
 def list_requests(
-    session: Session, actor: Actor, status: RequestStatus | None, limit: int
+    session: Session, actor: Actor, status: RequestStatus | None, limit: int, mine: bool = False
 ) -> list[AccessRequest]:
     stmt = select(AccessRequest).order_by(AccessRequest.created_at.desc()).limit(limit)
     if status is not None:
         stmt = stmt.where(AccessRequest.status == status)
-    if not (actor.is_admin or actor.kind is ActorKind.HUMAN):
+    if mine or not (actor.is_admin or actor.kind is ActorKind.HUMAN):
         stmt = stmt.where(
             or_(AccessRequest.requester_id == actor.id, AccessRequest.on_behalf_of_id == actor.id)
         )

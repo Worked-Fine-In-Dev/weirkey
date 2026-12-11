@@ -1251,6 +1251,18 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "Only requests you made or that are for you",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only requests you made or that are for you",
+              "title": "Mine",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

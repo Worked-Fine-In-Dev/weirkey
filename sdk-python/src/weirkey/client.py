@@ -154,8 +154,12 @@ class Client:
         result: Request = self._call("GET", f"/v1/requests/{request_id}")
         return result
 
-    def list_requests(self, status: str | None = None, limit: int = 100) -> list[Request]:
+    def list_requests(
+        self, status: str | None = None, limit: int = 100, *, mine: bool = False
+    ) -> list[Request]:
         params: dict[str, Any] = {"limit": limit}
+        if mine:
+            params["mine"] = True
         if status:
             params["status"] = status
         result: list[Request] = self._call("GET", "/v1/requests", params=params)
