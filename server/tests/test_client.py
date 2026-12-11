@@ -1,5 +1,6 @@
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -108,3 +109,13 @@ def test_wait_never_sleeps_past_the_timeout(
     with pytest.raises(TimeoutError):
         dev.wait(pending["id"], timeout=5, poll_interval=60)
     assert naps == [5]
+
+
+def test_redirect_is_an_error() -> None:
+    def gateway(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(301, headers={"location": "https://wk.example/v1/actors/me"})
+
+    http = httpx.Client(base_url="http://wk.example", transport=httpx.MockTransport(gateway))
+    with pytest.raises(WeirkeyError, match="redirected to https://wk.example") as err:
+        Client(http=http).whoami()
+    assert err.value.status_code == 301

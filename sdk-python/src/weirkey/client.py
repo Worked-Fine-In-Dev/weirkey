@@ -81,7 +81,13 @@ class Client:
             resp = self._http.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
             raise WeirkeyError(f"could not reach Weirkey: {exc}") from exc
-        if resp.is_error:
+        if not resp.is_success:
+            if resp.is_redirect:
+                location = resp.headers.get("location")
+                raise WeirkeyError(
+                    f"{resp.status_code}: redirected to {location}; use that as WEIRKEY_API_URL",
+                    resp.status_code,
+                )
             try:
                 detail = resp.json().get("detail", resp.text)
             except (ValueError, AttributeError):
