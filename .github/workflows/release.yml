@@ -16,6 +16,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"; exit 1; }
       - name: Tag matches every package version
         id: version
         run: |
@@ -47,12 +52,14 @@ jobs:
           name: python-dist
           path: dist/
 
+  # Every publishing job runs in the `release` environment, so nothing is published until a
+  # required reviewer approves the run. Both jobs wait at the same time and are approved together.
   # Only this job can mint the PyPI identity, so it runs no build code and checks out nothing.
   pypi:
     needs: build
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: release
       url: https://pypi.org/project/weirkey/
     permissions:
       id-token: write
@@ -63,9 +70,12 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
-  image:
-    needs: check
+  image-and-chart:
+    needs: [check, build]
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/pkgs/container/weirkey-server
     permissions:
       contents: read
       packages: write
@@ -93,21 +103,11 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.version=${{ needs.check.outputs.version }}
-
-  chart:
-    needs: [check, image]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
           version: v3.18.4
-      - env:
+      - name: Push the chart, after its image
+        env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
@@ -116,7 +116,7 @@ jobs:
           helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts
 
   github-release:
-    needs: [check, pypi, image, chart]
+    needs: [pypi, image-and-chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write
