@@ -78,3 +78,13 @@ test_scale_without_replica_count_needs_approval if {
 	d := weirkey.decision with input as req("kubernetes.scale", "staging", "human")
 	d.outcome == "require_approval"
 }
+
+test_unknown_env_labels_count_as_production if {
+	every env in {"prod-eu", "prd", "live", "PROD", ""} {
+		weirkey.decision.outcome == "require_approval" with input as req("kubernetes.rollout_restart", env, "human")
+	}
+}
+
+test_non_production_labels_are_case_insensitive if {
+	weirkey.decision.outcome == "allow" with input as req("kubernetes.rollout_restart", " Staging", "human")
+}

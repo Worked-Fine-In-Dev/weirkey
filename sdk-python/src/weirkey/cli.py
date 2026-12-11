@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -16,6 +17,8 @@ systems_app = typer.Typer(help="Target systems.")
 actors_app = typer.Typer(help="People and agents (admin).")
 app.add_typer(systems_app, name="systems")
 app.add_typer(actors_app, name="actors")
+token_app = typer.Typer(help="Your API token.")
+app.add_typer(token_app, name="token")
 
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print the raw JSON response.")]
 
@@ -221,27 +224,21 @@ def credentials(
     if as_json:
         _print_json(_api(lambda c: c.credentials(request_id)))
         return
-    # Open the file before collecting: the credential can be collected only once.
+    # Create a private temp file before collecting, since the credential can be collected only
+    # once, then rename it into place: a symlink at the path is replaced, never followed.
     path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
-    existed = path.exists()
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
-        else:  # Windows before Python 3.13
-            os.chmod(path, 0o600)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     except OSError as exc:
         _fail(f"cannot write {path}: {exc.strerror}")
-    with os.fdopen(fd, "w") as f:
-        try:
+    try:
+        with os.fdopen(fd, "w") as f:
             issued = _api(lambda c: c.credentials(request_id))
-        except BaseException:
-            f.close()  # Windows can't delete an open file
-            if not existed:
-                path.unlink(missing_ok=True)
-            raise
-        f.write(issued["kubeconfig"])
-        f.truncate()
+            f.write(issued["kubeconfig"])
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     typer.echo(f"wrote {path} (valid until {issued['expires_at']})")
     typer.echo(f"export KUBECONFIG={path}")
 
@@ -368,6 +365,46 @@ def actors_add(
         _print_json(actor)
     else:
         typer.echo(f"id:    {actor['id']}\ntoken: {actor['token']}")
+
+
+@actors_app.command("update")
+def actors_update(
+    actor_id: str,
+    external_id: Annotated[
+        str | None, typer.Option(help="Link an identity elsewhere, e.g. slack:U0123ABCD.")
+    ] = None,
+    approver: Annotated[
+        bool | None, typer.Option("--approver/--no-approver", help="Grant or remove approval.")
+    ] = None,
+    disable: Annotated[
+        bool | None,
+        typer.Option("--disable/--enable", help="Disabling also revokes every token."),
+    ] = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Change an existing actor (admin)."""
+    actor = _api(
+        lambda c: c.update_actor(
+            actor_id, external_id=external_id, approver=approver, disabled=disable
+        )
+    )
+    if as_json:
+        _print_json(actor)
+    else:
+        state = "disabled" if actor.get("disabled") else "active"
+        typer.echo(f"{actor['id']} {_safe(actor['name'])} ({state})")
+
+
+@actors_app.command("revoke-tokens")
+def actors_revoke_tokens(actor_id: str) -> None:
+    """Revoke every API token an actor holds (admin)."""
+    typer.echo(f"revoked {_api(lambda c: c.revoke_tokens(actor_id))} token(s)")
+
+
+@token_app.command("rotate")
+def token_rotate() -> None:
+    """Revoke all your tokens and print a new one that only you have seen."""
+    typer.echo(_api(lambda c: c.rotate_token()))
 
 
 def main() -> None:

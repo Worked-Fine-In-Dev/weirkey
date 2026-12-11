@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ def compute_hash(
     actor_id: str | None,
     payload: dict[str, Any],
     created_at: datetime,
+    key: bytes | None = None,
 ) -> str:
     body = _canonical(
         {
@@ -42,7 +44,14 @@ def compute_hash(
             "created_at": _as_utc(created_at).isoformat(),
         }
     )
-    return hashlib.sha256(body.encode()).hexdigest()
+    if key is None:
+        return hashlib.sha256(body.encode()).hexdigest()
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
+def _key(session: Session) -> bytes | None:
+    key: bytes | None = session.info.get("evidence_key")
+    return key
 
 
 _LOCK_HEAD = select(EvidenceChainHead).where(EvidenceChainHead.id == 1).with_for_update()
@@ -80,6 +89,7 @@ def record(
         actor_id=actor_id,
         payload=payload,
         created_at=created_at,
+        key=_key(session),
     )
     event = EvidenceEvent(
         seq=seq,
@@ -103,20 +113,26 @@ class VerifyResult:
     events_checked: int
     first_invalid_seq: int | None = None
     error: str | None = None
+    keyed: bool = False
 
 
 def verify_chain(session: Session) -> VerifyResult:
     # Hold the head lock so no append commits between reading the events and the head.
     head = session.get(EvidenceChainHead, 1, with_for_update=True)
     head_seq, head_hash = (head.seq, head.hash) if head else (0, GENESIS_HASH)
+    key = _key(session)
     prev_hash = GENESIS_HASH
     expected_seq = 1
     count = 0
     for event in session.scalars(select(EvidenceEvent).order_by(EvidenceEvent.seq)):
         if event.seq != expected_seq:
-            return VerifyResult(False, count, event.seq, f"gap: expected seq {expected_seq}")
+            return VerifyResult(
+                False, count, event.seq, f"gap: expected seq {expected_seq}", key is not None
+            )
         if event.prev_hash != prev_hash:
-            return VerifyResult(False, count, event.seq, "prev_hash does not match")
+            return VerifyResult(
+                False, count, event.seq, "prev_hash does not match", key is not None
+            )
         digest = compute_hash(
             seq=event.seq,
             prev_hash=event.prev_hash,
@@ -125,12 +141,17 @@ def verify_chain(session: Session) -> VerifyResult:
             actor_id=event.actor_id,
             payload=event.payload,
             created_at=event.created_at,
+            key=key,
         )
         if digest != event.hash:
-            return VerifyResult(False, count, event.seq, "hash does not match contents")
+            return VerifyResult(
+                False, count, event.seq, "hash does not match contents", key is not None
+            )
         prev_hash = event.hash
         expected_seq += 1
         count += 1
     if (head_seq, head_hash) != (count, prev_hash):
-        return VerifyResult(False, count, count + 1, "chain head does not match last event")
-    return VerifyResult(True, count)
+        return VerifyResult(
+            False, count, count + 1, "chain head does not match last event", key is not None
+        )
+    return VerifyResult(True, count, keyed=key is not None)
