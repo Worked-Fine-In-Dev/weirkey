@@ -9,8 +9,8 @@ Thanks for helping. Bug reports, policy packs, connectors, docs and fixes are al
 
 ## Contributor License Agreement
 
-The first time you open a pull request, the CLA bot asks you to sign the
-[Contributor License Agreement](CLA.md) by posting a comment. You keep the copyright to your
+The first time you open a pull request, the CLA Assistant bot asks you to sign the
+[Contributor License Agreement](CLA.md). You keep the copyright to your
 work; the CLA lets Worked Fine In Dev LLC distribute it under the project's licenses.
 
 ## Licensing of contributions

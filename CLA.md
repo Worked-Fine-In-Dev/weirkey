@@ -2,8 +2,8 @@
 
 Thank you for contributing to Weirkey. This agreement is between you ("You") and
 Worked Fine In Dev LLC (the "Company"). It covers every Contribution You submit to any project
-the Company owns or manages. By signing it (by commenting on a pull request as the CLA bot
-asks), You accept these terms.
+the Company owns or manages. By signing it (as the CLA Assistant bot asks on Your first pull
+request), You accept these terms.
 
 1. **Definitions.** "Contribution" means any work of authorship, including changes to existing
    work, that You intentionally submit to the Company for inclusion in its projects, by pull
