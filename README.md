@@ -5,8 +5,9 @@ infrastructure access or actions in plain language; AI scopes the request, deter
 policy decides, a human approves when needed, and every step lands in a tamper-evident
 evidence log.
 
-> Status: early scaffold. The core API, data model, evidence log, OPA policy, AI intake, Slack
-> approvals, the CLI, and the Kubernetes executor exist. See [Roadmap](#roadmap).
+> Status: 0.1 MVP. The API, OPA policy, AI intake, approvals (API, CLI, Slack), the Kubernetes
+> executor, the evidence log, the Python SDK, the MCP server, Docker Compose and the Helm chart
+> work today. See [Roadmap](#roadmap).
 
 ## How a request flows
 
@@ -254,19 +255,19 @@ ADMIN="Authorization: Bearer wk_dev_admin"
 
 # Register a target system and two people
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
-  -d '{"name":"staging-cluster","kind":"kubernetes","environment":"staging"}' | jq -r .id)
+  -d '{"name":"prod-cluster","kind":"kubernetes","environment":"production"}' | jq -r .id)
 DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
 LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead"}' | jq -r .token)
 
-# Dev asks for a scoped action
+# Dev asks for a scoped action; production needs a human, so it waits in pending_approval
 REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
-  \"text\": \"Restart the payments pods in staging for 2 hours\",
+  \"text\": \"Restart the payments pods in production for 30 minutes\",
   \"system_id\": \"$SYS\",
   \"scope\": {\"action\": \"kubernetes.rollout_restart\", \"resources\": [\"deployment/payments\"],
-            \"duration_seconds\": 7200, \"params\": {\"namespace\": \"payments\"}}
+            \"duration_seconds\": 1800, \"params\": {\"namespace\": \"payments\"}}
 }" | jq -r .id)
 
-# Lead approves; evidence shows every step
+# Lead approves (dev cannot approve their own request); evidence shows every step
 curl -s -H "$JSON" -H "Authorization: Bearer $LEAD" -X POST $API/v1/requests/$REQ/approvals -d '{"verdict":"approve"}'
 curl -s -H "$ADMIN" "$API/v1/evidence?request_id=$REQ" | jq '.[].event_type'
 curl -s -H "$ADMIN" $API/v1/evidence/verify
@@ -360,8 +361,9 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
-6. Terraform executor
-7. CI/CD gate, then Backstage plugin and thin web UI
+6. Python SDK, MCP server, Helm chart and release pipeline — *done*
+7. Terraform executor
+8. CI/CD gate, then Backstage plugin and thin web UI
 
 ## License
 
