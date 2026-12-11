@@ -126,16 +126,19 @@ def ask(
     justification: Annotated[str | None, typer.Option(help="Why you need it.")] = None,
     action: ActionOpt = None,
     resource: ResourceOpt = None,
-    duration: DurationOpt = 3600,
+    duration: Annotated[int | None, typer.Option(help="Seconds [default: 3600].")] = None,
     param: ParamOpt = None,
     as_json: JsonOpt = False,
 ) -> None:
     """Submit a request. Without --action, Weirkey proposes the scope from the text."""
     body: dict[str, Any] = {"text": text, "justification": justification, "system_id": system}
-    if action is not None:
+    if action is None:
+        if resource or param or duration is not None:
+            _fail("--resource, --duration and --param need --action")
+    else:
         if system is None or not resource:
             _fail("--action needs --system and at least one --resource")
-        body["scope"] = _scope(action, resource, duration, param or [])
+        body["scope"] = _scope(action, resource, duration or 3600, param or [])
     _show(_call("POST", "/v1/requests", json=body), as_json)
 
 

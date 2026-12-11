@@ -68,6 +68,14 @@ def test_ask_action_needs_system_and_resource(run: Run) -> None:
     assert "--action needs --system" in out
 
 
+@pytest.mark.parametrize(
+    "extra", [["--resource", "deployment/x"], ["--duration", "60"], ["--param", "a=1"]]
+)
+def test_ask_scope_options_need_action(run: Run, extra: list[str]) -> None:
+    out = run("ask", "restart x in staging", *extra, ok=False).output
+    assert "need --action" in out
+
+
 def test_bad_param(run: Run, people: dict[str, Any]) -> None:
     (system,) = _json(run("systems", "list", "--json"))
     out = run(
