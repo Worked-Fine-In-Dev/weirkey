@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from tests.conftest import auth
 from weirkey_server.errors import ExecutorError, InvalidInputError
-from weirkey_server.execution import Credential, Grant, sweep
+from weirkey_server.execution import RUN_GRACE, Credential, Grant, sweep
 from weirkey_server.models import AccessRequest, RequestStatus, utcnow
 
 SECRET = "token-that-must-never-be-stored"
@@ -381,10 +381,27 @@ def test_interrupted_run_is_not_marked_completed(client, fake, approved, app, se
     assert _status(client, rid) == "executing"
     session.get(AccessRequest, rid).expires_at = utcnow() - timedelta(seconds=1)
     session.commit()
+    sweep(app.state.session_factory, app.state.executors)
+    assert _status(client, rid) == "executing"  # may still be finishing
 
+    session.get(AccessRequest, rid).expires_at = utcnow() - RUN_GRACE - timedelta(seconds=1)
+    session.commit()
     sweep(app.state.session_factory, app.state.executors)
     assert _status(client, rid) == "failed"
     types = [e["event_type"] for e in _events(client, rid)]
     assert "action.unconfirmed" in types
     assert "credential.revoked" not in types
     assert "action.executed" not in types
+
+
+def test_change_finishing_after_window_is_completed(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+
+    def window_ends() -> None:
+        session.get(AccessRequest, rid).expires_at = utcnow() - timedelta(seconds=1)
+        session.commit()
+        sweep(app.state.session_factory, app.state.executors)
+
+    fake.during_run = window_ends
+    r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert r.json()["status"] == "completed", r.text
