@@ -78,12 +78,17 @@ def replicas_for(grant: Grant) -> int:
 
 
 def namespace_for(grant: Grant) -> str:
-    ns = grant.scope.get("params", {}).get("namespace") or grant.system_config.get("namespace")
-    ns = ns or "default"
+    """The system's namespace, or one from `namespaces` if the request names it.
+
+    Policy judges a request by its system, so a request may never leave the namespaces that
+    system was registered with.
+    """
+    default = grant.system_config.get("namespace") or "default"
+    ns = grant.scope.get("params", {}).get("namespace") or default
     if not isinstance(ns, str) or not LABEL.match(ns):
         raise InvalidInputError(f"invalid namespace {ns!r}")
-    allowed = grant.system_config.get("namespaces")
-    if allowed is not None and ns not in allowed:
+    allowed = grant.system_config.get("namespaces") or [default]
+    if ns not in allowed:
         raise InvalidInputError(f"namespace {ns!r} is not allowed on {grant.system_name}")
     return ns
 
