@@ -190,14 +190,26 @@ def test_credentials_writes_a_private_kubeconfig(
         )
     )
     run("approve", req["id"], token=lead)
+    missing = tmp_path / "missing" / "cfg"
+    assert (
+        "cannot write"
+        in run("credentials", req["id"], "-o", str(missing), token=dev, ok=False).output
+    )
+    assert "approved" in run("show", req["id"], token=dev).stdout
     monkeypatch.chdir(tmp_path)
-    out = run("credentials", req["id"], token=dev).stdout
     path = tmp_path / f"weirkey-{req['id'][:8]}.kubeconfig"
+    path.write_text("an older and much longer kubeconfig " * 10)
+    path.chmod(0o644)
+    out = run("credentials", req["id"], token=dev).stdout
     assert f"export KUBECONFIG={path.name}" in out
     assert path.read_text() == SECRET
     assert path.stat().st_mode & 0o777 == 0o600
     assert "executing" in run("show", req["id"], token=dev).stdout
     assert "409" in run("credentials", req["id"], token=dev, ok=False).output
+    assert path.read_text() == SECRET
+    fresh = tmp_path / "fresh.kubeconfig"
+    run("credentials", req["id"], "-o", str(fresh), token=dev, ok=False)
+    assert not fresh.exists()
 
 
 def test_systems_add_with_config(run: Run) -> None:

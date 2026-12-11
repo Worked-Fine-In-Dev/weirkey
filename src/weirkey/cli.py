@@ -220,14 +220,26 @@ def credentials(
     as_json: JsonOpt = False,
 ) -> None:
     """Collect the short-lived credential for your approved request. It is shown only once."""
-    issued = _call("POST", f"/v1/requests/{request_id}/credentials")
     if as_json:
-        _print_json(issued)
+        _print_json(_call("POST", f"/v1/requests/{request_id}/credentials"))
         return
+    # Open the file before collecting: the credential can be collected only once.
     path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    existed = path.exists()
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.fchmod(fd, 0o600)
+    except OSError as exc:
+        _fail(f"cannot write {path}: {exc.strerror}")
     with os.fdopen(fd, "w") as f:
+        try:
+            issued = _call("POST", f"/v1/requests/{request_id}/credentials")
+        except BaseException:
+            if not existed:
+                path.unlink(missing_ok=True)
+            raise
         f.write(issued["kubeconfig"])
+        f.truncate()
     typer.echo(f"wrote {path} (valid until {issued['expires_at']})")
     typer.echo(f"export KUBECONFIG={path}")
 
