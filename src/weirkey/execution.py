@@ -251,12 +251,16 @@ def _revoke(
             break
         # An issue finished while we were revoking and may have created access; revoke again.
     actor_id = actor.id if actor else None
+    event = "credential.revoked"
+    if runs_itself(plan):
+        # Nothing was handed out. A run still executing past its window means Weirkey stopped
+        # mid-change (or never started it), so it can't be called completed.
+        event = "action.unconfirmed"
+        if to is S.COMPLETED:
+            to = S.FAILED
+            reason = "Weirkey stopped before confirming the change; check the deployments"
     evidence.record(
-        session,
-        "credential.revoked",
-        request_id=req.id,
-        actor_id=actor_id,
-        payload={"reason": reason},
+        session, event, request_id=req.id, actor_id=actor_id, payload={"reason": reason}
     )
     lifecycle.transition(session, req, to, actor_id, reason=reason)
     session.commit()
