@@ -264,15 +264,26 @@ def test_admin_minted_token_cannot_approve_admins_request(
     req = client.post("/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}).json()
     url = f"/v1/requests/{req['id']}/approvals"
     minted = client.post(f"/v1/actors/{lead['id']}/tokens").json()["token"]
-    for token in (lead["token"], minted):
-        r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
-        assert r.status_code == 403 and "rotate" in r.json()["detail"]
-
-    rotated = client.post("/v1/actors/me/tokens", headers=auth(lead["token"])).json()["token"]
+    # Rotating keeps the issuer: the admin holding the minted token could rotate it too.
+    rotated = client.post("/v1/actors/me/tokens", headers=auth(minted)).json()["token"]
     assert client.get("/v1/actors/me", headers=auth(lead["token"])).status_code == 401
     assert client.get("/v1/actors/me", headers=auth(minted)).status_code == 401
     r = client.post(url, json={"verdict": "approve"}, headers=auth(rotated))
+    assert r.status_code == 403 and "another admin" in r.json()["detail"]
+
+    other_admin = client.post("/v1/actors", json={"name": "ops", "kind": "human", "is_admin": True})
+    from_other = client.post(
+        f"/v1/actors/{lead['id']}/tokens", headers=auth(other_admin.json()["token"])
+    ).json()["token"]
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(from_other))
     assert r.status_code == 200, r.text
+
+
+def test_actor_flags_cannot_be_null(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
+    dev = make_actor("dev")
+    for field in ("is_approver", "disabled"):
+        r = client.patch(f"/v1/actors/{dev['id']}", json={field: None})
+        assert r.status_code == 422, r.text
 
 
 def test_disable_and_revoke(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
