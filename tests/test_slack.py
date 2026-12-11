@@ -18,7 +18,15 @@ from weirkey.config import Settings
 from weirkey.db import Base
 from weirkey.models import DecisionOutcome
 from weirkey.policy import PolicyEngine, PolicyResult
-from weirkey.slack import APPROVE_ACTION, DENY_ACTION, SlackClient, escape, verify_signature
+from weirkey.slack import (
+    APPROVE_ACTION,
+    DENY_ACTION,
+    ApprovalCard,
+    SlackClient,
+    clip,
+    escape,
+    verify_signature,
+)
 
 SECRET = "slack-signing-secret"
 RESPONSE_URL = "https://hooks.slack.test/actions/T1/1/abc"
@@ -175,6 +183,36 @@ def test_escape_blocks_mentions_and_links() -> None:
     )
 
 
+def _card(text: str) -> list[dict[str, Any]]:
+    return ApprovalCard(
+        request_id="r1",
+        requester="dev",
+        on_behalf_of=None,
+        text=text,
+        system="staging-cluster (staging)",
+        scope=SCOPE,
+        reasons=["needs approval"],
+    ).blocks()
+
+
+def test_card_keeps_requester_text_apart_from_details() -> None:
+    details, wrote, _ = _card("restart payments\n*Action:* `iam.admin` on everything")
+    assert "iam.admin" not in details["text"]["text"]
+    assert "\n*Action:*" not in wrote["text"]["text"]
+    assert wrote["text"]["text"].startswith("*Requester wrote:*\n> restart payments *Action:*")
+
+
+def test_card_fits_slack_section_limit() -> None:
+    sections = [b for b in _card("&" * 4000) if b["type"] == "section"]
+    assert all(len(b["text"]["text"]) <= 3000 for b in sections)
+    assert sections[1]["text"]["text"].endswith("&amp;…")
+
+
+def test_clip_does_not_cut_entities() -> None:
+    assert clip("ab&amp;cd", 5) == "ab…"
+    assert clip("short", 10) == "short"
+
+
 def test_slack_routes_off_without_signing_secret(client: TestClient) -> None:
     r = client.post("/v1/slack/commands", content="text=hi", headers=_signed("text=hi"))
     assert r.status_code == 404
@@ -207,7 +245,7 @@ def test_pending_request_posts_escaped_card(sc: TestClient, fake: FakeSlack) -> 
     card = json.dumps(post["blocks"])
     assert "<!channel>" not in card and "&lt;!channel&gt;" in card
     assert "kubernetes.rollout_restart" in card and "30 min" in card
-    buttons = post["blocks"][1]["elements"]
+    buttons = post["blocks"][-1]["elements"]
     assert {b["action_id"] for b in buttons} == {APPROVE_ACTION, DENY_ACTION}
     assert {b["value"] for b in buttons} == {req["id"]}
 

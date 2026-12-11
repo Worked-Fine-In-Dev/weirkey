@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -16,6 +17,7 @@ log = logging.getLogger(__name__)
 APPROVE_ACTION = "weirkey_approve"
 DENY_ACTION = "weirkey_deny"
 MAX_CLOCK_SKEW_SECONDS = 300
+SECTION_LIMIT = 3000  # Slack rejects the whole message if a section's text is longer.
 
 
 def external_id(user_id: str) -> str:
@@ -41,6 +43,13 @@ def verify_signature(
 def escape(text: str) -> str:
     """Escape Slack mrkdwn control characters so request text can't ping @channel or link."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def clip(escaped: str, limit: int) -> str:
+    """Shorten escaped text to `limit` characters without cutting an `&amp;`-style entity."""
+    if len(escaped) <= limit:
+        return escaped
+    return re.sub(r"&[a-z]*$", "", escaped[: limit - 1]) + "…"
 
 
 @dataclass(frozen=True)
@@ -72,28 +81,32 @@ class ApprovalCard:
         )
 
     def summary(self) -> str:
-        who = escape(self.requester)
+        who = clip(escape(self.requester), 100)
         if self.on_behalf_of:
-            who += f" for {escape(self.on_behalf_of)}"
+            who += f" for {clip(escape(self.on_behalf_of), 100)}"
         return f"Approval needed: request from {who}"
 
     def blocks(self) -> list[dict[str, Any]]:
         lines = [f"*{self.summary()}*"]
-        if self.text:
-            lines.append(f"> {escape(self.text)}")
         if self.system:
-            lines.append(f"*System:* {escape(self.system)}")
+            lines.append(f"*System:* {clip(escape(self.system), 200)}")
         if self.scope:
-            resources = ", ".join(escape(str(r)) for r in self.scope.get("resources", []))
-            lines.append(f"*Action:* `{escape(str(self.scope.get('action')))}` on {resources}")
+            resources = ", ".join(str(r) for r in self.scope.get("resources", []))
+            action = clip(escape(str(self.scope.get("action"))), 200)
+            lines.append(f"*Action:* `{action}` on {clip(escape(resources), 600)}")
             lines.append(f"*Duration:* {int(self.scope.get('duration_seconds', 0)) // 60} min")
             if params := self.scope.get("params"):
-                lines.append(f"*Params:* `{escape(str(params))}`")
+                lines.append(f"*Params:* `{clip(escape(str(params)), 600)}`")
         if self.reasons:
-            lines.append("*Policy:* " + "; ".join(escape(r) for r in self.reasons))
+            lines.append("*Policy:* " + clip(escape("; ".join(self.reasons)), 1000))
         lines.append(f"Request `{self.request_id}`")
+        blocks: list[dict[str, Any]] = [_section("\n".join(lines))]
+        if self.text:
+            # Requester text gets its own block on one line, so it can't pose as the details.
+            wrote = clip(escape(" ".join(self.text.split())), SECTION_LIMIT - 100)
+            blocks.append(_section(f"*Requester wrote:*\n> {wrote}"))
         return [
-            {"type": "section", "text": {"type": "mrkdwn", "text": "\n".join(lines)}},
+            *blocks,
             {
                 "type": "actions",
                 "block_id": "weirkey_approval",
@@ -115,6 +128,10 @@ class ApprovalCard:
                 ],
             },
         ]
+
+
+def _section(text: str) -> dict[str, Any]:
+    return {"type": "section", "text": {"type": "mrkdwn", "text": clip(text, SECTION_LIMIT)}}
 
 
 class Notifier(Protocol):
