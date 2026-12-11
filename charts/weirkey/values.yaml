@@ -7,6 +7,8 @@ imagePullSecrets: []
 
 # Secret values, passed to the API as environment variables. Leave unset what you don't use.
 # For production, create the Secret yourself and set existingSecret instead.
+# `helm upgrade` restarts the pod when these change; manifests rendered with `helm template`
+# (e.g. by GitOps tools) don't, so run `kubectl rollout restart` after changing them there.
 secrets:
   # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
   # Remove it once you have created your own admin: unsetting it revokes the token.
