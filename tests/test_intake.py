@@ -374,3 +374,11 @@ def test_rules_read_qualified_deployment_references(text: str) -> None:
 
 def test_rules_leave_other_slash_references_unscoped() -> None:
     assert isinstance(RuleBasedProposer().propose("restart statefulset/db", [STAGING]), NoProposal)
+
+
+def test_rules_see_environments_inside_dotted_names() -> None:
+    text = "restart payments on production.us-east-1"
+    assert isinstance(RuleBasedProposer().propose(text, [STAGING]), NoProposal)
+    out = RuleBasedProposer().propose(text, [STAGING, PROD])
+    assert isinstance(out, Proposal)
+    assert out.system_id == PROD.id

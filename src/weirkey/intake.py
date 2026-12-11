@@ -77,7 +77,9 @@ def _env(word: str) -> str:
 
 
 def _words(text: str) -> set[str]:
-    return {_env(w) for w in re.findall(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", text)}
+    tokens = re.findall(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", text)
+    # Also the dotted parts, so production.us-east-1 still reads as production.
+    return {_env(w) for t in tokens for w in (t, *t.split("."))}
 
 
 class RuleBasedProposer:
