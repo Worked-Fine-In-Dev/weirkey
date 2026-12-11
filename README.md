@@ -232,11 +232,13 @@ starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 ```bash
 helm install weirkey charts/weirkey -n weirkey --create-namespace \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin \
-  --set 'rbac.namespaces={apps}'   # where Weirkey may grant access; empty = whole cluster
+  --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
 ```
 
-The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, so a
-system with `{"in_cluster": true}` grants access in the same cluster. Settings are in
+The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
+`rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
+`rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
+you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
 The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
 `image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
