@@ -9,7 +9,7 @@ each operation records its intent, commits, calls the executor, then records the
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from sqlalchemy import select
@@ -22,6 +22,9 @@ from weirkey.models import AccessRequest, Actor, RequestStatus, utcnow
 S = RequestStatus
 log = logging.getLogger(__name__)
 CLEANUP_PENDING = "cleanup_pending"
+# How long past its window a change Weirkey is making may still finish before the sweeper
+# gives up on it, so a slow but successful change isn't recorded as failed.
+RUN_GRACE = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -305,6 +308,9 @@ def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> Non
                 if req is not None and lifecycle.expire_if_due(session, req):
                     session.commit()
                     continue
+                if req is not None and _still_running(req, now):
+                    session.rollback()
+                    continue
                 session.rollback()
                 _revoke(session, request_id, executors, None, S.COMPLETED, "access window ended")
             except Exception:
@@ -317,3 +323,12 @@ def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> Non
             except Exception:
                 session.rollback()
                 log.exception("could not clean up request %s; will retry", request_id)
+
+
+def _still_running(req: AccessRequest, now: datetime) -> bool:
+    return (
+        req.status is S.EXECUTING
+        and runs_itself(req.execution or {})
+        and req.expires_at is not None
+        and now - lifecycle._as_utc(req.expires_at) < RUN_GRACE
+    )
