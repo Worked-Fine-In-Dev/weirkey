@@ -14,5 +14,5 @@ Let it grant access in this cluster:
 {{- end }}
 {{- if and (not .Values.existingSecret) (not .Values.secrets.WEIRKEY_DATABASE_URL) }}
 
-Storage: SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim{{ else }}an emptyDir (data is lost on restart){{ end }}. Set WEIRKEY_DATABASE_URL to use Postgres.
+Storage: SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim, kept on `helm uninstall` (delete it yourself to wipe history){{ else }}an emptyDir (data is lost on restart){{ end }}. Set WEIRKEY_DATABASE_URL to use Postgres.
 {{- end }}
