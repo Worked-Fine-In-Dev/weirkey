@@ -13,16 +13,16 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     """Create the bootstrap admin from WEIRKEY_BOOTSTRAP_ADMIN_TOKEN.
 
     Changing the token rotates it: the bootstrap admin's other tokens are revoked.
+    Unsetting it revokes the bootstrap token.
     """
     if settings.bootstrap_admin_token is None:
+        _revoke_bootstrap_token(session)
         return
     digest = hash_token(settings.bootstrap_admin_token.get_secret_value())
     existing = session.scalars(select(ApiToken).where(ApiToken.token_hash == digest)).first()
     if existing is not None:
         if existing.revoked:
-            raise RuntimeError(
-                "WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked by a rotation; set a new token"
-            )
+            raise RuntimeError("WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked; set a new token")
         return
     admin = session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
     if admin is None:
@@ -40,4 +40,24 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
         event = "token.rotated"
     session.add(ApiToken(actor_id=admin.id, token_hash=digest))
     evidence.record(session, event, actor_id=admin.id, payload={"name": admin.name})
+    session.commit()
+
+
+def _revoke_bootstrap_token(session: Session) -> None:
+    admin = session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
+    if admin is None:
+        return
+    result = session.execute(
+        update(ApiToken)
+        .where(
+            ApiToken.actor_id == admin.id,
+            ApiToken.issued_by_id.is_(None),
+            ApiToken.revoked.is_(False),
+        )
+        .values(revoked=True)
+    )
+    if getattr(result, "rowcount", 0):
+        evidence.record(
+            session, "token.revoked", actor_id=admin.id, payload={"reason": "bootstrap token unset"}
+        )
     session.commit()
