@@ -53,7 +53,7 @@ The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
 | Rule                                                          | Outcome            |
 |---------------------------------------------------------------|--------------------|
 | No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
-| Production write, agent acting in production, IAM, delete, or write not on the low-risk list | require approval |
+| Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
 | Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
 
 The requester can never approve their own request; the core enforces that regardless of policy.
