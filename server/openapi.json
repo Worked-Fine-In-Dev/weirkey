@@ -74,6 +74,11 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "is_approver": {
+            "default": false,
+            "title": "Is Approver",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/ActorKind"
           },
@@ -136,6 +141,10 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "is_approver": {
+            "title": "Is Approver",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/ActorKind"
           },
@@ -162,6 +171,7 @@
           "external_id",
           "owner_id",
           "is_admin",
+          "is_approver",
           "created_at"
         ],
         "title": "ActorOut",
@@ -191,6 +201,10 @@
           },
           "is_admin": {
             "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_approver": {
+            "title": "Is Approver",
             "type": "boolean"
           },
           "kind": {
@@ -223,6 +237,7 @@
           "external_id",
           "owner_id",
           "is_admin",
+          "is_approver",
           "created_at",
           "token"
         ],
