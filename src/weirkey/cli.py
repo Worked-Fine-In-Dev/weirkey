@@ -228,7 +228,10 @@ def credentials(
     existed = path.exists()
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        else:  # Windows before Python 3.13
+            os.chmod(path, 0o600)
     except OSError as exc:
         _fail(f"cannot write {path}: {exc.strerror}")
     with os.fdopen(fd, "w") as f:
