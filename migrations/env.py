@@ -25,7 +25,8 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    engine = make_engine(get_settings().database_url)
+    # SQLite batch migrations rebuild tables, which it refuses while other rows reference them.
+    engine = make_engine(get_settings().database_url, foreign_keys=False)
     with engine.connect() as connection:
         context.configure(
             connection=connection, target_metadata=target_metadata, render_as_batch=True
