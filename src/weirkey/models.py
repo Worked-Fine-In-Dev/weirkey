@@ -62,6 +62,7 @@ class Actor(Base):
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_approver: Mapped[bool] = mapped_column(Boolean, default=False)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -72,9 +73,11 @@ class ApiToken(Base):
     actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Who minted it; None for the bootstrap token from the environment.
+    issued_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
-    actor: Mapped[Actor] = relationship()
+    actor: Mapped[Actor] = relationship(foreign_keys=[actor_id])
 
 
 class System(Base):

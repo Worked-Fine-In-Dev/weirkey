@@ -352,7 +352,9 @@ def approve(
     req: AccessRequest,
     verdict: ApprovalVerdict,
     comment: str | None,
+    token_issued_by: str | None = None,
 ) -> AccessRequest:
+    """Record a human's verdict. ``token_issued_by`` is who minted the API token in use."""
     if req.status is not S.PENDING_APPROVAL:
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
@@ -361,6 +363,11 @@ def approve(
     conflicted = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
     if approver.id in conflicted:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
+    if token_issued_by not in (None, approver.id) and token_issued_by in conflicted:
+        raise ForbiddenError(
+            "segregation of duties: the requester issued this token; "
+            "rotate it with POST /v1/actors/me/tokens, then approve"
+        )
     if not (approver.is_approver or approver.is_admin):
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")
 

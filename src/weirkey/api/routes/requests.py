@@ -4,7 +4,14 @@ from fastapi import APIRouter, Query, status
 from sqlalchemy.orm import Session
 
 from weirkey import lifecycle
-from weirkey.api.deps import ActorDep, PolicyDep, ProposerDep, SessionDep, SettingsDep
+from weirkey.api.deps import (
+    ActorDep,
+    PolicyDep,
+    ProposerDep,
+    SessionDep,
+    SettingsDep,
+    TokenDep,
+)
 from weirkey.models import AccessRequest, Actor, RequestStatus
 from weirkey.schemas import ApprovalCreate, RequestCreate, RequestOut, ScopeUpdate
 
@@ -79,10 +86,11 @@ def set_scope(
 
 @router.post("/{request_id}/approvals", response_model=RequestOut)
 def approve(
-    request_id: str, body: ApprovalCreate, actor: ActorDep, session: SessionDep
+    request_id: str, body: ApprovalCreate, token: TokenDep, session: SessionDep
 ) -> AccessRequest:
+    actor = token.actor
     req = _load_for_update(session, actor, request_id)
-    lifecycle.approve(session, actor, req, body.verdict, body.comment)
+    lifecycle.approve(session, actor, req, body.verdict, body.comment, token.issued_by_id)
     session.commit()
     session.refresh(req)
     return req
