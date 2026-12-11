@@ -1,0 +1,175 @@
+"""Slack callbacks: approval buttons and the `/weirkey` slash command.
+
+Slack signs every callback with the app's signing secret; nothing here uses bearer tokens.
+A Slack user acts as the Weirkey actor whose `external_id` is `slack:<user id>`.
+"""
+
+import json
+import logging
+from typing import Annotated, Any
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from weirkey import lifecycle
+from weirkey.api.deps import SessionDep, SettingsDep, SlackDep
+from weirkey.errors import WeirkeyError
+from weirkey.models import Actor, ActorKind, ApprovalVerdict, RequestStatus
+from weirkey.schemas import RequestCreate
+from weirkey.slack import (
+    APPROVE_ACTION,
+    DENY_ACTION,
+    ApprovalCard,
+    SlackClient,
+    escape,
+    external_id,
+    verify_signature,
+)
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/v1/slack", tags=["slack"], include_in_schema=False)
+
+HELP = (
+    "Ask for access in plain language, e.g. `/weirkey restart the payments pods in staging`. "
+    "Weirkey scopes it, policy decides, and approvers get a message if a human must approve."
+)
+
+
+async def slack_form(request: Request, settings: SettingsDep) -> dict[str, str]:
+    secret = settings.slack_signing_secret
+    if secret is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Slack is not configured")
+    body = await request.body()
+    if not verify_signature(
+        secret.get_secret_value(),
+        request.headers.get("X-Slack-Request-Timestamp", ""),
+        body,
+        request.headers.get("X-Slack-Signature", ""),
+    ):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid Slack signature")
+    return {k: v[0] for k, v in parse_qs(body.decode(), keep_blank_values=True).items()}
+
+
+SlackForm = Annotated[dict[str, str], Depends(slack_form)]
+
+
+def _ephemeral(text: str) -> dict[str, Any]:
+    return {"response_type": "ephemeral", "replace_original": False, "text": text}
+
+
+def _actor_for(session: Session, user_id: str) -> Actor | None:
+    actor = session.scalars(select(Actor).where(Actor.external_id == external_id(user_id))).first()
+    return actor if actor is not None and actor.kind is ActorKind.HUMAN else None
+
+
+def _unknown_user(user_id: str) -> dict[str, Any]:
+    return _ephemeral(
+        "You are not registered in Weirkey. Ask an admin to create a human actor with "
+        f"external_id `{external_id(user_id)}`."
+    )
+
+
+def _respond(client: SlackClient, response_url: str, message: dict[str, Any]) -> None:
+    try:
+        client.respond(response_url, message)
+    except Exception:
+        log.exception("could not reply to Slack")
+
+
+@router.post("/interactions")
+def interactions(
+    form: SlackForm, session: SessionDep, slack: SlackDep, background: BackgroundTasks
+) -> Response:
+    try:
+        payload = json.loads(form.get("payload", ""))
+        action = payload["actions"][0]
+        user_id = str(payload["user"]["id"])
+        response_url = str(payload["response_url"])
+    except (ValueError, KeyError, IndexError, TypeError):
+        return Response(status_code=status.HTTP_200_OK)
+    verdicts = {APPROVE_ACTION: ApprovalVerdict.APPROVE, DENY_ACTION: ApprovalVerdict.DENY}
+    verdict = verdicts.get(action.get("action_id"))
+    if payload.get("type") != "block_actions" or verdict is None:
+        return Response(status_code=status.HTTP_200_OK)
+
+    actor = _actor_for(session, user_id)
+    if actor is None:
+        reply = _unknown_user(user_id)
+    else:
+        try:
+            req = lifecycle.load_for_update(session, actor, str(action.get("value")))
+            lifecycle.approve(session, actor, req, verdict, None, via="slack")
+            session.commit()
+        except WeirkeyError as exc:
+            session.rollback()
+            reply = _ephemeral(f"Could not record that: {escape(exc.detail)}")
+        else:
+            done = "Approved" if verdict is ApprovalVerdict.APPROVE else "Denied"
+            card = [
+                b
+                for b in payload.get("message", {}).get("blocks", [])
+                if b.get("type") != "actions"
+            ]
+            context = {"type": "mrkdwn", "text": f"{done} by <@{user_id}>"}
+            reply = {
+                "replace_original": True,
+                "text": f"{done} by <@{user_id}>",
+                "blocks": [*card, {"type": "context", "elements": [context]}],
+            }
+    # Slack wants an answer within 3 seconds; the visible reply goes out after this ack.
+    background.add_task(_respond, slack, response_url, reply)
+    return Response(status_code=status.HTTP_200_OK)
+
+
+@router.post("/commands")
+def commands(form: SlackForm, request: Request, background: BackgroundTasks) -> dict[str, Any]:
+    text = form.get("text", "").strip()
+    if not text or text.lower() == "help":
+        return _ephemeral(HELP)
+    # Scoping may call a model and OPA, which can outlast Slack's 3-second deadline.
+    background.add_task(
+        submit_from_slack, request.app, form.get("user_id", ""), text, form.get("response_url", "")
+    )
+    return _ephemeral(f"Working on: {escape(text)}")
+
+
+def submit_from_slack(app: Any, user_id: str, text: str, response_url: str) -> None:
+    state = app.state
+    with state.session_factory() as session:
+        actor = _actor_for(session, user_id)
+        if actor is None:
+            _respond(state.slack, response_url, _unknown_user(user_id))
+            return
+        try:
+            body = RequestCreate(text=text)
+            req = lifecycle.submit(
+                session, actor, body, state.policy, state.settings, state.proposer
+            )
+            session.commit()
+            session.refresh(req)
+        except ValidationError:
+            session.rollback()
+            _respond(state.slack, response_url, _ephemeral("That request is too long."))
+            return
+        except WeirkeyError as exc:
+            session.rollback()
+            _respond(state.slack, response_url, _ephemeral(f"Request failed: {escape(exc.detail)}"))
+            return
+        notifier = state.notifier
+        _respond(state.slack, response_url, _ephemeral(_outcome(req.id, req.status, notifier)))
+        if req.status is RequestStatus.PENDING_APPROVAL and notifier is not None:
+            notifier.pending_approval(ApprovalCard.from_request(req))
+
+
+def _outcome(request_id: str, status: RequestStatus, notifier: object) -> str:
+    pending = "needs approval" + ("; approvers have been notified" if notifier else "")
+    messages = {
+        RequestStatus.SUBMITTED: "couldn't be scoped automatically; set the scope with the CLI",
+        RequestStatus.PENDING_APPROVAL: pending,
+        RequestStatus.APPROVED: "was approved by policy",
+        RequestStatus.DENIED: "was denied by policy",
+    }
+    return f"Request `{request_id}` {messages.get(status, f'is {status.value}')}."

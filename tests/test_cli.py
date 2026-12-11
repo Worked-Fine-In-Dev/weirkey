@@ -1,0 +1,124 @@
+import json
+from collections.abc import Callable, Iterator
+from contextlib import nullcontext
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from tests.conftest import ADMIN_TOKEN
+from weirkey import cli
+
+runner = CliRunner()
+Run = Callable[..., Any]
+
+
+@pytest.fixture
+def run(app, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Run]:  # type: ignore[no-untyped-def]
+    def _run(*args: str, token: str = ADMIN_TOKEN, ok: bool = True) -> Any:
+        api = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+        monkeypatch.setattr(cli, "make_client", lambda: nullcontext(api))
+        result = runner.invoke(cli.app, list(args))
+        assert (result.exit_code == 0) == ok, result.output
+        return result
+
+    yield _run
+
+
+def _json(result: Any) -> Any:
+    return json.loads(result.stdout)
+
+
+@pytest.fixture
+def people(run: Run) -> dict[str, dict[str, Any]]:
+    run("systems", "add", "staging-cluster", "--kind", "kubernetes", "--environment", "staging")
+    dev = _json(run("actors", "add", "dev", "--json"))
+    lead = _json(run("actors", "add", "lead", "--external-id", "slack:ULEAD", "--json"))
+    return {"dev": dev, "lead": lead}
+
+
+def test_whoami(run: Run) -> None:
+    assert "admin (human, admin)" in run("whoami").stdout
+
+
+def test_ask_text_gets_ai_scope(run: Run, people: dict[str, Any]) -> None:
+    out = run("ask", "restart the payments pods in staging", token=people["dev"]["token"]).stdout
+    assert "pending_approval" in out
+    assert "kubernetes.rollout_restart on deployment/payments" in out
+    assert "proposed: by builtin.rules" in out
+
+
+def test_ask_with_explicit_scope_and_params(run: Run, people: dict[str, Any]) -> None:
+    (system,) = _json(run("systems", "list", "--json"))
+    req = _json(
+        run(
+            "ask", "scale checkout", "--system", system["id"], "--action", "kubernetes.scale",
+            "--resource", "deployment/checkout", "--duration", "600",
+            "--param", "replicas=3", "--param", "namespace=shop", "--json",
+            token=people["dev"]["token"],
+        )
+    )  # fmt: skip
+    assert req["scope"]["params"] == {"replicas": 3, "namespace": "shop"}
+    assert req["scope"]["duration_seconds"] == 600
+
+
+def test_ask_action_needs_system_and_resource(run: Run) -> None:
+    out = run("ask", "x", "--action", "kubernetes.scale", ok=False).output
+    assert "--action needs --system" in out
+
+
+def test_bad_param(run: Run, people: dict[str, Any]) -> None:
+    (system,) = _json(run("systems", "list", "--json"))
+    out = run(
+        "ask", "x", "--system", system["id"], "--action", "a.b", "--resource", "r",
+        "--param", "oops", ok=False,
+    ).output  # fmt: skip
+    assert "key=value" in out
+
+
+def test_scope_then_approve_flow(run: Run, people: dict[str, Any]) -> None:
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    req = _json(run("ask", "something unclear", "--json", token=dev))
+    assert req["status"] == "submitted"
+    (system,) = _json(run("systems", "list", "--json"))
+    run(
+        "scope", req["id"], "--system", system["id"], "--action", "kubernetes.rollout_restart",
+        "--resource", "deployment/payments", token=dev,
+    )  # fmt: skip
+    assert req["id"] in run("list", "--status", "pending_approval").stdout
+
+    own = run("approve", req["id"], token=dev, ok=False)
+    assert "403: segregation of duties" in own.output
+    out = run("approve", req["id"], "--comment", "go", token=lead).stdout
+    assert "approved" in out and "go" in out and "expires:" in out
+    assert "approved" in run("show", req["id"]).stdout
+
+    events = run("evidence", "--request", req["id"]).stdout
+    assert "approval.recorded" in events and "ai.unscoped" in events
+    assert "valid:" in run("verify").stdout
+
+
+def test_deny_and_cancel(run: Run, people: dict[str, Any]) -> None:
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    first = _json(run("ask", "restart payments in staging", "--json", token=dev))
+    assert _json(run("deny", first["id"], "--json", token=lead))["status"] == "denied"
+    second = _json(run("ask", "restart payments in staging", "--json", token=dev))
+    assert _json(run("cancel", second["id"], "--json", token=dev))["status"] == "cancelled"
+
+
+def test_actors_list_shows_external_id(run: Run, people: dict[str, Any]) -> None:
+    assert "slack:ULEAD" in run("actors", "list").stdout
+
+
+def test_missing_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WEIRKEY_TOKEN", raising=False)
+    result = runner.invoke(cli.app, ["whoami"])
+    assert result.exit_code == 1 and "WEIRKEY_TOKEN" in result.output
+
+
+def test_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEIRKEY_TOKEN", "wk_x")
+    monkeypatch.setenv("WEIRKEY_API_URL", "http://127.0.0.1:9")
+    result = runner.invoke(cli.app, ["whoami"])
+    assert result.exit_code == 1 and "could not reach Weirkey" in result.output

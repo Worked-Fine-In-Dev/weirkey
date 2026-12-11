@@ -122,6 +122,15 @@ def expire_if_due(session: Session, req: AccessRequest) -> bool:
     return False
 
 
+def load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRequest:
+    """Lock the request and record a lapsed approval before any state change is attempted."""
+    req = get_request(session, actor, request_id, for_update=True)
+    if expire_if_due(session, req):
+        session.commit()
+        req = get_request(session, actor, request_id, for_update=True)
+    return req
+
+
 def submit(
     session: Session,
     actor: Actor,
@@ -352,6 +361,7 @@ def approve(
     req: AccessRequest,
     verdict: ApprovalVerdict,
     comment: str | None,
+    via: str = "api",
 ) -> AccessRequest:
     if req.status is not S.PENDING_APPROVAL:
         raise ConflictError(f"request is {req.status}, not pending_approval")
@@ -370,7 +380,7 @@ def approve(
         "approval.recorded",
         request_id=req.id,
         actor_id=approver.id,
-        payload={"verdict": verdict.value, "comment": comment},
+        payload={"verdict": verdict.value, "comment": comment, "via": via},
     )
     if verdict is ApprovalVerdict.APPROVE:
         _grant(session, req, approver.id, reason="human approved")

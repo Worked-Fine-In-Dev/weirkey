@@ -1,23 +1,29 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, BackgroundTasks, Query, status
 
 from weirkey import lifecycle
-from weirkey.api.deps import ActorDep, PolicyDep, ProposerDep, SessionDep, SettingsDep
-from weirkey.models import AccessRequest, Actor, RequestStatus
+from weirkey.api.deps import (
+    ActorDep,
+    NotifierDep,
+    PolicyDep,
+    ProposerDep,
+    SessionDep,
+    SettingsDep,
+)
+from weirkey.models import AccessRequest, RequestStatus
 from weirkey.schemas import ApprovalCreate, RequestCreate, RequestOut, ScopeUpdate
+from weirkey.slack import ApprovalCard, Notifier
 
 router = APIRouter(prefix="/v1/requests", tags=["requests"])
 
 
-def _load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRequest:
-    """Lock the request and record a lapsed approval before any state change is attempted."""
-    req = lifecycle.get_request(session, actor, request_id, for_update=True)
-    if lifecycle.expire_if_due(session, req):
-        session.commit()
-        req = lifecycle.get_request(session, actor, request_id, for_update=True)
-    return req
+def notify_if_pending(
+    background: BackgroundTasks, notifier: Notifier | None, req: AccessRequest
+) -> None:
+    """Tell approvers after the response is sent, so a slow chat service never delays it."""
+    if notifier is not None and req.status is RequestStatus.PENDING_APPROVAL:
+        background.add_task(notifier.pending_approval, ApprovalCard.from_request(req))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=RequestOut)
@@ -28,10 +34,13 @@ def submit_request(
     policy: PolicyDep,
     proposer: ProposerDep,
     settings: SettingsDep,
+    notifier: NotifierDep,
+    background: BackgroundTasks,
 ) -> AccessRequest:
     req = lifecycle.submit(session, actor, body, policy, settings, proposer)
     session.commit()
     session.refresh(req)
+    notify_if_pending(background, notifier, req)
     return req
 
 
@@ -69,11 +78,14 @@ def set_scope(
     session: SessionDep,
     policy: PolicyDep,
     settings: SettingsDep,
+    notifier: NotifierDep,
+    background: BackgroundTasks,
 ) -> AccessRequest:
-    req = _load_for_update(session, actor, request_id)
+    req = lifecycle.load_for_update(session, actor, request_id)
     lifecycle.set_scope(session, actor, req, body.system_id, body.scope, policy, settings)
     session.commit()
     session.refresh(req)
+    notify_if_pending(background, notifier, req)
     return req
 
 
@@ -81,7 +93,7 @@ def set_scope(
 def approve(
     request_id: str, body: ApprovalCreate, actor: ActorDep, session: SessionDep
 ) -> AccessRequest:
-    req = _load_for_update(session, actor, request_id)
+    req = lifecycle.load_for_update(session, actor, request_id)
     lifecycle.approve(session, actor, req, body.verdict, body.comment)
     session.commit()
     session.refresh(req)
@@ -90,7 +102,7 @@ def approve(
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
 def cancel(request_id: str, actor: ActorDep, session: SessionDep) -> AccessRequest:
-    req = _load_for_update(session, actor, request_id)
+    req = lifecycle.load_for_update(session, actor, request_id)
     lifecycle.cancel(session, actor, req)
     session.commit()
     session.refresh(req)

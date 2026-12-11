@@ -1,0 +1,290 @@
+"""`weirkey` command line: a thin client over the HTTP API for people and agents."""
+
+import json
+import os
+from typing import Annotated, Any, NoReturn
+
+import httpx
+import typer
+
+app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
+systems_app = typer.Typer(help="Target systems.")
+actors_app = typer.Typer(help="People and agents (admin).")
+app.add_typer(systems_app, name="systems")
+app.add_typer(actors_app, name="actors")
+
+JsonOpt = Annotated[bool, typer.Option("--json", help="Print the raw JSON response.")]
+
+
+def make_client() -> httpx.Client:
+    url = os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
+    token = os.environ.get("WEIRKEY_TOKEN")
+    if not token:
+        _fail("set WEIRKEY_TOKEN to your Weirkey API token")
+    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
+
+
+def _fail(message: str) -> NoReturn:
+    typer.echo(f"error: {message}", err=True)
+    raise typer.Exit(1)
+
+
+def _call(method: str, path: str, **kwargs: Any) -> Any:
+    try:
+        with make_client() as client:
+            resp = client.request(method, path, **kwargs)
+    except httpx.HTTPError as exc:
+        _fail(f"could not reach Weirkey: {exc}")
+    if resp.is_error:
+        try:
+            detail = resp.json().get("detail", resp.text)
+        except ValueError:
+            detail = resp.text
+        _fail(f"{resp.status_code}: {detail if isinstance(detail, str) else json.dumps(detail)}")
+    return resp.json()
+
+
+def _print_json(data: Any) -> None:
+    typer.echo(json.dumps(data, indent=2))
+
+
+def _scope(action: str, resources: list[str], duration: int, params: list[str]) -> dict[str, Any]:
+    parsed: dict[str, Any] = {}
+    for p in params:
+        key, sep, value = p.partition("=")
+        if not sep or not key:
+            _fail(f"--param must look like key=value, got {p!r}")
+        try:
+            parsed[key] = json.loads(value)
+        except ValueError:
+            parsed[key] = value
+    return {
+        "action": action,
+        "resources": resources,
+        "duration_seconds": duration,
+        "params": parsed,
+    }
+
+
+def _print_request(req: dict[str, Any]) -> None:
+    typer.echo(f"{req['id']}  {req['status']}")
+    if req.get("raw_text"):
+        typer.echo(f"  text:     {req['raw_text']}")
+    if scope := req.get("scope"):
+        typer.echo(f"  system:   {req['system_id']}")
+        typer.echo(f"  action:   {scope['action']} on {', '.join(scope['resources'])}")
+        typer.echo(f"  duration: {scope['duration_seconds'] // 60} min")
+        if scope.get("params"):
+            typer.echo(f"  params:   {json.dumps(scope['params'])}")
+    if req.get("proposals"):
+        p = req["proposals"][-1]
+        typer.echo(f"  proposed: by {p['model']}: {p['rationale']}")
+    if req.get("decisions"):
+        d = req["decisions"][-1]
+        typer.echo(f"  policy:   {d['outcome']}: {'; '.join(d['reasons'])}")
+    for a in req.get("approvals", []):
+        comment = f": {a['comment']}" if a.get("comment") else ""
+        typer.echo(f"  {a['verdict']}:  by {a['approver_id']}{comment}")
+    if req.get("expires_at"):
+        typer.echo(f"  expires:  {req['expires_at']}")
+
+
+def _show(req: dict[str, Any], as_json: bool) -> None:
+    _print_json(req) if as_json else _print_request(req)
+
+
+ActionOpt = Annotated[
+    str | None, typer.Option(help="Scoped action, e.g. kubernetes.rollout_restart.")
+]
+ResourceOpt = Annotated[list[str] | None, typer.Option("--resource", help="Resource, repeatable.")]
+DurationOpt = Annotated[int, typer.Option(help="Duration in seconds.")]
+ParamOpt = Annotated[
+    list[str] | None, typer.Option("--param", help="key=value scope parameter, repeatable.")
+]
+
+
+@app.command()
+def whoami(as_json: JsonOpt = False) -> None:
+    """Show the actor your token belongs to."""
+    me = _call("GET", "/v1/actors/me")
+    if as_json:
+        _print_json(me)
+    else:
+        typer.echo(f"{me['name']} ({me['kind']}{', admin' if me['is_admin'] else ''})  {me['id']}")
+
+
+@app.command()
+def ask(
+    text: Annotated[str, typer.Argument(help="What you need, in plain language.")],
+    system: Annotated[str | None, typer.Option(help="Target system id.")] = None,
+    justification: Annotated[str | None, typer.Option(help="Why you need it.")] = None,
+    action: ActionOpt = None,
+    resource: ResourceOpt = None,
+    duration: DurationOpt = 3600,
+    param: ParamOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Submit a request. Without --action, Weirkey proposes the scope from the text."""
+    body: dict[str, Any] = {"text": text, "justification": justification, "system_id": system}
+    if action is not None:
+        if system is None or not resource:
+            _fail("--action needs --system and at least one --resource")
+        body["scope"] = _scope(action, resource, duration, param or [])
+    _show(_call("POST", "/v1/requests", json=body), as_json)
+
+
+@app.command()
+def scope(
+    request_id: str,
+    system: Annotated[str, typer.Option(help="Target system id.")],
+    action: Annotated[str, typer.Option(help="Scoped action, e.g. kubernetes.rollout_restart.")],
+    resource: Annotated[list[str], typer.Option("--resource", help="Resource, repeatable.")],
+    duration: DurationOpt = 3600,
+    param: ParamOpt = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Set the scope on a request Weirkey could not scope by itself."""
+    body = {"system_id": system, "scope": _scope(action, resource, duration, param or [])}
+    _show(_call("POST", f"/v1/requests/{request_id}/scope", json=body), as_json)
+
+
+@app.command("list")
+def list_requests(
+    status: Annotated[str | None, typer.Option(help="Only this status.")] = None,
+    limit: Annotated[int, typer.Option(min=1, max=500)] = 20,
+    as_json: JsonOpt = False,
+) -> None:
+    """List recent requests."""
+    params: dict[str, Any] = {"limit": limit}
+    if status:
+        params["status"] = status
+    reqs = _call("GET", "/v1/requests", params=params)
+    if as_json:
+        _print_json(reqs)
+        return
+    for r in reqs:
+        what = r["scope"]["action"] if r.get("scope") else (r.get("raw_text") or "")
+        typer.echo(f"{r['id']}  {r['status']:<16}  {what}")
+
+
+@app.command()
+def show(request_id: str, as_json: JsonOpt = False) -> None:
+    """Show one request with its proposal, policy decision, and approvals."""
+    _show(_call("GET", f"/v1/requests/{request_id}"), as_json)
+
+
+CommentOpt = Annotated[str | None, typer.Option(help="Note recorded with your decision.")]
+
+
+@app.command()
+def approve(request_id: str, comment: CommentOpt = None, as_json: JsonOpt = False) -> None:
+    """Approve a request that is pending approval."""
+    body = {"verdict": "approve", "comment": comment}
+    _show(_call("POST", f"/v1/requests/{request_id}/approvals", json=body), as_json)
+
+
+@app.command()
+def deny(request_id: str, comment: CommentOpt = None, as_json: JsonOpt = False) -> None:
+    """Deny a request that is pending approval."""
+    body = {"verdict": "deny", "comment": comment}
+    _show(_call("POST", f"/v1/requests/{request_id}/approvals", json=body), as_json)
+
+
+@app.command()
+def cancel(request_id: str, as_json: JsonOpt = False) -> None:
+    """Cancel your request."""
+    _show(_call("POST", f"/v1/requests/{request_id}/cancel"), as_json)
+
+
+@app.command()
+def evidence(
+    request_id: Annotated[str | None, typer.Option("--request", help="Only this request.")] = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Read the evidence log (all of it needs admin)."""
+    params = {"request_id": request_id} if request_id else {}
+    events = _call("GET", "/v1/evidence", params=params)
+    if as_json:
+        _print_json(events)
+        return
+    for e in events:
+        typer.echo(
+            f"{e['seq']:>6}  {e['created_at']}  {e['event_type']:<24}  {e['actor_id'] or '-'}"
+        )
+
+
+@app.command()
+def verify(as_json: JsonOpt = False) -> None:
+    """Verify the evidence hash chain (admin)."""
+    result = _call("GET", "/v1/evidence/verify")
+    if as_json:
+        _print_json(result)
+    elif result["valid"]:
+        typer.echo(f"valid: {result['events_checked']} events checked")
+    else:
+        _fail(f"chain broken at seq {result['first_invalid_seq']}: {result['error']}")
+
+
+@systems_app.command("list")
+def systems_list(as_json: JsonOpt = False) -> None:
+    """List target systems."""
+    systems = _call("GET", "/v1/systems")
+    if as_json:
+        _print_json(systems)
+        return
+    for s in systems:
+        typer.echo(f"{s['id']}  {s['name']}  {s['kind']}  {s['environment']}")
+
+
+@systems_app.command("add")
+def systems_add(
+    name: str,
+    kind: Annotated[str, typer.Option(help="e.g. kubernetes, terraform.")],
+    environment: Annotated[str, typer.Option(help="e.g. staging, production.")],
+    as_json: JsonOpt = False,
+) -> None:
+    """Register a target system (admin)."""
+    body = {"name": name, "kind": kind, "environment": environment}
+    system = _call("POST", "/v1/systems", json=body)
+    _print_json(system) if as_json else typer.echo(system["id"])
+
+
+@actors_app.command("list")
+def actors_list(as_json: JsonOpt = False) -> None:
+    """List actors."""
+    actors = _call("GET", "/v1/actors")
+    if as_json:
+        _print_json(actors)
+        return
+    for a in actors:
+        typer.echo(f"{a['id']}  {a['kind']:<5}  {a['name']}  {a['external_id'] or ''}")
+
+
+@actors_app.command("add")
+def actors_add(
+    name: str,
+    kind: Annotated[str, typer.Option(help="human or agent.")] = "human",
+    owner: Annotated[str | None, typer.Option(help="Owner id, required for agents.")] = None,
+    external_id: Annotated[
+        str | None, typer.Option(help="Identity elsewhere, e.g. slack:U0123ABCD.")
+    ] = None,
+    admin: Annotated[bool, typer.Option(help="Make this human an admin.")] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Create an actor and print its API token (admin)."""
+    body = {
+        "name": name,
+        "kind": kind,
+        "owner_id": owner,
+        "external_id": external_id,
+        "is_admin": admin,
+    }
+    actor = _call("POST", "/v1/actors", json=body)
+    if as_json:
+        _print_json(actor)
+    else:
+        typer.echo(f"id:    {actor['id']}\ntoken: {actor['token']}")
+
+
+def main() -> None:
+    app()

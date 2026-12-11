@@ -10,6 +10,7 @@ from weirkey.config import Settings
 from weirkey.intake import Proposer
 from weirkey.models import Actor
 from weirkey.policy import PolicyEngine
+from weirkey.slack import Notifier, SlackClient
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -34,10 +35,22 @@ def get_proposer(request: Request) -> Proposer:
     return proposer
 
 
+def get_notifier(request: Request) -> Notifier | None:
+    notifier: Notifier | None = request.app.state.notifier
+    return notifier
+
+
+def get_slack(request: Request) -> SlackClient:
+    client: SlackClient = request.app.state.slack
+    return client
+
+
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 PolicyDep = Annotated[PolicyEngine, Depends(get_policy)]
 ProposerDep = Annotated[Proposer, Depends(get_proposer)]
+NotifierDep = Annotated[Notifier | None, Depends(get_notifier)]
+SlackDep = Annotated[SlackClient, Depends(get_slack)]
 
 
 def current_actor(

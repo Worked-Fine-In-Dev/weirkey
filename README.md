@@ -5,8 +5,8 @@ infrastructure access or actions in plain language; AI scopes the request, deter
 policy decides, a human approves when needed, and every step lands in a tamper-evident
 evidence log.
 
-> Status: early scaffold. The core API, data model, evidence log, OPA policy, and AI intake
-> exist. Slack/CLI and the Kubernetes executor are next — see [Roadmap](#roadmap).
+> Status: early scaffold. The core API, data model, evidence log, OPA policy, AI intake, Slack
+> approvals, and the CLI exist. The Kubernetes executor is next — see [Roadmap](#roadmap).
 
 ## How a request flows
 
@@ -53,6 +53,44 @@ unknown system, duration over the cap, model unreachable), the request stays `su
   deployment, e.g. "restart the payments pods in staging for 2 hours".
 - **LLM**: set `WEIRKEY_LLM_URL` to any OpenAI-compatible `/v1` base URL. The prompt marks the
   request text as untrusted, and replies are validated against the system list and scope schema.
+
+## CLI
+
+`uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
+`http://localhost:8000`) and `WEIRKEY_TOKEN`; add `--json` to any command for raw output.
+
+```bash
+weirkey ask "restart the payments pods in staging for 2 hours"   # AI proposes the scope
+weirkey ask "scale checkout" --system $SYS --action kubernetes.scale \
+  --resource deployment/checkout --param replicas=3                # or give it yourself
+weirkey scope $REQ --system $SYS --action kubernetes.rollout_restart --resource deployment/payments
+weirkey list --status pending_approval
+weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
+weirkey evidence --request $REQ && weirkey verify
+weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
+weirkey actors add lead --external-id slack:U0123ABCD                         # admin
+```
+
+## Slack
+
+Weirkey posts a card with Approve and Deny buttons to a channel whenever a request needs a
+human, and the `/weirkey` slash command lets people ask in plain language from Slack.
+
+1. Create a Slack app with the `chat:write` bot scope and invite it to the approvals channel.
+2. Point **Interactivity** at `https://<weirkey>/v1/slack/interactions` and a `/weirkey` slash
+   command at `https://<weirkey>/v1/slack/commands`.
+3. Set `WEIRKEY_SLACK_SIGNING_SECRET`, `WEIRKEY_SLACK_BOT_TOKEN` and
+   `WEIRKEY_SLACK_APPROVAL_CHANNEL` (channel ID).
+4. Link each person: an admin creates (or recreates) their actor with
+   `external_id = slack:<Slack user ID>`.
+
+Every callback must carry a valid Slack signature less than five minutes old. Button clicks go
+through the same checks as the API: unknown Slack users and agents can't approve, and requesters
+can't approve their own requests. Approvals record `"via": "slack"` in the evidence log. Request
+text in cards is escaped, so it can't mention `@channel` or hide links. If Slack is down, the
+request still goes through and approvers can use the CLI or API. A card isn't updated when
+someone decides through the CLI or API instead; clicking it afterwards says the request is no
+longer pending.
 
 ## Policy
 
@@ -134,6 +172,7 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel                               |
 | `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |
 | `GET /v1/evidence/verify`             | admin          | Verify the hash chain                |
+| `POST /v1/slack/interactions`, `POST /v1/slack/commands` | Slack (signed) | Approval buttons, `/weirkey` |
 
 \* Agents only see requests they made.
 
@@ -152,6 +191,10 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `WEIRKEY_LLM_MODEL`               | `gpt-4o-mini`            |
 | `WEIRKEY_LLM_API_KEY`             | unset                    |
 | `WEIRKEY_LLM_TIMEOUT_SECONDS`     | `20.0`                   |
+| `WEIRKEY_SLACK_SIGNING_SECRET`    | unset (Slack routes off) |
+| `WEIRKEY_SLACK_BOT_TOKEN`         | unset (no cards posted)  |
+| `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
+| `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 
 ## Development
 
@@ -171,14 +214,14 @@ uv run alembic revision --autogenerate -m "describe change"
 
 Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request state machine),
 `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI proposers),
-`api/` (FastAPI routes).
+`slack.py` (approval cards, signatures), `cli.py` (`weirkey` command), `api/` (FastAPI routes).
 
 ## Roadmap
 
 1. Core API, data model, evidence log — *done*
 2. OPA policy engine + starter Rego pack — *done*
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
-4. Slack approvals and CLI
+4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens
 6. CI/CD gate, then Backstage plugin and thin web UI
 

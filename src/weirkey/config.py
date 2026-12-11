@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = 20.0
+    slack_signing_secret: SecretStr | None = None
+    slack_bot_token: SecretStr | None = None
+    slack_approval_channel: str | None = None
+    slack_api_url: str = "https://slack.com/api"
 
 
 @lru_cache

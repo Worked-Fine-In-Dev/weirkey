@@ -5,13 +5,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from weirkey import __version__
-from weirkey.api.routes import actors, evidence, requests, systems
+from weirkey.api.routes import actors, evidence, requests, slack, systems
 from weirkey.bootstrap import ensure_bootstrap_admin
 from weirkey.config import Settings, get_settings
 from weirkey.db import make_engine, make_session_factory
 from weirkey.errors import WeirkeyError
 from weirkey.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
+from weirkey.slack import Notifier, SlackClient, SlackNotifier
 
 
 def default_policy(settings: Settings) -> PolicyEngine:
@@ -27,10 +28,17 @@ def default_proposer(settings: Settings) -> Proposer:
     return RuleBasedProposer()
 
 
+def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None:
+    if client.has_token and settings.slack_approval_channel:
+        return SlackNotifier(client, settings.slack_approval_channel)
+    return None
+
+
 def create_app(
     settings: Settings | None = None,
     policy: PolicyEngine | None = None,
     proposer: Proposer | None = None,
+    slack_client: SlackClient | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
@@ -49,6 +57,11 @@ def create_app(
     app.state.session_factory = session_factory
     app.state.policy = policy or default_policy(settings)
     app.state.proposer = proposer or default_proposer(settings)
+    token = settings.slack_bot_token
+    app.state.slack = slack_client or SlackClient(
+        token.get_secret_value() if token else None, settings.slack_api_url
+    )
+    app.state.notifier = default_notifier(settings, app.state.slack)
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
@@ -58,6 +71,6 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    for module in (actors, systems, requests, evidence):
+    for module in (actors, systems, requests, evidence, slack):
         app.include_router(module.router)
     return app

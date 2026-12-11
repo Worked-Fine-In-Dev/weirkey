@@ -12,8 +12,12 @@ dependencies = [
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
     "sqlalchemy>=2.0.30",
+    "typer>=0.12",
     "uvicorn[standard]>=0.30",
 ]
+
+[project.scripts]
+weirkey = "weirkey.cli:main"
 
 [dependency-groups]
 dev = [
