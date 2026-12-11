@@ -11,7 +11,7 @@ evidence log.
 ## How a request flows
 
 ```
-ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► credentials ──► revoked
+ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
    │             │              │                     │                     │             │              │
    └─────────────┴──────────────┴─────────────── evidence log (hash-chained) ┴─────────────┴──────────────┘
 ```
@@ -25,9 +25,9 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 | `denied`           | Policy or approver said no                                   |
 | `expired`          | Approval window elapsed                                      |
 | `cancelled`        | Withdrawn by requester or admin                              |
-| `executing`        | Credentials issued; live until `expires_at`                  |
-| `completed`        | Access window ended and credentials were revoked             |
-| `failed`           | The target system refused to issue credentials               |
+| `executing`        | Weirkey is making the change, or credentials are live until `expires_at` |
+| `completed`        | Change made, or the access window ended and credentials were revoked |
+| `failed`           | The target system refused the change or the credentials      |
 
 Guardrails built into the core:
 
@@ -67,7 +67,7 @@ from weirkey import Client, WeirkeyError, scope
 with Client() as wk:
     req = wk.request("restart the payments pods in staging", wait=True, timeout=600)
     if req["status"] == "approved":
-        kubeconfig = wk.credentials(req["id"])["kubeconfig"]  # issued once
+        wk.execute(req["id"])  # Weirkey restarts it; for log access use wk.credentials(id)
     # or give the scope yourself:
     wk.request(
         system=sys_id, scope=scope("kubernetes.scale", ["deployment/web"], params={"replicas": 3})
@@ -135,23 +135,37 @@ longer pending.
 ## Kubernetes executor
 
 Once a request on a `kubernetes` system is `approved`, the requester (or the agent, or the human
-it acts for) collects credentials:
+it acts for) carries it out. Restarts and scaling are done by Weirkey itself, exactly as approved,
+and no credentials are handed out:
+
+```bash
+weirkey execute $REQ              # restarts payments; the request is then completed
+```
+
+Kubernetes RBAC can't limit a deployment patch to the restart annotation or a replica count, so
+a token for these would let its holder change the image, command or anything else in the
+deployment. Weirkey makes only the approved change and records it (`action.executed`):
+
+| Action                       | Resources           | Params              | Weirkey does                                       |
+|------------------------------|---------------------|---------------------|----------------------------------------------------|
+| `kubernetes.rollout_restart` | `deployment/<name>` |                     | sets `kubectl.kubernetes.io/restartedAt`, like `kubectl rollout restart` |
+| `kubernetes.scale`           | `deployment/<name>` | `replicas` (needed) | sets the replica count; policy can cap it via `input.request.scope.params.replicas` |
+
+Read access gets a short-lived credential instead:
 
 ```bash
 weirkey credentials $REQ          # writes ./weirkey-<id>.kubeconfig (mode 600), shown once
 export KUBECONFIG=./weirkey-<id>.kubeconfig
-kubectl rollout restart deployment/payments
+kubectl logs deployment/payments
 ```
 
-For each request Weirkey creates a ServiceAccount, Role, and RoleBinding named
+For each such request Weirkey creates a ServiceAccount, Role, and RoleBinding named
 `weirkey-<request id>` in the target namespace, then issues a bound token (TokenRequest API)
 that expires with the approval. The Role names only the requested objects:
 
-| Action                       | Resources            | Allows                                              |
-|------------------------------|----------------------|-----------------------------------------------------|
-| `kubernetes.rollout_restart` | `deployment/<name>`  | `get`, `patch` on those deployments                 |
-| `kubernetes.scale`           | `deployment/<name>`  | `get`, `patch` on those deployments and their scale |
-| `kubernetes.pods.logs`       | `deployment/<name>`, `pod/<name>` | `get` on those pods and their logs (a deployment's pods are resolved at issue time) |
+| Action                 | Resources                         | Allows                                                                    |
+|------------------------|-----------------------------------|---------------------------------------------------------------------------|
+| `kubernetes.pods.logs` | `deployment/<name>`, `pod/<name>` | `get` on those pods and their logs (a deployment's pods are resolved at issue time) |
 
 Other actions and kinds are refused. When the request is cancelled or `expires_at` passes, a
 background sweeper deletes all three objects, so access stops at once and the token stops
@@ -167,8 +181,9 @@ Each system's `config` picks the cluster and namespace:
 
 `context` selects a context in `WEIRKEY_KUBECONFIG` (or `~/.kube/config`); `"in_cluster": true`
 uses the pod's ServiceAccount instead. A request may pick a namespace with
-`params.namespace`, limited to `namespaces` when set. Weirkey's own identity needs to create
-ServiceAccounts, Roles, RoleBindings, and `serviceaccounts/token`, and to list pods.
+`params.namespace`, limited to `namespaces` when set. Weirkey's own identity needs to patch
+deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
+create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
 ## Policy
 
@@ -247,6 +262,7 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
 | `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
 | `POST /v1/requests/{id}/approvals`    | human          | Approve or deny                      |
+| `POST /v1/requests/{id}/execute`      | requester      | Weirkey makes the change (restart, scale) |
 | `POST /v1/requests/{id}/credentials`  | requester      | Issue short-lived credentials (once) |
 | `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel; revokes live credentials     |
 | `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |

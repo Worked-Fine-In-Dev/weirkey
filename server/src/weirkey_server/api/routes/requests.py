@@ -117,6 +117,16 @@ def cancel(
     return req
 
 
+@router.post("/{request_id}/execute", response_model=RequestOut)
+def execute(
+    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+) -> AccessRequest:
+    """Have Weirkey make the approved change itself (restart, scale). No credentials are issued."""
+    req = execution.run(session, actor, request_id, executors)
+    session.refresh(req)
+    return req
+
+
 @router.post(
     "/{request_id}/credentials", status_code=status.HTTP_201_CREATED, response_model=CredentialOut
 )

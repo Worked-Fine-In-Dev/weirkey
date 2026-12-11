@@ -211,6 +211,26 @@ def test_credentials_writes_a_private_kubeconfig(
     assert not fresh.exists()
 
 
+def test_execute_runs_the_approved_change(run: Run, people: dict[str, Any], app) -> None:  # type: ignore[no-untyped-def]
+    from tests.test_execution import FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    (system,) = _json(run("systems", "list", "--json"))
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    req = _json(
+        run(
+            "ask", "scale payments to 3", "--system", system["id"], "--action",
+            "kubernetes.scale", "--resource", "deployment/payments", "--param", "replicas=3",
+            "--json", token=dev,
+        )
+    )  # fmt: skip
+    run("approve", req["id"], token=lead)
+    out = run("execute", req["id"], token=dev).stdout
+    assert "completed" in out
+    assert "/payments: {'replicas': 3}" in out
+    assert "409" in run("execute", req["id"], token=dev, ok=False).output
+
+
 def test_systems_add_with_config(run: Run) -> None:
     sid = run("systems", "add", "kind", "--kind", "kubernetes", "--environment", "staging",
               "--config", '{"context": "kind-weirkey"}').stdout.strip()  # fmt: skip
