@@ -122,6 +122,8 @@ def interactions(
                 "text": f"{done} by <@{user_id}>",
                 "blocks": [*card, {"type": "context", "elements": [context]}],
             }
+    # End the transaction so the reply, sent after this ack, can't hold SQLite's write lock.
+    session.close()
     # Slack wants an answer within 3 seconds; the visible reply goes out after this ack.
     background.add_task(_respond, slack, response_url, reply)
     return Response(status_code=status.HTTP_200_OK)
@@ -141,11 +143,18 @@ def commands(form: SlackForm, request: Request, background: BackgroundTasks) -> 
 
 def submit_from_slack(app: Any, user_id: str, text: str, response_url: str) -> None:
     state = app.state
+    reply, card = _submit(state, user_id, text)
+    # The session is closed by now, so a slow Slack can't hold SQLite's write lock.
+    _respond(state.slack, response_url, reply)
+    if card is not None and state.notifier is not None:
+        state.notifier.pending_approval(card)
+
+
+def _submit(state: Any, user_id: str, text: str) -> tuple[dict[str, Any], ApprovalCard | None]:
     with state.session_factory() as session:
         actor = _actor_for(session, user_id)
         if actor is None:
-            _respond(state.slack, response_url, _unknown_user(user_id))
-            return
+            return _unknown_user(user_id), None
         try:
             body = RequestCreate(text=text)
             req = lifecycle.submit(
@@ -155,16 +164,15 @@ def submit_from_slack(app: Any, user_id: str, text: str, response_url: str) -> N
             session.refresh(req)
         except ValidationError:
             session.rollback()
-            _respond(state.slack, response_url, _ephemeral("That request is too long."))
-            return
+            return _ephemeral("That request is too long."), None
         except WeirkeyError as exc:
             session.rollback()
-            _respond(state.slack, response_url, _ephemeral(f"Request failed: {escape(exc.detail)}"))
-            return
-        notifier = state.notifier
-        _respond(state.slack, response_url, _ephemeral(_outcome(req.id, req.status, notifier)))
-        if req.status is RequestStatus.PENDING_APPROVAL and notifier is not None:
-            notifier.pending_approval(ApprovalCard.from_request(req))
+            return _ephemeral(f"Request failed: {escape(exc.detail)}"), None
+        pending = req.status is RequestStatus.PENDING_APPROVAL
+        card = ApprovalCard.from_request(req) if pending else None
+        reply = _ephemeral(_outcome(req.id, req.status, state.notifier))
+        session.rollback()
+        return reply, card
 
 
 def _outcome(request_id: str, status: RequestStatus, notifier: object) -> str:

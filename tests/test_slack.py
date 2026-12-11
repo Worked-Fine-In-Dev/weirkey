@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import text as sa_text
 
 from tests.conftest import ADMIN_TOKEN, auth
 from weirkey.api.app import create_app
@@ -343,3 +344,29 @@ def test_slash_command_from_unknown_user(sc: TestClient, fake: FakeSlack) -> Non
     )
     assert sc.get("/v1/requests").json() == []
     assert "slack:UNOBODY" in fake.replies()[0]["text"]
+
+
+class _WritesDuringSlackCalls(FakeSlack):
+    factory: Any = None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        with self.factory() as other:
+            other.execute(sa_text("UPDATE systems SET name = name"))
+            other.commit()
+        return super().handler(request)
+
+
+def test_slack_calls_do_not_hold_database_locks(settings: Settings) -> None:
+    probe = _WritesDuringSlackCalls()
+    gen = _slack_client(settings, probe)
+    c = next(gen)
+    try:
+        probe.factory = c.app.state.session_factory  # type: ignore[attr-defined]
+        _actor(c, "dev", slack_id="UDEV")
+        _system(c)
+        form = {"text": "restart payments in staging", "user_id": "UDEV"}
+        _post(c, "/v1/slack/commands", {**form, "response_url": RESPONSE_URL})
+        _click(c, "UNOBODY", "nope")
+    finally:
+        gen.close()
+    assert len(probe.replies()) == 2 and len(probe.posts()) == 1
