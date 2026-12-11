@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the chart into the current kind cluster and walk one request end to end:
+# Install the chart into a kind cluster and walk one request end to end:
 # ask -> auto-approved by the starter policy -> collect a kubeconfig -> it can restart only
 # the named deployment -> cancel -> access is gone.
 # Needs: kind, kubectl, helm, docker, uv. Usage: scripts/helm-smoke.sh [kind cluster name]
@@ -9,6 +9,9 @@ ns=weirkey-smoke
 apps=weirkey-smoke-apps
 token=wk_smoke_$(openssl rand -hex 16)
 work=$(mktemp -d)
+# Act on the named kind cluster, whatever the current kubectl context is.
+kind get kubeconfig --name "$cluster" >"$work/admin.kubeconfig"
+export KUBECONFIG=$work/admin.kubeconfig
 created=()
 cleanup() {
   [[ -n ${pf:-} ]] && kill "$pf" 2>/dev/null || true
