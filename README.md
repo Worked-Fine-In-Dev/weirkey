@@ -237,7 +237,7 @@ system with `{"in_cluster": true}` grants access in the same cluster. Settings a
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
 The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
 `image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
-request end to end (CI runs it).
+restart and a log request end to end (CI runs it).
 
 ### Walkthrough
 

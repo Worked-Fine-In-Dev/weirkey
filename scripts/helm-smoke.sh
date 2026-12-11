@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the chart into a kind cluster and walk one request end to end:
-# ask -> auto-approved by the starter policy -> collect a kubeconfig -> it can restart only
-# the named deployment -> cancel -> access is gone.
+# Install the chart into a kind cluster and walk two requests end to end, both auto-approved
+# by the starter policy: Weirkey restarts a deployment itself, then a log credential reads only
+# that deployment's pods until it is cancelled.
 # Needs: kind, kubectl, helm, docker, uv. Usage: scripts/helm-smoke.sh [kind cluster name]
 set -euo pipefail
 cluster=${1:-weirkey}
@@ -56,16 +56,30 @@ config=$(printf '{"in_cluster": true, "namespace": "%s", "server": "%s"}' "$apps
 wk() { uv run --no-sync weirkey "$@"; }
 wk systems add staging-cluster --kind kubernetes --environment staging --config "$config"
 
-req=$(wk ask "restart the payments pods in staging" --json)
-id=$(jq -r .id <<<"$req")
-status=$(jq -r .status <<<"$req")
-[[ $status == approved ]] || { echo "expected approved, got $status: $req"; exit 1; }
+ask() {
+  req=$(wk ask "$1" --json)
+  id=$(jq -r .id <<<"$req")
+  status=$(jq -r .status <<<"$req")
+  [[ $status == approved ]] || { echo "expected approved, got $status: $req"; exit 1; }
+}
 
+# Weirkey restarts the deployment itself; no credential is handed out.
+ask "restart the payments pods in staging"
+[[ $(wk execute "$id" --json | jq -r .status) == completed ]] || { echo "restart failed"; exit 1; }
+at='{.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}'
+[[ -n $(kubectl -n "$apps" get deployment/payments -o jsonpath="$at") ]] || {
+  echo "payments was not restarted"; exit 1
+}
+
+# Log access gets a short-lived credential scoped to payments' pods.
+kubectl -n "$apps" rollout status deployment/payments --timeout 2m
+ask "show the logs for the payments pods in staging"
 wk credentials "$id" -o "$work/kubeconfig"
 k() { kubectl --kubeconfig "$work/kubeconfig" -n "$apps" "$@"; }
-k rollout restart deployment/payments
-[[ $(k auth can-i patch deployment/ledger) == no ]] || { echo "grant reaches ledger"; exit 1; }
-[[ $(k auth can-i delete deployment/payments) == no ]] || { echo "grant can delete"; exit 1; }
+pod=$(kubectl -n "$apps" get pods -l app=payments --field-selector status.phase=Running -o name | head -1)
+k logs "$pod" >/dev/null
+[[ $(k auth can-i patch deployment/payments) == no ]] || { echo "log grant can patch"; exit 1; }
+[[ $(k auth can-i get deployment/ledger) == no ]] || { echo "grant reaches ledger"; exit 1; }
 
 wk cancel "$id"
 for _ in $(seq 30); do
