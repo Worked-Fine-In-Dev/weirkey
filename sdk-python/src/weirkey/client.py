@@ -22,6 +22,16 @@ Request = dict[str, Any]
 WAITING = frozenset({"scoped", "pending_approval"})
 
 
+class Unset:
+    """Type of UNSET, the default meaning "leave this field unchanged"."""
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = Unset()
+
+
 class WeirkeyError(Exception):
     """The API rejected a call, or could not be reached (`status_code` is None)."""
 
@@ -248,13 +258,21 @@ class Client:
         self,
         actor_id: str,
         *,
-        external_id: str | None = None,
+        external_id: str | None | Unset = UNSET,
         approver: bool | None = None,
         disabled: bool | None = None,
     ) -> dict[str, Any]:
-        """Change an actor (admin). Only the arguments you pass are changed."""
-        changes = {"external_id": external_id, "is_approver": approver, "disabled": disabled}
-        body = {k: v for k, v in changes.items() if v is not None}
+        """Change an actor (admin). Only the arguments you pass are changed.
+
+        Pass ``external_id=None`` to unlink the actor's identity.
+        """
+        body: dict[str, Any] = {}
+        if not isinstance(external_id, Unset):
+            body["external_id"] = external_id
+        if approver is not None:
+            body["is_approver"] = approver
+        if disabled is not None:
+            body["disabled"] = disabled
         result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{actor_id}", json=body)
         return result
 

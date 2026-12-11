@@ -95,7 +95,7 @@ weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
 weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
 weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
-weirkey actors update $ID --disable      # admin; also: --approver, --external-id, revoke-tokens
+weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
 weirkey token rotate                     # replace your tokens with one only you know
 ```
 
