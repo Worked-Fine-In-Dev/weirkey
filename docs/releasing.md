@@ -31,15 +31,19 @@ Nothing is published unless the tagged commit is on `main`, the tag matches the 
 ## Rehearsing on TestPyPI
 
 `.github/workflows/test-release.yml` publishes `main` to [TestPyPI](https://test.pypi.org) as
-`X.Y.Z.devN` (N is the run number × 1000 + the re-run attempt) and then installs both packages from there. It publishes
-nothing to PyPI, GHCR or GitHub Releases, and needs no tag or version bump.
+`X.Y.Z.devN` (N is the run number × 1000 + the re-run attempt) and then installs both packages
+from there. It publishes nothing to PyPI, GHCR or GitHub Releases, and needs no tag or version
+bump.
 
 One-time setup:
 
 1. On test.pypi.org (a separate account from pypi.org), add a trusted publisher to `weirkey`,
    and a *pending publisher* for `weirkey-server`: owner `Worked-Fine-In-Dev`, repository
    `weirkey`, workflow `test-release.yml`, environment `testpypi`.
-2. Create a GitHub environment `testpypi`. Add required reviewers if you want to approve each run.
+2. Create a GitHub environment `testpypi`, and under *Deployment branches and tags* choose
+   *Selected branches and tags* and add only `main`. TestPyPI trusts the workflow file name and
+   environment, not the branch, so without this rule anyone who can push a branch could publish
+   from an edited copy of the workflow. Add required reviewers if you want to approve each run.
 
 Run it from *Actions → test-release → Run workflow* on `main`, or `gh workflow run test-release.yml`.
 
