@@ -77,6 +77,14 @@ def test_bad_param(run: Run, people: dict[str, Any]) -> None:
     assert "key=value" in out
 
 
+def test_show_escapes_terminal_controls(run: Run, people: dict[str, Any]) -> None:
+    text = "fix it\x1b[2K\r  action:   harmless\nreally"
+    req = _json(run("ask", text, "--json", token=people["dev"]["token"]))
+    for out in (run("show", req["id"]).stdout, run("list").stdout):
+        assert "\x1b" not in out and "\\x1b[2K\\r" in out
+    assert "harmless\\nreally" in run("show", req["id"]).stdout
+
+
 def test_scope_then_approve_flow(run: Run, people: dict[str, Any]) -> None:
     dev, lead = people["dev"]["token"], people["lead"]["token"]
     req = _json(run("ask", "something unclear", "--json", token=dev))

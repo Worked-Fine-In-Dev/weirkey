@@ -66,24 +66,30 @@ def _scope(action: str, resources: list[str], duration: int, params: list[str]) 
     }
 
 
+def _safe(value: Any) -> str:
+    """Show control characters as escapes so stored text can't rewrite the terminal."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+
+
 def _print_request(req: dict[str, Any]) -> None:
     typer.echo(f"{req['id']}  {req['status']}")
     if req.get("raw_text"):
-        typer.echo(f"  text:     {req['raw_text']}")
+        typer.echo(f"  text:     {_safe(req['raw_text'])}")
     if scope := req.get("scope"):
         typer.echo(f"  system:   {req['system_id']}")
-        typer.echo(f"  action:   {scope['action']} on {', '.join(scope['resources'])}")
+        resources = ", ".join(scope["resources"])
+        typer.echo(f"  action:   {_safe(scope['action'])} on {_safe(resources)}")
         typer.echo(f"  duration: {scope['duration_seconds'] // 60} min")
         if scope.get("params"):
             typer.echo(f"  params:   {json.dumps(scope['params'])}")
     if req.get("proposals"):
         p = req["proposals"][-1]
-        typer.echo(f"  proposed: by {p['model']}: {p['rationale']}")
+        typer.echo(f"  proposed: by {_safe(p['model'])}: {_safe(p['rationale'])}")
     if req.get("decisions"):
         d = req["decisions"][-1]
-        typer.echo(f"  policy:   {d['outcome']}: {'; '.join(d['reasons'])}")
+        typer.echo(f"  policy:   {d['outcome']}: {_safe('; '.join(d['reasons']))}")
     for a in req.get("approvals", []):
-        comment = f": {a['comment']}" if a.get("comment") else ""
+        comment = f": {_safe(a['comment'])}" if a.get("comment") else ""
         typer.echo(f"  {a['verdict']}:  by {a['approver_id']}{comment}")
     if req.get("expires_at"):
         typer.echo(f"  expires:  {req['expires_at']}")
@@ -164,7 +170,7 @@ def list_requests(
         return
     for r in reqs:
         what = r["scope"]["action"] if r.get("scope") else (r.get("raw_text") or "")
-        typer.echo(f"{r['id']}  {r['status']:<16}  {what}")
+        typer.echo(f"{r['id']}  {r['status']:<16}  {_safe(what)}")
 
 
 @app.command()
@@ -233,7 +239,7 @@ def systems_list(as_json: JsonOpt = False) -> None:
         _print_json(systems)
         return
     for s in systems:
-        typer.echo(f"{s['id']}  {s['name']}  {s['kind']}  {s['environment']}")
+        typer.echo(f"{s['id']}  {_safe(s['name'])}  {_safe(s['kind'])}  {_safe(s['environment'])}")
 
 
 @systems_app.command("add")
@@ -257,7 +263,8 @@ def actors_list(as_json: JsonOpt = False) -> None:
         _print_json(actors)
         return
     for a in actors:
-        typer.echo(f"{a['id']}  {a['kind']:<5}  {a['name']}  {a['external_id'] or ''}")
+        ext = _safe(a["external_id"] or "")
+        typer.echo(f"{a['id']}  {a['kind']:<5}  {_safe(a['name'])}  {ext}")
 
 
 @actors_app.command("add")
