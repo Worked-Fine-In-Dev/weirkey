@@ -230,12 +230,6 @@ def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> Non
             rid for rid, ex in session.execute(leftovers) if (ex or {}).get(CLEANUP_PENDING)
         ]
         session.rollback()
-        for request_id in stranded:
-            try:
-                _clean_up(session, request_id, executors)
-            except Exception:
-                session.rollback()
-                log.exception("could not clean up request %s; will retry", request_id)
         for request_id in due:
             try:
                 req = _locked(session, request_id)
@@ -247,3 +241,10 @@ def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> Non
             except Exception:
                 session.rollback()
                 log.exception("could not end access for request %s; will retry", request_id)
+        # After expiries, so a stalled cleanup can't delay ending live access.
+        for request_id in stranded:
+            try:
+                _clean_up(session, request_id, executors)
+            except Exception:
+                session.rollback()
+                log.exception("could not clean up request %s; will retry", request_id)
