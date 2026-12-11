@@ -35,9 +35,8 @@ def _with_token(settings: Settings, token: str, name: str = "admin") -> Settings
 def test_revoked_bootstrap_token_is_rejected(session: Session, settings: Settings) -> None:
     ensure_bootstrap_admin(session, _with_token(settings, ONE))
     ensure_bootstrap_admin(session, _with_token(settings, TWO))
-    with pytest.raises(RuntimeError, match="revoked"):
-        ensure_bootstrap_admin(session, _with_token(settings, ONE))
-    assert actor_for_token(session, ONE) is None
+    ensure_bootstrap_admin(session, _with_token(settings, ONE))
+    assert actor_for_token(session, ONE) is None, "a revoked token is never revived"
     assert actor_for_token(session, TWO) is not None
 
 
@@ -70,3 +69,14 @@ def test_unsetting_bootstrap_token_revokes_it(session: Session, settings: Settin
     ensure_bootstrap_admin(session, settings.model_copy(update={"bootstrap_admin_token": None}))
     assert actor_for_token(session, ONE) is None
     assert actor_for_token(session, minted) is not None, "only the environment token is revoked"
+
+
+def test_unsetting_revokes_relinked_bootstrap_token(session: Session, settings: Settings) -> None:
+    ensure_bootstrap_admin(session, _with_token(settings, ONE))
+    admin = actor_for_token(session, ONE)
+    assert admin is not None
+    admin.external_id = "slack:U0123"
+    session.commit()
+
+    ensure_bootstrap_admin(session, settings.model_copy(update={"bootstrap_admin_token": None}))
+    assert actor_for_token(session, ONE) is None

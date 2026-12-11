@@ -1,3 +1,5 @@
+import logging
+
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -7,6 +9,8 @@ from weirkey.config import Settings
 from weirkey.models import Actor, ActorKind, ApiToken
 
 BOOTSTRAP_EXTERNAL_ID = "weirkey:bootstrap-admin"
+
+logger = logging.getLogger(__name__)
 
 
 def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
@@ -22,9 +26,9 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     existing = session.scalars(select(ApiToken).where(ApiToken.token_hash == digest)).first()
     if existing is not None:
         if existing.revoked:
-            raise RuntimeError("WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked; set a new token")
+            logger.warning("WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked; it stays revoked")
         return
-    admin = session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
+    admin = _bootstrap_admin(session)
     if admin is None:
         admin = Actor(
             kind=ActorKind.HUMAN,
@@ -43,21 +47,28 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     session.commit()
 
 
+def _bootstrap_admin(session: Session) -> Actor | None:
+    """The actor holding environment tokens (the only tokens with no issuer), even if relinked."""
+    by_token = session.scalars(
+        select(Actor)
+        .join(ApiToken, ApiToken.actor_id == Actor.id)
+        .where(ApiToken.issued_by_id.is_(None))
+    ).first()
+    if by_token is not None:
+        return by_token
+    return session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
+
+
 def _revoke_bootstrap_token(session: Session) -> None:
-    admin = session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
-    if admin is None:
-        return
-    result = session.execute(
-        update(ApiToken)
-        .where(
-            ApiToken.actor_id == admin.id,
-            ApiToken.issued_by_id.is_(None),
-            ApiToken.revoked.is_(False),
-        )
-        .values(revoked=True)
-    )
-    if getattr(result, "rowcount", 0):
+    live = session.scalars(
+        select(ApiToken).where(ApiToken.issued_by_id.is_(None), ApiToken.revoked.is_(False))
+    ).all()
+    for token in live:
+        token.revoked = True
         evidence.record(
-            session, "token.revoked", actor_id=admin.id, payload={"reason": "bootstrap token unset"}
+            session,
+            "token.revoked",
+            actor_id=token.actor_id,
+            payload={"reason": "bootstrap token unset"},
         )
     session.commit()
