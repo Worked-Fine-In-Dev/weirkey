@@ -56,6 +56,10 @@ The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
 | Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
 | Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
 
+A system counts as production unless its environment is one of `dev`, `development`, `test`,
+`testing`, `qa`, `sandbox`, `staging`, `stage` or `local`, so a label like `prod-eu` gets the
+production rules.
+
 The requester can never approve their own request; the core enforces that regardless of policy.
 Test policies with `opa test policies`.
 
