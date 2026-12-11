@@ -234,6 +234,7 @@ class Client:
         owner: str | None = None,
         external_id: str | None = None,
         admin: bool = False,
+        approver: bool = False,
     ) -> dict[str, Any]:
         """Create an actor (admin). The response's `token` is shown only once."""
         body = {
@@ -242,6 +243,7 @@ class Client:
             "owner_id": owner,
             "external_id": external_id,
             "is_admin": admin,
+            "is_approver": approver,
         }
         result: dict[str, Any] = self._call("POST", "/v1/actors", json=body)
         return result

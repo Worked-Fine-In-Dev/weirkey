@@ -101,7 +101,7 @@ def _actor(
     kind: str = "human",
     owner: str | None = None,
 ) -> dict[str, Any]:
-    body = {"kind": kind, "name": name, "owner_id": owner}
+    body = {"kind": kind, "name": name, "owner_id": owner, "is_approver": kind == "human"}
     if slack_id:
         body["external_id"] = f"slack:{slack_id}"
     r = c.post("/v1/actors", json=body)
