@@ -236,6 +236,18 @@ def credentials(
 
 
 @app.command()
+def mcp() -> None:
+    """Run the MCP server on stdio so AI agents can request access (needs weirkey[mcp])."""
+    try:
+        from weirkey.mcp_server import main as serve
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp" and not (exc.name or "").startswith("mcp."):
+            raise
+        _fail("the MCP server needs the mcp extra: pip install 'weirkey[mcp]'")
+    serve()
+
+
+@app.command()
 def evidence(
     request_id: Annotated[str | None, typer.Option("--request", help="Only this request.")] = None,
     after_seq: Annotated[int, typer.Option(min=0, help="Start after this seq (paging).")] = 0,

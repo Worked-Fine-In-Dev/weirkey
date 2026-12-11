@@ -78,6 +78,21 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## MCP server
+
+`weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
+Cursor and other MCP clients can ask for access with no code. Setup: [examples/mcp](examples/mcp).
+
+| Tool | What it does |
+|---|---|
+| `request_access` | Ask in plain language; optionally wait up to 10 min for a human's decision |
+| `check_request` | Status, policy reasons and approvals; can also wait |
+| `get_credentials` | Writes the kubeconfig to a mode-600 file under `~/.weirkey/credentials` and returns its path, so the token never enters the model's context |
+| `cancel_request` | Revoke access when done |
+| `list_my_requests`, `list_systems` | Look things up |
+
+There is no approve tool. Give the agent an agent token, which the API never lets approve.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default

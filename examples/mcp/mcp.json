@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "weirkey": {
+      "command": "uvx",
+      "args": ["--from", "weirkey[mcp]", "weirkey", "mcp"],
+      "env": {
+        "WEIRKEY_API_URL": "http://localhost:8000",
+        "WEIRKEY_TOKEN": "<the agent's Weirkey token>"
+      }
+    }
+  }
+}

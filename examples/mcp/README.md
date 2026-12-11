@@ -1,0 +1,15 @@
+# Weirkey for MCP agents
+
+Gives Claude, Cursor or any MCP client tools to ask Weirkey for infrastructure access.
+
+1. Create an agent owned by you (admin): `weirkey actors add my-agent --kind agent --owner <your actor id>`.
+   Agents can request access but can never approve it.
+2. Add [mcp.json](mcp.json) to your client's MCP config (Claude Desktop, Cursor, Windsurf) with
+   the agent's token, or for Claude Code:
+
+   ```bash
+   claude mcp add weirkey --env WEIRKEY_TOKEN=<token> -- uvx --from 'weirkey[mcp]' weirkey mcp
+   ```
+3. Ask the agent something like "restart the payments deployment in staging". It calls
+   `request_access`, waits for your approval in Slack or the CLI, then runs kubectl with the
+   short-lived kubeconfig from `get_credentials` and cancels the request when done.

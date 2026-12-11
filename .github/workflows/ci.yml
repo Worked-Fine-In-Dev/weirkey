@@ -22,6 +22,7 @@ jobs:
         run: |
           uv build --package weirkey --out-dir dist
           uv run --isolated --no-project --with dist/weirkey-*.whl weirkey --help
+          uv run --isolated --no-project --with dist/weirkey-*.whl weirkey mcp 2>&1 | grep -F "pip install 'weirkey[mcp]'"
 
   test:
     runs-on: ubuntu-latest
