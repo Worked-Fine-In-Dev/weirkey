@@ -213,6 +213,45 @@ def test_credentials_writes_a_private_kubeconfig(
     assert not fresh.exists()
 
 
+def test_credentials_replace_a_symlink_instead_of_following_it(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    from tests.test_execution import SECRET, FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    (system,) = _json(run("systems", "list", "--json"))
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    req = _json(
+        run(
+            "ask",
+            "restart payments",
+            "--system",
+            system["id"],
+            "--action",
+            "kubernetes.rollout_restart",
+            "--resource",
+            "deployment/payments",
+            "--json",
+            token=dev,
+        )
+    )
+    run("approve", req["id"], token=lead)
+    victim = tmp_path / "victim"
+    victim.write_text("keep me")
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / f"weirkey-{req['id'][:8]}.kubeconfig"
+    path.symlink_to(victim)
+    run("credentials", req["id"], token=dev)
+    assert victim.read_text() == "keep me"
+    assert not path.is_symlink() and path.read_text() == SECRET
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
 def test_execute_runs_the_approved_change(run: Run, people: dict[str, Any], app) -> None:  # type: ignore[no-untyped-def]
     from tests.test_execution import FakeExecutor
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -223,27 +224,21 @@ def credentials(
     if as_json:
         _print_json(_api(lambda c: c.credentials(request_id)))
         return
-    # Open the file before collecting: the credential can be collected only once.
+    # Create a private temp file before collecting, since the credential can be collected only
+    # once, then rename it into place: a symlink at the path is replaced, never followed.
     path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
-    existed = path.exists()
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
-        else:  # Windows before Python 3.13
-            os.chmod(path, 0o600)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     except OSError as exc:
         _fail(f"cannot write {path}: {exc.strerror}")
-    with os.fdopen(fd, "w") as f:
-        try:
+    try:
+        with os.fdopen(fd, "w") as f:
             issued = _api(lambda c: c.credentials(request_id))
-        except BaseException:
-            f.close()  # Windows can't delete an open file
-            if not existed:
-                path.unlink(missing_ok=True)
-            raise
-        f.write(issued["kubeconfig"])
-        f.truncate()
+            f.write(issued["kubeconfig"])
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     typer.echo(f"wrote {path} (valid until {issued['expires_at']})")
     typer.echo(f"export KUBECONFIG={path}")
 
@@ -376,9 +371,10 @@ def actors_update(
     as_json: JsonOpt = False,
 ) -> None:
     """Change an existing actor (admin)."""
-    body = {"external_id": external_id, "is_approver": approver, "disabled": disable}
-    actor = _call(
-        "PATCH", f"/v1/actors/{actor_id}", json={k: v for k, v in body.items() if v is not None}
+    actor = _api(
+        lambda c: c.update_actor(
+            actor_id, external_id=external_id, approver=approver, disabled=disable
+        )
     )
     if as_json:
         _print_json(actor)
@@ -390,15 +386,13 @@ def actors_update(
 @actors_app.command("revoke-tokens")
 def actors_revoke_tokens(actor_id: str) -> None:
     """Revoke every API token an actor holds (admin)."""
-    result = _call("DELETE", f"/v1/actors/{actor_id}/tokens")
-    typer.echo(f"revoked {result['revoked']} token(s)")
+    typer.echo(f"revoked {_api(lambda c: c.revoke_tokens(actor_id))} token(s)")
 
 
 @token_app.command("rotate")
 def token_rotate() -> None:
     """Revoke all your tokens and print a new one that only you have seen."""
-    result = _call("POST", "/v1/actors/me/tokens")
-    typer.echo(result["token"])
+    typer.echo(_api(lambda c: c.rotate_token()))
 
 
 def main() -> None:

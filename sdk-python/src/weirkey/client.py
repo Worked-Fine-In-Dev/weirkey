@@ -244,6 +244,30 @@ class Client:
         result: dict[str, Any] = self._call("POST", "/v1/actors", json=body)
         return result
 
+    def update_actor(
+        self,
+        actor_id: str,
+        *,
+        external_id: str | None = None,
+        approver: bool | None = None,
+        disabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Change an actor (admin). Only the arguments you pass are changed."""
+        changes = {"external_id": external_id, "is_approver": approver, "disabled": disabled}
+        body = {k: v for k, v in changes.items() if v is not None}
+        result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{actor_id}", json=body)
+        return result
+
+    def revoke_tokens(self, actor_id: str) -> int:
+        """Revoke every API token an actor holds (admin). Returns how many were revoked."""
+        result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{actor_id}/tokens")
+        return int(result["revoked"])
+
+    def rotate_token(self) -> str:
+        """Revoke all your tokens and return a new one only you have seen."""
+        result: dict[str, Any] = self._call("POST", "/v1/actors/me/tokens")
+        return str(result["token"])
+
     def systems(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = self._call("GET", "/v1/systems")
         return result
