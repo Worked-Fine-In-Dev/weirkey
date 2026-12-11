@@ -61,6 +61,7 @@ class Actor(Base):
     external_id: Mapped[str | None] = mapped_column(String(500), unique=True)
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_approver: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 

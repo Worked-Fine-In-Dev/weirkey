@@ -47,8 +47,11 @@ def auth(token: str) -> dict[str, str]:
 
 @pytest.fixture
 def make_actor(client: TestClient):  # type: ignore[no-untyped-def]
-    def _make(name: str, kind: str = "human", owner_id: str | None = None) -> dict:  # type: ignore[type-arg]
-        body = {"kind": kind, "name": name, "owner_id": owner_id}
+    def _make(
+        name: str, kind: str = "human", owner_id: str | None = None, approver: bool | None = None
+    ) -> dict:  # type: ignore[type-arg]
+        approver = kind == "human" if approver is None else approver
+        body = {"kind": kind, "name": name, "owner_id": owner_id, "is_approver": approver}
         r = client.post("/v1/actors", json=body)
         assert r.status_code == 201, r.text
         return r.json()

@@ -126,6 +126,29 @@ def test_agents_cannot_approve(client: TestClient, make_actor, staging) -> None:
     assert r.status_code == 404  # agents cannot even see others' requests
 
 
+def test_only_approvers_and_admins_approve(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    dev, peer, lead = make_actor("dev"), make_actor("peer", approver=False), make_actor("lead")
+    body = {"system_id": staging["id"], "scope": SCOPE}
+
+    def approve(req: dict, token: str | None = None) -> int:  # type: ignore[type-arg]
+        headers = auth(token) if token else {}
+        url = f"/v1/requests/{req['id']}/approvals"
+        return client.post(url, json={"verdict": "approve"}, headers=headers).status_code
+
+    first = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()
+    assert approve(first, peer["token"]) == 403
+    assert approve(first, lead["token"]) == 200
+    second = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()
+    assert approve(second) == 200, "admins can approve"
+    assert peer["is_approver"] is False and lead["is_approver"] is True
+
+
+def test_agents_cannot_be_approvers(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
+    owner = make_actor("dev")
+    body = {"kind": "agent", "name": "bot", "owner_id": owner["id"], "is_approver": True}
+    assert client.post("/v1/actors", json=body).status_code == 422
+
+
 def test_agents_only_see_their_own_requests(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev = make_actor("dev")
     bot = make_actor("bot", kind="agent", owner_id=dev["id"])
