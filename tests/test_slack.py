@@ -208,6 +208,14 @@ def test_card_fits_slack_section_limit() -> None:
     assert sections[1]["text"]["text"].endswith("&amp;…")
 
 
+def test_card_with_clipped_scope_offers_only_deny() -> None:
+    scope = {**SCOPE, "resources": [f"deployment/app-{i}" for i in range(100)]}
+    blocks = ApprovalCard("r1", "dev", None, "x", "s (staging)", scope, []).blocks()
+    assert [b["action_id"] for b in blocks[-1]["elements"]] == [DENY_ACTION]
+    assert "weirkey show r1" in blocks[0]["text"]["text"]
+    assert [b["action_id"] for b in _card("x")[-1]["elements"]] == [APPROVE_ACTION, DENY_ACTION]
+
+
 def test_clip_does_not_cut_entities() -> None:
     assert clip("ab&amp;cd", 5) == "ab…"
     assert clip("short", 10) == "short"

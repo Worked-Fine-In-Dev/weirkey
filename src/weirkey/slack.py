@@ -88,46 +88,56 @@ class ApprovalCard:
 
     def blocks(self) -> list[dict[str, Any]]:
         lines = [f"*{self.summary()}*"]
+        complete = True
+
+        def show(text: str, limit: int) -> str:
+            nonlocal complete
+            shown = clip(escape(text), limit)
+            complete = complete and shown == escape(text)
+            return shown
+
         if self.system:
             lines.append(f"*System:* {clip(escape(self.system), 200)}")
         if self.scope:
             resources = ", ".join(str(r) for r in self.scope.get("resources", []))
-            action = clip(escape(str(self.scope.get("action"))), 200)
-            lines.append(f"*Action:* `{action}` on {clip(escape(resources), 600)}")
+            action = show(str(self.scope.get("action")), 200)
+            lines.append(f"*Action:* `{action}` on {show(resources, 600)}")
             lines.append(f"*Duration:* {int(self.scope.get('duration_seconds', 0)) // 60} min")
             if params := self.scope.get("params"):
-                lines.append(f"*Params:* `{clip(escape(str(params)), 600)}`")
+                lines.append(f"*Params:* `{show(str(params), 600)}`")
         if self.reasons:
             lines.append("*Policy:* " + clip(escape("; ".join(self.reasons)), 1000))
         lines.append(f"Request `{self.request_id}`")
+        if not complete:
+            # Approvers must see all they approve, so a clipped scope can only be denied here.
+            lines.append(
+                "_The scope is too long to show here. Review it with "
+                f"`weirkey show {self.request_id}` and approve from the CLI._"
+            )
         blocks: list[dict[str, Any]] = [_section("\n".join(lines))]
         if self.text:
             # Requester text gets its own block on one line, so it can't pose as the details.
             wrote = clip(escape(" ".join(self.text.split())), SECTION_LIMIT - 100)
             blocks.append(_section(f"*Requester wrote:*\n> {wrote}"))
-        return [
-            *blocks,
+        buttons = [
             {
-                "type": "actions",
-                "block_id": "weirkey_approval",
-                "elements": [
-                    {
-                        "type": "button",
-                        "action_id": APPROVE_ACTION,
-                        "text": {"type": "plain_text", "text": "Approve"},
-                        "style": "primary",
-                        "value": self.request_id,
-                    },
-                    {
-                        "type": "button",
-                        "action_id": DENY_ACTION,
-                        "text": {"type": "plain_text", "text": "Deny"},
-                        "style": "danger",
-                        "value": self.request_id,
-                    },
-                ],
+                "type": "button",
+                "action_id": APPROVE_ACTION,
+                "text": {"type": "plain_text", "text": "Approve"},
+                "style": "primary",
+                "value": self.request_id,
+            },
+            {
+                "type": "button",
+                "action_id": DENY_ACTION,
+                "text": {"type": "plain_text", "text": "Deny"},
+                "style": "danger",
+                "value": self.request_id,
             },
         ]
+        if not complete:
+            buttons = buttons[1:]
+        return [*blocks, {"type": "actions", "block_id": "weirkey_approval", "elements": buttons}]
 
 
 def _section(text: str) -> dict[str, Any]:

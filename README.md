@@ -87,7 +87,8 @@ human, and the `/weirkey` slash command lets people ask in plain language from S
 Every callback must carry a valid Slack signature less than five minutes old. Button clicks go
 through the same checks as the API: unknown Slack users and agents can't approve, and requesters
 can't approve their own requests. Approvals record `"via": "slack"` in the evidence log. Request
-text in cards is escaped, so it can't mention `@channel` or hide links. If Slack is down, the
+text in cards is escaped, so it can't mention `@channel` or hide links. If a scope is too long to
+show in full, the card offers only Deny; review and approve it from the CLI. If Slack is down, the
 request still goes through and approvers can use the CLI or API. A card isn't updated when
 someone decides through the CLI or API instead; clicking it afterwards says the request is no
 longer pending.
