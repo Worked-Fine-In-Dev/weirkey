@@ -101,6 +101,8 @@ class AccessRequest(Base):
     scope: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus), index=True)
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # What the executor created for this request (never the secret), so it can be revoked.
+    execution: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 

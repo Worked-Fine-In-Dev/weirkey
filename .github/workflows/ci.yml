@@ -72,6 +72,22 @@ jobs:
           for _ in $(seq 30); do curl -sf http://127.0.0.1:8181/health && break; sleep 1; done
           WEIRKEY_TEST_OPA_URL=http://127.0.0.1:8181 uv run pytest -q tests/test_policy.py
 
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.29.0
+          node_image: kindest/node:v1.33.1
+          cluster_name: weirkey
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - name: Executor against a kind cluster
+        env:
+          WEIRKEY_TEST_KUBECONFIG: /home/runner/.kube/config
+        run: uv run pytest -q tests/test_k8s.py
+
   docker:
     runs-on: ubuntu-latest
     steps:

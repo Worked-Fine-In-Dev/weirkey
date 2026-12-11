@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
+    kubeconfig: str | None = None
+    sweep_interval_seconds: float = 30.0
 
 
 @lru_cache

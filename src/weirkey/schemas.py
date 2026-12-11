@@ -133,11 +133,19 @@ class RequestOut(_Out):
     scope: dict[str, Any] | None
     status: RequestStatus
     expires_at: datetime | None
+    execution: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime
     proposals: list[AIProposalOut]
     decisions: list[PolicyDecisionOut]
     approvals: list[ApprovalOut]
+
+
+class CredentialOut(BaseModel):
+    request: RequestOut
+    kind: str = Field(examples=["kubeconfig"])
+    expires_at: datetime
+    kubeconfig: str = Field(description="Shown once; Weirkey does not store it.")
 
 
 class EvidenceOut(_Out):

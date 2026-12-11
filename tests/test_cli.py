@@ -161,3 +161,52 @@ def test_evidence_pages(run: Run, people: dict[str, Any]) -> None:
     after = str(first[-1]["seq"])
     second = _json(run("evidence", "--after-seq", after, "--limit", "2", "--json"))
     assert len(first) == 2 and second and second[0]["seq"] > first[-1]["seq"]
+
+
+def test_credentials_writes_a_private_kubeconfig(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    from tests.test_execution import SECRET, FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    (system,) = _json(run("systems", "list", "--json"))
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    req = _json(
+        run(
+            "ask",
+            "restart payments",
+            "--system",
+            system["id"],
+            "--action",
+            "kubernetes.rollout_restart",
+            "--resource",
+            "deployment/payments",
+            "--json",
+            token=dev,
+        )
+    )
+    run("approve", req["id"], token=lead)
+    monkeypatch.chdir(tmp_path)
+    out = run("credentials", req["id"], token=dev).stdout
+    path = tmp_path / f"weirkey-{req['id'][:8]}.kubeconfig"
+    assert f"export KUBECONFIG={path.name}" in out
+    assert path.read_text() == SECRET
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "executing" in run("show", req["id"], token=dev).stdout
+    assert "409" in run("credentials", req["id"], token=dev, ok=False).output
+
+
+def test_systems_add_with_config(run: Run) -> None:
+    sid = run("systems", "add", "kind", "--kind", "kubernetes", "--environment", "staging",
+              "--config", '{"context": "kind-weirkey"}').stdout.strip()  # fmt: skip
+    (system,) = (s for s in _json(run("systems", "list", "--json")) if s["id"] == sid)
+    assert system["config"] == {"context": "kind-weirkey"}
+    for bad in ("{nope", "[1]"):
+        out = run(
+            "systems", "add", "x", "--kind", "k", "--environment", "e", "--config", bad, ok=False
+        )
+        assert "--config" in out.output

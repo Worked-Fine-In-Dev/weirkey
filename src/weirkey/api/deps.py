@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from weirkey.auth import actor_for_token
 from weirkey.config import Settings
+from weirkey.execution import Executor
 from weirkey.intake import Proposer
 from weirkey.models import Actor
 from weirkey.policy import PolicyEngine
@@ -40,6 +41,11 @@ def get_notifier(request: Request) -> Notifier | None:
     return notifier
 
 
+def get_executors(request: Request) -> dict[str, Executor]:
+    executors: dict[str, Executor] = request.app.state.executors
+    return executors
+
+
 def get_slack(request: Request) -> SlackClient:
     client: SlackClient = request.app.state.slack
     return client
@@ -51,6 +57,7 @@ PolicyDep = Annotated[PolicyEngine, Depends(get_policy)]
 ProposerDep = Annotated[Proposer, Depends(get_proposer)]
 NotifierDep = Annotated[Notifier | None, Depends(get_notifier)]
 SlackDep = Annotated[SlackClient, Depends(get_slack)]
+ExecutorsDep = Annotated[dict[str, Executor], Depends(get_executors)]
 
 
 def current_actor(

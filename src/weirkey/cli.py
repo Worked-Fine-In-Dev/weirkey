@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
 import httpx
@@ -95,6 +96,8 @@ def _print_request(req: dict[str, Any]) -> None:
         typer.echo(f"  {a['verdict']}:  by {a['approver_id']}{comment}")
     if req.get("expires_at"):
         typer.echo(f"  expires:  {req['expires_at']}")
+    if (ex := req.get("execution")) and ex.get("service_account"):
+        typer.echo(f"  access:   {_safe(ex['namespace'])}/{_safe(ex['service_account'])}")
 
 
 def _show(req: dict[str, Any], as_json: bool) -> None:
@@ -209,6 +212,27 @@ def cancel(request_id: str, as_json: JsonOpt = False) -> None:
 
 
 @app.command()
+def credentials(
+    request_id: str,
+    out: Annotated[
+        Path | None, typer.Option("--out", "-o", help="Kubeconfig path [weirkey-<id>.kubeconfig].")
+    ] = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Collect the short-lived credential for your approved request. It is shown only once."""
+    issued = _call("POST", f"/v1/requests/{request_id}/credentials")
+    if as_json:
+        _print_json(issued)
+        return
+    path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(issued["kubeconfig"])
+    typer.echo(f"wrote {path} (valid until {issued['expires_at']})")
+    typer.echo(f"export KUBECONFIG={path}")
+
+
+@app.command()
 def evidence(
     request_id: Annotated[str | None, typer.Option("--request", help="Only this request.")] = None,
     after_seq: Annotated[int, typer.Option(min=0, help="Start after this seq (paging).")] = 0,
@@ -259,10 +283,21 @@ def systems_add(
     name: str,
     kind: Annotated[str, typer.Option(help="e.g. kubernetes, terraform.")],
     environment: Annotated[str, typer.Option(help="e.g. staging, production.")],
+    config: Annotated[
+        str | None,
+        typer.Option(help='Executor settings as JSON, e.g. \'{"context": "kind-weirkey"}\'.'),
+    ] = None,
     as_json: JsonOpt = False,
 ) -> None:
     """Register a target system (admin)."""
-    body = {"name": name, "kind": kind, "environment": environment}
+    body: dict[str, Any] = {"name": name, "kind": kind, "environment": environment}
+    if config is not None:
+        try:
+            body["config"] = json.loads(config)
+        except json.JSONDecodeError as exc:
+            _fail(f"--config is not valid JSON: {exc}")
+        if not isinstance(body["config"], dict):
+            _fail("--config must be a JSON object")
     system = _call("POST", "/v1/systems", json=body)
     _print_json(system) if as_json else typer.echo(system["id"])
 

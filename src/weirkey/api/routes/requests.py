@@ -2,9 +2,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Query, status
 
-from weirkey import lifecycle
+from weirkey import execution, lifecycle
 from weirkey.api.deps import (
     ActorDep,
+    ExecutorsDep,
     NotifierDep,
     PolicyDep,
     ProposerDep,
@@ -12,7 +13,13 @@ from weirkey.api.deps import (
     SettingsDep,
 )
 from weirkey.models import AccessRequest, RequestStatus
-from weirkey.schemas import ApprovalCreate, RequestCreate, RequestOut, ScopeUpdate
+from weirkey.schemas import (
+    ApprovalCreate,
+    CredentialOut,
+    RequestCreate,
+    RequestOut,
+    ScopeUpdate,
+)
 from weirkey.slack import ApprovalCard, Notifier
 
 router = APIRouter(prefix="/v1/requests", tags=["requests"])
@@ -101,9 +108,25 @@ def approve(
 
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
-def cancel(request_id: str, actor: ActorDep, session: SessionDep) -> AccessRequest:
-    req = lifecycle.load_for_update(session, actor, request_id)
-    lifecycle.cancel(session, actor, req)
-    session.commit()
+def cancel(
+    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+) -> AccessRequest:
+    req = execution.cancel(session, actor, request_id, executors)
     session.refresh(req)
     return req
+
+
+@router.post(
+    "/{request_id}/credentials", status_code=status.HTTP_201_CREATED, response_model=CredentialOut
+)
+def issue_credentials(
+    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+) -> CredentialOut:
+    req, credential = execution.issue(session, actor, request_id, executors)
+    session.refresh(req)
+    return CredentialOut(
+        request=RequestOut.model_validate(req),
+        kind=credential.kind,
+        expires_at=credential.expires_at,
+        kubeconfig=credential.secret,
+    )

@@ -6,14 +6,14 @@ policy decides, a human approves when needed, and every step lands in a tamper-e
 evidence log.
 
 > Status: early scaffold. The core API, data model, evidence log, OPA policy, AI intake, Slack
-> approvals, and the CLI exist. The Kubernetes executor is next — see [Roadmap](#roadmap).
+> approvals, the CLI, and the Kubernetes executor exist. See [Roadmap](#roadmap).
 
 ## How a request flows
 
 ```
-ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved, with expiry
-   │             │              │                     │                         │
-   └─────────────┴──────────────┴─────── evidence log (hash-chained) ───────────┘
+ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► credentials ──► revoked
+   │             │              │                     │                     │             │              │
+   └─────────────┴──────────────┴─────────────── evidence log (hash-chained) ┴─────────────┴──────────────┘
 ```
 
 | Status             | Meaning                                                      |
@@ -25,7 +25,9 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 | `denied`           | Policy or approver said no                                   |
 | `expired`          | Approval window elapsed                                      |
 | `cancelled`        | Withdrawn by requester or admin                              |
-| `executing` / `completed` / `failed` | Reserved for executors                     |
+| `executing`        | Credentials issued; live until `expires_at`                  |
+| `completed`        | Access window ended and credentials were revoked             |
+| `failed`           | The target system refused to issue credentials               |
 
 Guardrails built into the core:
 
@@ -92,6 +94,44 @@ show in full, the card offers only Deny; review and approve it from the CLI. If 
 request still goes through and approvers can use the CLI or API. A card isn't updated when
 someone decides through the CLI or API instead; clicking it afterwards says the request is no
 longer pending.
+
+## Kubernetes executor
+
+Once a request on a `kubernetes` system is `approved`, the requester (or the agent, or the human
+it acts for) collects credentials:
+
+```bash
+weirkey credentials $REQ          # writes ./weirkey-<id>.kubeconfig (mode 600), shown once
+export KUBECONFIG=./weirkey-<id>.kubeconfig
+kubectl rollout restart deployment/payments
+```
+
+For each request Weirkey creates a ServiceAccount, Role, and RoleBinding named
+`weirkey-<request id>` in the target namespace, then issues a bound token (TokenRequest API)
+that expires with the approval. The Role names only the requested objects:
+
+| Action                       | Resources            | Allows                                              |
+|------------------------------|----------------------|-----------------------------------------------------|
+| `kubernetes.rollout_restart` | `deployment/<name>`  | `get`, `patch` on those deployments                 |
+| `kubernetes.scale`           | `deployment/<name>`  | `get`, `patch` on those deployments and their scale |
+| `kubernetes.pods.logs`       | `deployment/<name>`, `pod/<name>` | `get` on those pods and their logs (a deployment's pods are resolved at issue time) |
+
+Other actions and kinds are refused. When the request is cancelled or `expires_at` passes, a
+background sweeper deletes all three objects, so access stops at once and the token stops
+authenticating shortly after. The kubeconfig is never stored; the request keeps only what was
+created, and the evidence log records the status changes, `credential.issued`, and
+`credential.revoked`.
+
+Each system's `config` picks the cluster and namespace:
+
+```json
+{"context": "kind-weirkey", "namespace": "apps", "namespaces": ["apps", "shop"]}
+```
+
+`context` selects a context in `WEIRKEY_KUBECONFIG` (or `~/.kube/config`); `"in_cluster": true`
+uses the pod's ServiceAccount instead. A request may pick a namespace with
+`params.namespace`, limited to `namespaces` when set. Weirkey's own identity needs to create
+ServiceAccounts, Roles, RoleBindings, and `serviceaccounts/token`, and to list pods.
 
 ## Policy
 
@@ -170,7 +210,8 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
 | `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
 | `POST /v1/requests/{id}/approvals`    | human          | Approve or deny                      |
-| `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel                               |
+| `POST /v1/requests/{id}/credentials`  | requester      | Issue short-lived credentials (once) |
+| `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel; revokes live credentials     |
 | `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |
 | `GET /v1/evidence/verify`             | admin          | Verify the hash chain                |
 | `POST /v1/slack/interactions`, `POST /v1/slack/commands` | Slack (signed) | Approval buttons, `/weirkey` |
@@ -196,6 +237,8 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `WEIRKEY_SLACK_BOT_TOKEN`         | unset (no cards posted)  |
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
+| `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
+| `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 ## Development
 
@@ -209,13 +252,17 @@ WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/we
 # Policies, and the API against a local OPA server:
 opa test policies
 opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest tests/test_policy.py
+# The Kubernetes executor against a real cluster (kind):
+kind create cluster --name weirkey
+WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest tests/test_k8s.py
 # New migration after changing models:
 uv run alembic revision --autogenerate -m "describe change"
 ```
 
 Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request state machine),
 `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI proposers),
-`slack.py` (approval cards, signatures), `cli.py` (`weirkey` command), `api/` (FastAPI routes).
+`slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep), `k8s.py`
+(Kubernetes executor), `cli.py` (`weirkey` command), `api/` (FastAPI routes).
 
 ## Roadmap
 
@@ -223,8 +270,9 @@ Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request sta
 2. OPA policy engine + starter Rego pack — *done*
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI — *done*
-5. Kubernetes executor with short-lived, scoped ServiceAccount tokens
-6. CI/CD gate, then Backstage plugin and thin web UI
+5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
+6. Terraform executor
+7. CI/CD gate, then Backstage plugin and thin web UI
 
 ## License
 

@@ -1,4 +1,6 @@
-from collections.abc import AsyncIterator
+import logging
+import threading
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,9 +12,13 @@ from weirkey.bootstrap import ensure_bootstrap_admin
 from weirkey.config import Settings, get_settings
 from weirkey.db import make_engine, make_session_factory
 from weirkey.errors import WeirkeyError
+from weirkey.execution import Executor, sweep
 from weirkey.intake import LLMProposer, Proposer, RuleBasedProposer
+from weirkey.k8s import KubernetesExecutor
 from weirkey.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey.slack import Notifier, SlackClient, SlackNotifier
+
+log = logging.getLogger(__name__)
 
 
 def default_policy(settings: Settings) -> PolicyEngine:
@@ -34,11 +40,31 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
     return None
 
 
+def default_executors(settings: Settings) -> dict[str, Executor]:
+    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+
+
+def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:
+    """Run `run` every `interval` seconds until the returned event is set."""
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.wait(interval):
+            try:
+                run()
+            except Exception:
+                log.exception("sweep failed")
+
+    threading.Thread(target=loop, name="weirkey-sweeper", daemon=True).start()
+    return stop
+
+
 def create_app(
     settings: Settings | None = None,
     policy: PolicyEngine | None = None,
     proposer: Proposer | None = None,
     slack_client: SlackClient | None = None,
+    executors: dict[str, Executor] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
@@ -48,7 +74,15 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
             ensure_bootstrap_admin(session, settings)
+        stop = None
+        if settings.sweep_interval_seconds > 0:
+            stop = start_sweeper(
+                settings.sweep_interval_seconds,
+                lambda: sweep(session_factory, app.state.executors),
+            )
         yield
+        if stop is not None:
+            stop.set()
         engine.dispose()
 
     app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
@@ -62,6 +96,7 @@ def create_app(
         token.get_secret_value() if token else None, settings.slack_api_url
     )
     app.state.notifier = default_notifier(settings, app.state.slack)
+    app.state.executors = default_executors(settings) if executors is None else executors
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:

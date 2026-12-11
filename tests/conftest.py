@@ -16,7 +16,7 @@ ADMIN_TOKEN = "wk_test_admin_token"
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     url = os.environ.get("WEIRKEY_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
-    return Settings(database_url=url, bootstrap_admin_token=ADMIN_TOKEN)
+    return Settings(database_url=url, bootstrap_admin_token=ADMIN_TOKEN, sweep_interval_seconds=0)
 
 
 @pytest.fixture

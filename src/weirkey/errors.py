@@ -24,3 +24,9 @@ class InvalidInputError(WeirkeyError):
 
 class PolicyUnavailableError(WeirkeyError):
     status_code = 503
+
+
+class ExecutorError(WeirkeyError):
+    """The target system refused or could not be reached."""
+
+    status_code = 502

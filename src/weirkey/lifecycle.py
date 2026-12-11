@@ -1,4 +1,4 @@
-"""Request lifecycle: submit -> scope -> policy decision -> approval -> (execution, later PRs)."""
+"""Request lifecycle: submit -> scope -> policy decision -> approval (execution.py runs it)."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,7 +33,7 @@ TRANSITIONS: dict[RequestStatus, set[RequestStatus]] = {
     S.SCOPED: {S.PENDING_APPROVAL, S.APPROVED, S.DENIED, S.CANCELLED},
     S.PENDING_APPROVAL: {S.APPROVED, S.DENIED, S.CANCELLED},
     S.APPROVED: {S.EXECUTING, S.EXPIRED, S.CANCELLED},
-    S.EXECUTING: {S.COMPLETED, S.FAILED},
+    S.EXECUTING: {S.COMPLETED, S.FAILED, S.CANCELLED},
     S.DENIED: set(),
     S.COMPLETED: set(),
     S.FAILED: set(),
@@ -42,7 +42,7 @@ TRANSITIONS: dict[RequestStatus, set[RequestStatus]] = {
 }
 
 
-def _transition(
+def transition(
     session: Session, req: AccessRequest, to: RequestStatus, actor_id: str | None, **extra: Any
 ) -> None:
     if to not in TRANSITIONS[req.status]:
@@ -117,7 +117,7 @@ def expire_if_due(session: Session, req: AccessRequest) -> bool:
     # Lock the request before the evidence head, the same order as other state changes.
     session.refresh(req, with_for_update=True)
     if _is_due(req):
-        _transition(session, req, S.EXPIRED, None, reason="approval window elapsed")
+        transition(session, req, S.EXPIRED, None, reason="approval window elapsed")
         return True
     return False
 
@@ -288,7 +288,7 @@ def _record_scope(
     result: PolicyResult,
     **extra: Any,
 ) -> None:
-    _transition(session, req, S.SCOPED, actor_id, system_id=req.system_id, scope=req.scope, **extra)
+    transition(session, req, S.SCOPED, actor_id, system_id=req.system_id, scope=req.scope, **extra)
     _record_decision(session, req, pin, result)
 
 
@@ -342,15 +342,15 @@ def _record_decision(
     if result.outcome is DecisionOutcome.ALLOW:
         _grant(session, req, None, reason="policy auto-approved")
     elif result.outcome is DecisionOutcome.REQUIRE_APPROVAL:
-        _transition(session, req, S.PENDING_APPROVAL, None)
+        transition(session, req, S.PENDING_APPROVAL, None)
     else:
-        _transition(session, req, S.DENIED, None, reason="policy denied")
+        transition(session, req, S.DENIED, None, reason="policy denied")
 
 
 def _grant(session: Session, req: AccessRequest, actor_id: str | None, reason: str) -> None:
     assert req.scope is not None  # noqa: S101 - scoped before any grant
     req.expires_at = utcnow() + timedelta(seconds=int(req.scope["duration_seconds"]))
-    _transition(
+    transition(
         session, req, S.APPROVED, actor_id, reason=reason, expires_at=req.expires_at.isoformat()
     )
 
@@ -385,12 +385,18 @@ def approve(
     if verdict is ApprovalVerdict.APPROVE:
         _grant(session, req, approver.id, reason="human approved")
     else:
-        _transition(session, req, S.DENIED, approver.id, reason="human denied")
+        transition(session, req, S.DENIED, approver.id, reason="human denied")
     return req
 
 
-def cancel(session: Session, actor: Actor, req: AccessRequest) -> AccessRequest:
+def check_can_cancel(actor: Actor, req: AccessRequest) -> None:
     if not (actor.is_admin or actor.id in (req.requester_id, req.on_behalf_of_id)):
         raise ForbiddenError("only the requester or an admin can cancel")
-    _transition(session, req, S.CANCELLED, actor.id)
+
+
+def cancel(session: Session, actor: Actor, req: AccessRequest) -> AccessRequest:
+    check_can_cancel(actor, req)
+    if req.status is S.EXECUTING:
+        raise ConflictError("live credentials must be revoked; use execution.cancel")
+    transition(session, req, S.CANCELLED, actor.id)
     return req
