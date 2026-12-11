@@ -138,7 +138,8 @@ def ask(
     else:
         if system is None or not resource:
             _fail("--action needs --system and at least one --resource")
-        body["scope"] = _scope(action, resource, duration or 3600, param or [])
+        seconds = 3600 if duration is None else duration
+        body["scope"] = _scope(action, resource, seconds, param or [])
     _show(_call("POST", "/v1/requests", json=body), as_json)
 
 

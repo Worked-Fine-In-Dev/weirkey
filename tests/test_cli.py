@@ -76,6 +76,15 @@ def test_ask_scope_options_need_action(run: Run, extra: list[str]) -> None:
     assert "need --action" in out
 
 
+def test_ask_passes_zero_duration_through(run: Run, people: dict[str, Any]) -> None:
+    (system,) = _json(run("systems", "list", "--json"))
+    out = run(
+        "ask", "x", "--system", system["id"], "--action", "a.b", "--resource", "r",
+        "--duration", "0", token=people["dev"]["token"], ok=False,
+    ).output  # fmt: skip
+    assert "422" in out
+
+
 def test_bad_param(run: Run, people: dict[str, Any]) -> None:
     (system,) = _json(run("systems", "list", "--json"))
     out = run(
