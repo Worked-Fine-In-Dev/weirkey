@@ -16,9 +16,9 @@ spec:
       annotations:
         checksum/policies: {{ include (print $.Template.BasePath "/opa-policies.yaml") . | sha256sum }}
         {{- if not .Values.existingSecret }}
-        # Restart on every upgrade so chart-managed secret changes apply, without exposing a
-        # digest of the secrets.
-        weirkey.dev/release-revision: {{ .Release.Revision | quote }}
+        # Restart when chart-managed secrets change. The digest starts with the evidence key (32+
+        # characters, required here), so it can't be used to guess any of the secrets offline.
+        weirkey.dev/secrets-version: {{ printf "%s\n%s" .Values.secrets.WEIRKEY_EVIDENCE_KEY (toJson .Values.secrets) | sha256sum | quote }}
         {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
