@@ -119,6 +119,8 @@ def test_namespace_resolution() -> None:
         namespace_for(
             grant(params={"namespace": "kube-system"}, system_config={"namespaces": ["shop"]})
         )
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        namespace_for(grant(system_config={"namespace": "apps", "namespaces": []}))
 
 
 def test_plan_is_deterministic_and_secret_free() -> None:
