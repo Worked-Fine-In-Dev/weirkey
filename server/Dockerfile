@@ -25,4 +25,4 @@ ENV WEIRKEY_DATABASE_URL=sqlite:////app/data/weirkey.db
 USER weirkey
 
 EXPOSE 8000
-CMD ["sh", "-c", "alembic -c server/alembic.ini upgrade head && uvicorn weirkey_server.main:app --host 0.0.0.0 --port 8000"]
+CMD ["weirkey-server", "--host", "0.0.0.0"]

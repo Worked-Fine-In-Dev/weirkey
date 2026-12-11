@@ -215,6 +215,12 @@ uv run alembic -c server/alembic.ini upgrade head   # SQLite at ./weirkey.db by 
 WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uv run uvicorn weirkey_server.main:app --reload
 ```
 
+Or without a checkout, from PyPI (`weirkey-server` applies migrations, then serves on port 8000):
+
+```bash
+WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uvx weirkey-server
+```
+
 Or with Postgres via Docker Compose:
 
 ```bash
@@ -227,7 +233,7 @@ Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sideca
 starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 
 ```bash
-helm install weirkey charts/weirkey -n weirkey --create-namespace \
+helm install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -n weirkey --create-namespace \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin \
   --set 'rbac.namespaces={apps}'   # where Weirkey may grant access; empty = whole cluster
 ```
@@ -235,8 +241,8 @@ helm install weirkey charts/weirkey -n weirkey --create-namespace \
 The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, so a
 system with `{"in_cluster": true}` grants access in the same cluster. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
-The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
-`image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
+The chart runs `ghcr.io/worked-fine-in-dev/weirkey-server`; use `charts/weirkey` instead of the
+`oci://` reference to install from a checkout. `scripts/helm-smoke.sh` installs the chart on kind and walks a
 restart and a log request end to end (CI runs it).
 
 ### Walkthrough

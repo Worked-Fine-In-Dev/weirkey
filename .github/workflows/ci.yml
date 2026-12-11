@@ -23,6 +23,12 @@ jobs:
           uv build --package weirkey --out-dir dist
           uv run --isolated --no-project --with dist/weirkey-*.whl weirkey --help
           uv run --isolated --no-project --with dist/weirkey-*.whl weirkey mcp 2>&1 | grep -F "pip install 'weirkey[mcp]'"
+      - name: Server wheel bundles its migrations
+        run: |
+          uv build --package weirkey-server --out-dir dist
+          WEIRKEY_DATABASE_URL=sqlite:///$RUNNER_TEMP/wheel.db uv run --isolated --no-project \
+            --with dist/weirkey_server-*.whl python -c "from weirkey_server.cli import upgrade; upgrade()"
+          uv run --isolated --no-project --with dist/weirkey_server-*.whl weirkey-server --help
 
   test:
     runs-on: ubuntu-latest
