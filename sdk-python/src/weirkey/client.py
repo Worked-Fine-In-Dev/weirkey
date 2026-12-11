@@ -1,0 +1,242 @@
+"""Python client for the Weirkey API.
+
+from weirkey import Client
+
+wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN from the environment
+req = wk.request("restart the payments pods in staging", wait=True)
+if req["status"] == "approved":
+    kubeconfig = wk.credentials(req["id"])["kubeconfig"]
+"""
+
+import json
+import os
+import time
+from typing import Any, Literal, Self
+
+import httpx
+
+Request = dict[str, Any]
+"""A request as the API returns it: `id`, `status`, `scope`, `decisions`, `approvals`, ..."""
+
+# A request in one of these states is waiting on someone else's decision.
+WAITING = frozenset({"scoped", "pending_approval"})
+
+
+class WeirkeyError(Exception):
+    """The API rejected a call, or could not be reached (`status_code` is None)."""
+
+    def __init__(self, message: str, status_code: int | None = None, detail: Any = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def scope(
+    action: str,
+    resources: list[str],
+    duration_seconds: int = 3600,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build an explicit scope, e.g. `scope("kubernetes.scale", ["deployment/web"])`."""
+    return {
+        "action": action,
+        "resources": resources,
+        "duration_seconds": duration_seconds,
+        "params": params or {},
+    }
+
+
+class Client:
+    """Talks to a Weirkey server. Use as a context manager, or call `close()`."""
+
+    def __init__(
+        self,
+        url: str | None = None,
+        token: str | None = None,
+        *,
+        timeout: float = 60,
+        http: httpx.Client | None = None,
+    ):
+        if http is None:
+            url = url or os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
+            token = token or os.environ.get("WEIRKEY_TOKEN")
+            if not token:
+                raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token")
+            http = httpx.Client(
+                base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout
+            )
+        self._http = http
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._http.close()
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            resp = self._http.request(method, path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise WeirkeyError(f"could not reach Weirkey: {exc}") from exc
+        if resp.is_error:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except (ValueError, AttributeError):
+                detail = resp.text
+            text = detail if isinstance(detail, str) else json.dumps(detail)
+            raise WeirkeyError(f"{resp.status_code}: {text}", resp.status_code, detail)
+        return resp.json()
+
+    # Requests
+
+    def request(
+        self,
+        text: str | None = None,
+        *,
+        system: str | None = None,
+        scope: dict[str, Any] | None = None,
+        justification: str | None = None,
+        on_behalf_of: str | None = None,
+        wait: bool = False,
+        timeout: float | None = None,
+        poll_interval: float = 2,
+    ) -> Request:
+        """Ask for access in plain language, or with an explicit `scope` and `system`.
+
+        Policy decides at once: the returned `status` is `approved`, `denied`,
+        `pending_approval`, or `submitted` (no scope could be proposed; set one with
+        `set_scope`). With `wait=True`, waits for a pending request to be decided.
+        """
+        body: dict[str, Any] = {
+            "text": text,
+            "justification": justification,
+            "system_id": system,
+            "scope": scope,
+            "on_behalf_of_id": on_behalf_of,
+        }
+        req: Request = self._call("POST", "/v1/requests", json=body)
+        if wait:
+            req = self.wait(req["id"], timeout=timeout, poll_interval=poll_interval, current=req)
+        return req
+
+    def wait(
+        self,
+        request_id: str,
+        *,
+        timeout: float | None = None,
+        poll_interval: float = 2,
+        current: Request | None = None,
+    ) -> Request:
+        """Poll until the request leaves `pending_approval`. Raises TimeoutError."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        req = current or self.get(request_id)
+        while req["status"] in WAITING:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(f"request {request_id} is still {req['status']}")
+            time.sleep(poll_interval)
+            req = self.get(request_id)
+        return req
+
+    def get(self, request_id: str) -> Request:
+        result: Request = self._call("GET", f"/v1/requests/{request_id}")
+        return result
+
+    def list_requests(self, status: str | None = None, limit: int = 100) -> list[Request]:
+        params: dict[str, Any] = {"limit": limit}
+        if status:
+            params["status"] = status
+        result: list[Request] = self._call("GET", "/v1/requests", params=params)
+        return result
+
+    def set_scope(self, request_id: str, system: str, scope: dict[str, Any]) -> Request:
+        """Scope a request Weirkey could not scope by itself; policy then decides."""
+        body = {"system_id": system, "scope": scope}
+        result: Request = self._call("POST", f"/v1/requests/{request_id}/scope", json=body)
+        return result
+
+    def decide(
+        self, request_id: str, verdict: Literal["approve", "deny"], comment: str | None = None
+    ) -> Request:
+        body = {"verdict": verdict, "comment": comment}
+        result: Request = self._call("POST", f"/v1/requests/{request_id}/approvals", json=body)
+        return result
+
+    def approve(self, request_id: str, comment: str | None = None) -> Request:
+        return self.decide(request_id, "approve", comment)
+
+    def deny(self, request_id: str, comment: str | None = None) -> Request:
+        return self.decide(request_id, "deny", comment)
+
+    def cancel(self, request_id: str) -> Request:
+        """Cancel your request; live access is revoked."""
+        result: Request = self._call("POST", f"/v1/requests/{request_id}/cancel")
+        return result
+
+    def credentials(self, request_id: str) -> dict[str, Any]:
+        """Collect the short-lived credential for an approved request. Works only once."""
+        result: dict[str, Any] = self._call("POST", f"/v1/requests/{request_id}/credentials")
+        return result
+
+    # Evidence
+
+    def evidence(
+        self, request_id: str | None = None, after_seq: int = 0, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        """Read evidence events in order. Without `request_id` this needs admin."""
+        params: dict[str, Any] = {"after_seq": after_seq, "limit": limit}
+        if request_id:
+            params["request_id"] = request_id
+        result: list[dict[str, Any]] = self._call("GET", "/v1/evidence", params=params)
+        return result
+
+    def verify(self) -> dict[str, Any]:
+        """Verify the evidence hash chain (admin)."""
+        result: dict[str, Any] = self._call("GET", "/v1/evidence/verify")
+        return result
+
+    # Actors and systems
+
+    def whoami(self) -> dict[str, Any]:
+        result: dict[str, Any] = self._call("GET", "/v1/actors/me")
+        return result
+
+    def actors(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = self._call("GET", "/v1/actors")
+        return result
+
+    def add_actor(
+        self,
+        name: str,
+        kind: Literal["human", "agent"] = "human",
+        *,
+        owner: str | None = None,
+        external_id: str | None = None,
+        admin: bool = False,
+    ) -> dict[str, Any]:
+        """Create an actor (admin). The response's `token` is shown only once."""
+        body = {
+            "name": name,
+            "kind": kind,
+            "owner_id": owner,
+            "external_id": external_id,
+            "is_admin": admin,
+        }
+        result: dict[str, Any] = self._call("POST", "/v1/actors", json=body)
+        return result
+
+    def systems(self) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = self._call("GET", "/v1/systems")
+        return result
+
+    def add_system(
+        self, name: str, kind: str, environment: str, config: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Register a target system (admin)."""
+        body: dict[str, Any] = {"name": name, "kind": kind, "environment": environment}
+        if config is not None:
+            body["config"] = config
+        result: dict[str, Any] = self._call("POST", "/v1/systems", json=body)
+        return result

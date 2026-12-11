@@ -56,6 +56,26 @@ unknown system, duration over the cap, model unreachable), the request stays `su
 - **LLM**: set `WEIRKEY_LLM_URL` to any OpenAI-compatible `/v1` base URL. The prompt marks the
   request text as untrusted, and replies are validated against the system list and scope schema.
 
+## Python SDK
+
+`pip install weirkey` gives agents and scripts a client with only `httpx` as a dependency
+(plus `typer` for the CLI). It reads `WEIRKEY_API_URL` and `WEIRKEY_TOKEN` like the CLI.
+
+```python
+from weirkey import Client, WeirkeyError, scope
+
+with Client() as wk:
+    req = wk.request("restart the payments pods in staging", wait=True, timeout=600)
+    if req["status"] == "approved":
+        kubeconfig = wk.credentials(req["id"])["kubeconfig"]   # issued once
+    # or give the scope yourself:
+    wk.request(system=sys_id, scope=scope("kubernetes.scale", ["deployment/web"], params={"replicas": 3}))
+```
+
+`wait=True` polls until the request leaves `pending_approval`; it returns `approved`,
+`denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
+stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
@@ -217,6 +237,9 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `POST /v1/slack/interactions`, `POST /v1/slack/commands` | Slack (signed) | Approval buttons, `/weirkey` |
 
 \* Agents only see requests they made.
+
+The full spec is committed at `server/openapi.json`; CI fails if it drifts from the code
+(regenerate with `uv run python -m weirkey_server.openapi > server/openapi.json`).
 
 ## Configuration
 

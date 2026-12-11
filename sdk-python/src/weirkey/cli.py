@@ -1,12 +1,15 @@
-"""`weirkey` command line: a thin client over the HTTP API for people and agents."""
+"""`weirkey` command line, built on `weirkey.Client`."""
 
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
-import httpx
 import typer
+
+from weirkey.client import Client, WeirkeyError
+from weirkey.client import scope as make_scope
 
 app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
 systems_app = typer.Typer(help="Target systems.")
@@ -21,12 +24,8 @@ def duration_text(seconds: int) -> str:
     return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds} s"
 
 
-def make_client() -> httpx.Client:
-    url = os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
-    token = os.environ.get("WEIRKEY_TOKEN")
-    if not token:
-        _fail("set WEIRKEY_TOKEN to your Weirkey API token")
-    return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
+def make_client() -> Client:
+    return Client()
 
 
 def _fail(message: str) -> NoReturn:
@@ -34,19 +33,12 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def _call(method: str, path: str, **kwargs: Any) -> Any:
+def _api[T](call: Callable[[Client], T]) -> T:
     try:
         with make_client() as client:
-            resp = client.request(method, path, **kwargs)
-    except httpx.HTTPError as exc:
-        _fail(f"could not reach Weirkey: {exc}")
-    if resp.is_error:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except ValueError:
-            detail = resp.text
-        _fail(f"{resp.status_code}: {detail if isinstance(detail, str) else json.dumps(detail)}")
-    return resp.json()
+            return call(client)
+    except WeirkeyError as exc:
+        _fail(str(exc))
 
 
 def _print_json(data: Any) -> None:
@@ -63,12 +55,7 @@ def _scope(action: str, resources: list[str], duration: int, params: list[str]) 
             parsed[key] = json.loads(value)
         except ValueError:
             parsed[key] = value
-    return {
-        "action": action,
-        "resources": resources,
-        "duration_seconds": duration,
-        "params": parsed,
-    }
+    return make_scope(action, resources, duration, parsed)
 
 
 def _safe(value: Any) -> str:
@@ -119,7 +106,7 @@ ParamOpt = Annotated[
 @app.command()
 def whoami(as_json: JsonOpt = False) -> None:
     """Show the actor your token belongs to."""
-    me = _call("GET", "/v1/actors/me")
+    me = _api(lambda c: c.whoami())
     if as_json:
         _print_json(me)
     else:
@@ -138,7 +125,7 @@ def ask(
     as_json: JsonOpt = False,
 ) -> None:
     """Submit a request. Without --action, Weirkey proposes the scope from the text."""
-    body: dict[str, Any] = {"text": text, "justification": justification, "system_id": system}
+    explicit = None
     if action is None:
         if resource or param or duration is not None:
             _fail("--resource, --duration and --param need --action")
@@ -146,8 +133,11 @@ def ask(
         if system is None or not resource:
             _fail("--action needs --system and at least one --resource")
         seconds = 3600 if duration is None else duration
-        body["scope"] = _scope(action, resource, seconds, param or [])
-    _show(_call("POST", "/v1/requests", json=body), as_json)
+        explicit = _scope(action, resource, seconds, param or [])
+    req = _api(
+        lambda c: c.request(text, system=system, scope=explicit, justification=justification)
+    )
+    _show(req, as_json)
 
 
 @app.command()
@@ -161,8 +151,8 @@ def scope(
     as_json: JsonOpt = False,
 ) -> None:
     """Set the scope on a request Weirkey could not scope by itself."""
-    body = {"system_id": system, "scope": _scope(action, resource, duration, param or [])}
-    _show(_call("POST", f"/v1/requests/{request_id}/scope", json=body), as_json)
+    explicit = _scope(action, resource, duration, param or [])
+    _show(_api(lambda c: c.set_scope(request_id, system, explicit)), as_json)
 
 
 @app.command("list")
@@ -172,10 +162,7 @@ def list_requests(
     as_json: JsonOpt = False,
 ) -> None:
     """List recent requests."""
-    params: dict[str, Any] = {"limit": limit}
-    if status:
-        params["status"] = status
-    reqs = _call("GET", "/v1/requests", params=params)
+    reqs = _api(lambda c: c.list_requests(status, limit))
     if as_json:
         _print_json(reqs)
         return
@@ -187,7 +174,7 @@ def list_requests(
 @app.command()
 def show(request_id: str, as_json: JsonOpt = False) -> None:
     """Show one request with its proposal, policy decision, and approvals."""
-    _show(_call("GET", f"/v1/requests/{request_id}"), as_json)
+    _show(_api(lambda c: c.get(request_id)), as_json)
 
 
 CommentOpt = Annotated[str | None, typer.Option(help="Note recorded with your decision.")]
@@ -196,21 +183,19 @@ CommentOpt = Annotated[str | None, typer.Option(help="Note recorded with your de
 @app.command()
 def approve(request_id: str, comment: CommentOpt = None, as_json: JsonOpt = False) -> None:
     """Approve a request that is pending approval."""
-    body = {"verdict": "approve", "comment": comment}
-    _show(_call("POST", f"/v1/requests/{request_id}/approvals", json=body), as_json)
+    _show(_api(lambda c: c.approve(request_id, comment)), as_json)
 
 
 @app.command()
 def deny(request_id: str, comment: CommentOpt = None, as_json: JsonOpt = False) -> None:
     """Deny a request that is pending approval."""
-    body = {"verdict": "deny", "comment": comment}
-    _show(_call("POST", f"/v1/requests/{request_id}/approvals", json=body), as_json)
+    _show(_api(lambda c: c.deny(request_id, comment)), as_json)
 
 
 @app.command()
 def cancel(request_id: str, as_json: JsonOpt = False) -> None:
     """Cancel your request."""
-    _show(_call("POST", f"/v1/requests/{request_id}/cancel"), as_json)
+    _show(_api(lambda c: c.cancel(request_id)), as_json)
 
 
 @app.command()
@@ -223,7 +208,7 @@ def credentials(
 ) -> None:
     """Collect the short-lived credential for your approved request. It is shown only once."""
     if as_json:
-        _print_json(_call("POST", f"/v1/requests/{request_id}/credentials"))
+        _print_json(_api(lambda c: c.credentials(request_id)))
         return
     # Open the file before collecting: the credential can be collected only once.
     path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
@@ -238,7 +223,7 @@ def credentials(
         _fail(f"cannot write {path}: {exc.strerror}")
     with os.fdopen(fd, "w") as f:
         try:
-            issued = _call("POST", f"/v1/requests/{request_id}/credentials")
+            issued = _api(lambda c: c.credentials(request_id))
         except BaseException:
             f.close()  # Windows can't delete an open file
             if not existed:
@@ -258,10 +243,7 @@ def evidence(
     as_json: JsonOpt = False,
 ) -> None:
     """Read the evidence log (all of it needs admin). Page with --after-seq <last seq shown>."""
-    params: dict[str, Any] = {"after_seq": after_seq, "limit": limit}
-    if request_id:
-        params["request_id"] = request_id
-    events = _call("GET", "/v1/evidence", params=params)
+    events = _api(lambda c: c.evidence(request_id, after_seq, limit))
     if as_json:
         _print_json(events)
         return
@@ -274,7 +256,7 @@ def evidence(
 @app.command()
 def verify(as_json: JsonOpt = False) -> None:
     """Verify the evidence hash chain (admin)."""
-    result = _call("GET", "/v1/evidence/verify")
+    result = _api(lambda c: c.verify())
     if as_json:
         _print_json(result)
         if not result["valid"]:
@@ -288,7 +270,7 @@ def verify(as_json: JsonOpt = False) -> None:
 @systems_app.command("list")
 def systems_list(as_json: JsonOpt = False) -> None:
     """List target systems."""
-    systems = _call("GET", "/v1/systems")
+    systems = _api(lambda c: c.systems())
     if as_json:
         _print_json(systems)
         return
@@ -308,22 +290,22 @@ def systems_add(
     as_json: JsonOpt = False,
 ) -> None:
     """Register a target system (admin)."""
-    body: dict[str, Any] = {"name": name, "kind": kind, "environment": environment}
+    settings = None
     if config is not None:
         try:
-            body["config"] = json.loads(config)
+            settings = json.loads(config)
         except json.JSONDecodeError as exc:
             _fail(f"--config is not valid JSON: {exc}")
-        if not isinstance(body["config"], dict):
+        if not isinstance(settings, dict):
             _fail("--config must be a JSON object")
-    system = _call("POST", "/v1/systems", json=body)
+    system = _api(lambda c: c.add_system(name, kind, environment, settings))
     _print_json(system) if as_json else typer.echo(system["id"])
 
 
 @actors_app.command("list")
 def actors_list(as_json: JsonOpt = False) -> None:
     """List actors."""
-    actors = _call("GET", "/v1/actors")
+    actors = _api(lambda c: c.actors())
     if as_json:
         _print_json(actors)
         return
@@ -344,14 +326,11 @@ def actors_add(
     as_json: JsonOpt = False,
 ) -> None:
     """Create an actor and print its API token (admin)."""
-    body = {
-        "name": name,
-        "kind": kind,
-        "owner_id": owner,
-        "external_id": external_id,
-        "is_admin": admin,
-    }
-    actor = _call("POST", "/v1/actors", json=body)
+    if kind not in ("human", "agent"):
+        _fail("--kind must be human or agent")
+    actor = _api(
+        lambda c: c.add_actor(name, kind, owner=owner, external_id=external_id, admin=admin)  # type: ignore[arg-type]
+    )
     if as_json:
         _print_json(actor)
     else:

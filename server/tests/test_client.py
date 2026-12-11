@@ -1,0 +1,91 @@
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from weirkey import Client, WeirkeyError, scope
+
+
+@pytest.fixture
+def connect(app):  # type: ignore[no-untyped-def]
+    def _connect(token: str) -> Client:
+        return Client(http=TestClient(app, headers={"Authorization": f"Bearer {token}"}))
+
+    return _connect
+
+
+@pytest.fixture
+def people(make_actor, staging) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    return {"dev": make_actor("dev"), "lead": make_actor("lead")}
+
+
+def test_plain_language_request_gets_a_decision(connect, people) -> None:  # type: ignore[no-untyped-def]
+    with connect(people["dev"]["token"]) as wk:
+        req = wk.request("restart the payments pods in staging")
+    assert req["status"] == "pending_approval"
+    assert req["scope"]["action"] == "kubernetes.rollout_restart"
+    assert req["decisions"][-1]["outcome"] == "require_approval"
+
+
+def test_wait_returns_once_an_approver_decides(
+    connect, people, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    dev, lead = connect(people["dev"]["token"]), connect(people["lead"]["token"])
+    pending = dev.request("restart the payments pods in staging")
+    monkeypatch.setattr("weirkey.client.time.sleep", lambda _: lead.approve(pending["id"], "ok"))
+    req = dev.wait(pending["id"], poll_interval=0)
+    assert req["status"] == "approved"
+    assert req["approvals"][0]["comment"] == "ok"
+
+
+def test_request_with_wait_and_explicit_scope(
+    connect, people, staging, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    dev, lead = connect(people["dev"]["token"]), connect(people["lead"]["token"])
+    monkeypatch.setattr(
+        "weirkey.client.time.sleep",
+        lambda _: lead.deny(dev.list_requests("pending_approval")[0]["id"]),
+    )
+    req = dev.request(
+        system=staging["id"],
+        scope=scope("kubernetes.scale", ["deployment/web"], 600, {"replicas": 3}),
+        wait=True,
+        poll_interval=0,
+    )
+    assert req["status"] == "denied"
+    assert req["scope"]["params"] == {"replicas": 3}
+
+
+def test_wait_times_out(connect, people) -> None:  # type: ignore[no-untyped-def]
+    dev = connect(people["dev"]["token"])
+    pending = dev.request("restart the payments pods in staging")
+    with pytest.raises(TimeoutError, match="pending_approval"):
+        dev.wait(pending["id"], timeout=0)
+
+
+def test_unscoped_request_does_not_wait(connect, people, staging) -> None:  # type: ignore[no-untyped-def]
+    dev = connect(people["dev"]["token"])
+    req = dev.request("do something vague", wait=True, timeout=0)
+    assert req["status"] == "submitted"
+    req = dev.set_scope(req["id"], staging["id"], scope("kubernetes.pods.logs", ["deployment/web"]))
+    assert req["status"] == "pending_approval"
+
+
+def test_api_errors_raise_weirkey_error(connect, people) -> None:  # type: ignore[no-untyped-def]
+    dev = connect(people["dev"]["token"])
+    pending = dev.request("restart the payments pods in staging")
+    with pytest.raises(WeirkeyError) as err:
+        dev.approve(pending["id"])
+    assert err.value.status_code == 403
+
+
+def test_missing_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WEIRKEY_TOKEN", raising=False)
+    with pytest.raises(WeirkeyError, match="WEIRKEY_TOKEN"):
+        Client()
+
+
+def test_unreachable_server() -> None:
+    with pytest.raises(WeirkeyError, match="could not reach") as err:
+        Client("http://127.0.0.1:9", "wk_x").whoami()
+    assert err.value.status_code is None

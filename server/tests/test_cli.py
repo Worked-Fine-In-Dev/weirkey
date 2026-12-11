@@ -1,6 +1,5 @@
 import json
 from collections.abc import Callable, Iterator
-from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -8,7 +7,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import ADMIN_TOKEN
-from weirkey import cli
+from weirkey import Client, cli
 
 runner = CliRunner()
 Run = Callable[..., Any]
@@ -18,7 +17,7 @@ Run = Callable[..., Any]
 def run(app, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[Run]:  # type: ignore[no-untyped-def]
     def _run(*args: str, token: str = ADMIN_TOKEN, ok: bool = True) -> Any:
         api = TestClient(app, headers={"Authorization": f"Bearer {token}"})
-        monkeypatch.setattr(cli, "make_client", lambda: nullcontext(api))
+        monkeypatch.setattr(cli, "make_client", lambda: Client(http=api))
         result = runner.invoke(cli.app, list(args))
         assert (result.exit_code == 0) == ok, result.output
         return result
@@ -152,7 +151,7 @@ def test_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("args", [["verify"], ["verify", "--json"]])
 def test_verify_fails_on_broken_chain(monkeypatch: pytest.MonkeyPatch, args: list[str]) -> None:
     broken = {"valid": False, "events_checked": 3, "first_invalid_seq": 2, "error": "bad hash"}
-    monkeypatch.setattr(cli, "_call", lambda *a, **k: broken)
+    monkeypatch.setattr(cli, "_api", lambda call: broken)
     assert runner.invoke(cli.app, args).exit_code == 1
 
 
