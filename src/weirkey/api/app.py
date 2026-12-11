@@ -19,6 +19,7 @@ def default_policy(settings: Settings) -> PolicyEngine:
         return OPAPolicy(settings.opa_url, settings.opa_decision_path, settings.opa_timeout_seconds)
     return RequireApprovalPolicy()
 
+
 logger = logging.getLogger(__name__)
 
 
