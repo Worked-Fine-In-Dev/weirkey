@@ -1,4 +1,7 @@
-"""Issue and revoke short-lived credentials for approved requests.
+"""Carry out approved requests: run the change, or issue and revoke short-lived credentials.
+
+Actions whose effect credentials can't narrow enough (a deployment patch can change anything in
+it) are run by Weirkey itself, exactly as approved; the plan's "mode" is then "run".
 
 Executor calls reach real infrastructure, so they never run inside a database transaction:
 each operation records its intent, commits, calls the executor, then records the outcome.
@@ -49,8 +52,16 @@ class Executor(Protocol):
         ...
 
     def revoke(self, plan: dict[str, Any]) -> None:
-        """Remove the access described by `plan`. Idempotent."""
+        """Remove the access described by `plan`. Idempotent; nothing to do for "run" plans."""
         ...
+
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        """Make the change described by a "run" plan and return what changed."""
+        ...
+
+
+def runs_itself(plan: dict[str, Any]) -> bool:
+    return plan.get("mode") == "run"
 
 
 def _locked(session: Session, request_id: str) -> AccessRequest | None:
@@ -89,6 +100,11 @@ def issue(
     executor = _executor_for(req, executors)
     grant = _grant(req)
     plan = executor.plan(grant)
+    if runs_itself(plan):
+        raise ConflictError(
+            f"Weirkey runs {grant.scope['action']} itself and issues no credentials; "
+            f"POST /v1/requests/{request_id}/execute"
+        )
     req.execution = plan
     lifecycle.transition(session, req, S.EXECUTING, actor.id, plan=plan)
     session.commit()
@@ -123,6 +139,55 @@ def issue(
     )
     session.commit()
     return req, credential
+
+
+def run(
+    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+) -> AccessRequest:
+    """Make the approved change, exactly as scoped. The request completes when it is done."""
+    req = lifecycle.load_for_update(session, actor, request_id)
+    if actor.id not in (req.requester_id, req.on_behalf_of_id):
+        raise ForbiddenError("only the requester can run the request")
+    if req.status is not S.APPROVED:
+        raise ConflictError(f"request is {req.status}, not approved")
+    executor = _executor_for(req, executors)
+    grant = _grant(req)
+    plan = executor.plan(grant)
+    if not runs_itself(plan):
+        raise ConflictError(
+            f"{grant.scope['action']} is not run by Weirkey; collect credentials instead"
+        )
+    req.execution = plan
+    lifecycle.transition(session, req, S.EXECUTING, actor.id, plan=plan)
+    session.commit()
+
+    try:
+        result = executor.run(grant, plan)
+    except ExecutorError as exc:
+        req = _locked(session, request_id) or req
+        if req.status is S.EXECUTING:
+            lifecycle.transition(session, req, S.FAILED, None, error=exc.detail)
+        else:
+            evidence.record(
+                session,
+                "action.failed",
+                request_id=req.id,
+                actor_id=None,
+                payload={"error": exc.detail},
+            )
+        session.commit()
+        raise
+
+    req = _locked(session, request_id) or req
+    # Record the change even if the request was cancelled meanwhile: it happened.
+    evidence.record(
+        session, "action.executed", request_id=req.id, actor_id=actor.id, payload=result
+    )
+    req.execution = {**plan, "result": result}
+    if req.status is S.EXECUTING:
+        lifecycle.transition(session, req, S.COMPLETED, actor.id, reason="action executed")
+    session.commit()
+    return req
 
 
 def _try_revoke(executor: Executor, plan: dict[str, Any], request_id: str) -> bool:
@@ -186,12 +251,16 @@ def _revoke(
             break
         # An issue finished while we were revoking and may have created access; revoke again.
     actor_id = actor.id if actor else None
+    event = "credential.revoked"
+    if runs_itself(plan):
+        # Nothing was handed out. A run still executing past its window means Weirkey stopped
+        # mid-change (or never started it), so it can't be called completed.
+        event = "action.unconfirmed"
+        if to is S.COMPLETED:
+            to = S.FAILED
+            reason = "Weirkey stopped before confirming the change; check the deployments"
     evidence.record(
-        session,
-        "credential.revoked",
-        request_id=req.id,
-        actor_id=actor_id,
-        payload={"reason": reason},
+        session, event, request_id=req.id, actor_id=actor_id, payload={"reason": reason}
     )
     lifecycle.transition(session, req, to, actor_id, reason=reason)
     session.commit()

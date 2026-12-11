@@ -87,6 +87,10 @@ def _print_request(req: dict[str, Any]) -> None:
         typer.echo(f"  expires:  {req['expires_at']}")
     if (ex := req.get("execution")) and ex.get("service_account"):
         typer.echo(f"  access:   {_safe(ex['namespace'])}/{_safe(ex['service_account'])}")
+    if (ex := req.get("execution")) and (result := ex.get("result")):
+        for name, change in (result.get("deployments") or {}).items():
+            where = f"{_safe(result.get('namespace'))}/{_safe(name)}"
+            typer.echo(f"  done:     {where}: {_safe(change)}")
 
 
 def _show(req: dict[str, Any], as_json: bool) -> None:
@@ -196,6 +200,12 @@ def deny(request_id: str, comment: CommentOpt = None, as_json: JsonOpt = False) 
 def cancel(request_id: str, as_json: JsonOpt = False) -> None:
     """Cancel your request."""
     _show(_api(lambda c: c.cancel(request_id)), as_json)
+
+
+@app.command()
+def execute(request_id: str, as_json: JsonOpt = False) -> None:
+    """Have Weirkey make your approved change (restart, scale) itself."""
+    _show(_call("POST", f"/v1/requests/{request_id}/execute"), as_json)
 
 
 @app.command()
