@@ -87,7 +87,9 @@ def namespace_for(grant: Grant) -> str:
     ns = grant.scope.get("params", {}).get("namespace") or default
     if not isinstance(ns, str) or not LABEL.match(ns):
         raise InvalidInputError(f"invalid namespace {ns!r}")
-    allowed = grant.system_config.get("namespaces") or [default]
+    allowed = grant.system_config.get("namespaces")
+    if allowed is None:
+        allowed = [default]
     if ns not in allowed:
         raise InvalidInputError(f"namespace {ns!r} is not allowed on {grant.system_name}")
     return ns
