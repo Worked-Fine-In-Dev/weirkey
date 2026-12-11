@@ -16,6 +16,7 @@ class ActorCreate(BaseModel):
     external_id: str | None = Field(default=None, max_length=500)
     owner_id: str | None = None
     is_admin: bool = False
+    is_approver: bool = False
 
     @model_validator(mode="after")
     def _agents_have_owners(self) -> "ActorCreate":
@@ -23,6 +24,8 @@ class ActorCreate(BaseModel):
             raise ValueError("agents must have an owner_id")
         if self.kind is ActorKind.AGENT and self.is_admin:
             raise ValueError("agents cannot be admins")
+        if self.kind is ActorKind.AGENT and self.is_approver:
+            raise ValueError("agents cannot be approvers")
         return self
 
 
@@ -33,6 +36,7 @@ class ActorOut(_Out):
     external_id: str | None
     owner_id: str | None
     is_admin: bool
+    is_approver: bool
     created_at: datetime
 
 

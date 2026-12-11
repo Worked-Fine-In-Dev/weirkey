@@ -30,6 +30,7 @@ def upgrade() -> None:
         sa.Column("external_id", sa.String(length=500), nullable=True),
         sa.Column("owner_id", sa.String(length=36), nullable=True),
         sa.Column("is_admin", sa.Boolean(), nullable=False),
+        sa.Column("is_approver", sa.Boolean(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ["owner_id"],

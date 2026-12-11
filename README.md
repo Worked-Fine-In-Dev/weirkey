@@ -31,8 +31,9 @@ Guardrails built into the core:
 
 - **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
   tables and separate evidence events.
-- **Segregation of duties.** The requester, the human an agent acts for, and an agent's owner
-  cannot approve. Agents cannot approve at all.
+- **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
+  approve. The requester, the human an agent acts for, and an agent's owner cannot approve.
+  Agents cannot approve at all.
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input.
@@ -70,7 +71,7 @@ ADMIN="Authorization: Bearer wk_dev_admin"
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
   -d '{"name":"staging-cluster","kind":"kubernetes","environment":"staging"}' | jq -r .id)
 DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
-LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead"}' | jq -r .token)
+LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
 
 # Dev asks for a scoped action
 REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
@@ -98,7 +99,7 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
 | `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
-| `POST /v1/requests/{id}/approvals`    | human          | Approve or deny                      |
+| `POST /v1/requests/{id}/approvals`    | approver/admin | Approve or deny                      |
 | `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel                               |
 | `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |
 | `GET /v1/evidence/verify`             | admin          | Verify the hash chain                |
