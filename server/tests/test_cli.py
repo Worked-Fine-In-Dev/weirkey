@@ -213,6 +213,36 @@ def test_credentials_writes_a_private_kubeconfig(
     assert not fresh.exists()
 
 
+def test_credentials_into_a_directory(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    from tests.test_execution import SECRET, FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    (system,) = _json(run("systems", "list", "--json"))
+    dev, lead = people["dev"]["token"], people["lead"]["token"]
+    req = _json(
+        run(
+            "ask",
+            "restart payments",
+            "--system",
+            system["id"],
+            "--action",
+            "kubernetes.rollout_restart",
+            "--resource",
+            "deployment/payments",
+            "--json",
+            token=dev,
+        )
+    )
+    run("approve", req["id"], token=lead)
+    run("credentials", req["id"], "-o", str(tmp_path), token=dev)
+    assert (tmp_path / f"weirkey-{req['id'][:8]}.kubeconfig").read_text() == SECRET
+
+
 def test_credentials_replace_a_symlink_instead_of_following_it(
     run: Run,
     people: dict[str, Any],

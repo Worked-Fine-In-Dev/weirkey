@@ -142,6 +142,8 @@ def test_admin_can_link_disable_and_revoke(connect, people) -> None:  # type: ig
     admin, dev = connect(ADMIN_TOKEN), people["dev"]
     linked = admin.update_actor(dev["id"], external_id="slack:UDEV", approver=True)
     assert linked["external_id"] == "slack:UDEV" and linked["is_approver"] is True
+    assert admin.update_actor(dev["id"], approver=False)["external_id"] == "slack:UDEV"
+    assert admin.update_actor(dev["id"], external_id=None)["external_id"] is None
 
     fresh = connect(dev["token"]).rotate_token()
     with pytest.raises(WeirkeyError):
