@@ -226,7 +226,10 @@ def credentials(
         return
     # Create a private temp file before collecting, since the credential can be collected only
     # once, then rename it into place: a symlink at the path is replaced, never followed.
-    path = out or Path(f"weirkey-{request_id[:8]}.kubeconfig")
+    name = f"weirkey-{request_id[:8]}.kubeconfig"
+    path = out or Path(name)
+    if path.is_dir():
+        path = path / name
     try:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     except OSError as exc:
