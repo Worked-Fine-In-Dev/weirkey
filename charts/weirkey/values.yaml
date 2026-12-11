@@ -1,0 +1,73 @@
+image:
+  repository: ghcr.io/worked-fine-in-dev/weirkey-server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Secret values, passed to the API as environment variables. Leave unset what you don't use.
+# For production, create the Secret yourself and set existingSecret instead.
+secrets:
+  # Creates an admin actor with this token on first start.
+  WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
+  # Postgres, e.g. postgresql+psycopg://user:pass@host:5432/weirkey. Unset uses SQLite on the volume below.
+  WEIRKEY_DATABASE_URL: ""
+  WEIRKEY_LLM_API_KEY: ""
+  WEIRKEY_SLACK_SIGNING_SECRET: ""
+  WEIRKEY_SLACK_BOT_TOKEN: ""
+# Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
+existingSecret: ""
+
+# Other settings as environment variables (see the README's Configuration table), e.g.
+#   WEIRKEY_SLACK_APPROVAL_CHANNEL: C0123ABCD
+#   WEIRKEY_LLM_URL: https://api.openai.com/v1
+config: {}
+
+opa:
+  # Runs OPA next to the API, listening only on localhost, with the chart's starter policies.
+  # Set false and add WEIRKEY_OPA_URL to `config` to use your own OPA.
+  enabled: true
+  image:
+    repository: openpolicyagent/opa
+    tag: 1.23.2
+  # Name of a ConfigMap of .rego files to load instead of the starter policies.
+  policiesConfigMap: ""
+  resources: {}
+
+# SQLite storage, used when WEIRKEY_DATABASE_URL is unset.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Lets the Kubernetes executor issue request-scoped access in this cluster (systems with
+# {"in_cluster": true}). Weirkey can only grant what this role holds.
+rbac:
+  create: true
+  # Namespaces Weirkey may grant access in. Empty means every namespace (ClusterRole).
+  namespaces: []
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: weirkey.example.com
+      paths: [/]
+  tls: []
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

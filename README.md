@@ -207,6 +207,22 @@ WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin docker compose up --build
 
 API docs: http://localhost:8000/docs
 
+Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sidecar with the
+starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
+
+```bash
+helm install weirkey charts/weirkey -n weirkey --create-namespace \
+  --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin \
+  --set 'rbac.namespaces={apps}'   # where Weirkey may grant access; empty = whole cluster
+```
+
+The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, so a
+system with `{"in_cluster": true}` grants access in the same cluster. Settings are in
+`charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
+The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
+`image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
+request end to end (CI runs it).
+
 ### Walkthrough
 
 ```bash

@@ -93,6 +93,24 @@ jobs:
           WEIRKEY_TEST_KUBECONFIG: /home/runner/.kube/config
         run: uv run pytest -q server/tests/test_k8s.py
 
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.18.4
+      - run: helm lint --strict charts/weirkey
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.29.0
+          node_image: kindest/node:v1.33.1
+          cluster_name: weirkey
+      - uses: astral-sh/setup-uv@v3
+      - run: uv sync --frozen
+      - name: Install the chart and walk a request end to end
+        run: scripts/helm-smoke.sh weirkey
+
   docker:
     runs-on: ubuntu-latest
     steps:
