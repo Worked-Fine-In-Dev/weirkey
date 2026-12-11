@@ -33,7 +33,9 @@ def _json(result: Any) -> Any:
 def people(run: Run) -> dict[str, dict[str, Any]]:
     run("systems", "add", "staging-cluster", "--kind", "kubernetes", "--environment", "staging")
     dev = _json(run("actors", "add", "dev", "--json"))
-    lead = _json(run("actors", "add", "lead", "--external-id", "slack:ULEAD", "--json"))
+    lead = _json(
+        run("actors", "add", "lead", "--approver", "--external-id", "slack:ULEAD", "--json")
+    )
     return {"dev": dev, "lead": lead}
 
 

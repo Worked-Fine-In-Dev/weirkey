@@ -54,6 +54,19 @@ approval_reasons contains "deletes need human approval" if {
 	startswith(verb, prefix)
 }
 
+max_auto_replicas := 10
+
+scale_within_limit if {
+	is_number(scope.params.replicas)
+	scope.params.replicas <= max_auto_replicas
+}
+
+approval_reasons contains msg if {
+	action == "kubernetes.scale"
+	not scale_within_limit
+	msg := sprintf("scaling above %d replicas needs human approval", [max_auto_replicas])
+}
+
 approval_reasons contains "unlisted write actions need human approval" if {
 	not read_only
 	not action in low_risk_actions
