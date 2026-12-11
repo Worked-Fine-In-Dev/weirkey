@@ -112,7 +112,7 @@ weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
 weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
 weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
-weirkey actors update $ID --disable      # admin; also: --approver, --external-id, revoke-tokens
+weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
 weirkey token rotate                     # replace your tokens with one only you know
 ```
 
@@ -246,19 +246,23 @@ Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sideca
 starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 
 ```bash
-export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 helm install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -n weirkey --create-namespace \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" \
-  --set secrets.WEIRKEY_EVIDENCE_KEY="$(openssl rand -hex 32)" \
+  --set secrets.WEIRKEY_EVIDENCE_KEY="$WEIRKEY_EVIDENCE_KEY" \
   --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
 ```
+
+Save `WEIRKEY_EVIDENCE_KEY` somewhere safe. The data volume is kept when you uninstall, and a
+reinstall must reuse the same key, or the existing evidence fails verification.
 
 The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
 `rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
 you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
-(the pod doesn't restart on Secret changes, so run `kubectl rollout restart` after editing it).
+(the pod doesn't restart when that Secret changes, so run `kubectl rollout restart` after
+editing it; with chart-managed secrets, every `helm upgrade` restarts the pod).
 The chart runs `ghcr.io/worked-fine-in-dev/weirkey-server`; use `charts/weirkey` instead of the
 `oci://` reference to install from a checkout. `scripts/helm-smoke.sh` installs the chart on kind and walks a
 restart and a log request end to end (CI runs it).

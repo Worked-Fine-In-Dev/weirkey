@@ -15,6 +15,11 @@ spec:
       labels: {{- include "weirkey.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/policies: {{ include (print $.Template.BasePath "/opa-policies.yaml") . | sha256sum }}
+        {{- if not .Values.existingSecret }}
+        # Restart on every upgrade so chart-managed secret changes apply, without exposing a
+        # digest of the secrets.
+        weirkey.dev/release-revision: {{ .Release.Revision | quote }}
+        {{- end }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
