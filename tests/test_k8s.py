@@ -64,28 +64,37 @@ def test_unsupported_resources(ref: str) -> None:
 
 
 def test_rules_name_only_the_requested_objects() -> None:
-    deps = [("deployment", "payments"), ("deployment", "billing")]
-    assert rules_for("kubernetes.rollout_restart", deps) == [
-        {
-            "api_groups": ["apps"],
-            "resources": ["deployments"],
-            "verbs": ["get", "patch"],
-            "resource_names": ["billing", "payments"],
-        }
-    ]
-    scale = rules_for("kubernetes.scale", deps)
-    assert [r["resources"] for r in scale] == [["deployments"], ["deployments/scale"]]
-    assert all(r["resource_names"] == ["billing", "payments"] for r in scale)
     logs = rules_for("kubernetes.pods.logs", [("pod", "p1"), ("deployment", "payments")])
     assert [r["resources"] for r in logs] == [["pods"], ["pods/log"]]
     assert all(r["verbs"] == ["get"] and r["resource_names"] == ["p1"] for r in logs)
 
 
-def test_rules_refuse_mismatched_kinds_and_unknown_actions() -> None:
+def test_rules_refuse_unknown_actions() -> None:
+    for action in ("kubernetes.exec", "kubernetes.rollout_restart", "kubernetes.scale"):
+        with pytest.raises(InvalidInputError, match="does not support"):
+            rules_for(action, [("deployment", "payments")])
+
+
+def test_restart_and_scale_are_run_by_weirkey() -> None:
+    executor = KubernetesExecutor(api_client=lambda _: pytest.fail("plan must not call Kubernetes"))
+    deps = ["deployment/payments", "deploy/billing"]
+    restart = executor.plan(grant(resources=deps, system_config={"namespace": "apps"}))
+    assert restart == {
+        "executor": "kubernetes",
+        "mode": "run",
+        "action": "kubernetes.rollout_restart",
+        "namespace": "apps",
+        "system_config": {"context": None, "in_cluster": None},
+        "deployments": ["billing", "payments"],
+    }
+    scale = executor.plan(grant("kubernetes.scale", params={"replicas": 0}))
+    assert scale["mode"] == "run" and scale["replicas"] == 0
+    for bad in (None, -1, "3", True, 2.5):
+        with pytest.raises(InvalidInputError, match="params.replicas"):
+            executor.plan(grant("kubernetes.scale", params={"replicas": bad}))
     with pytest.raises(InvalidInputError, match="only applies to deployments"):
-        rules_for("kubernetes.rollout_restart", [("pod", "p1")])
-    with pytest.raises(InvalidInputError, match="does not support"):
-        rules_for("kubernetes.exec", [("deployment", "payments")])
+        executor.plan(grant(resources=["pod/p1"]))
+    executor.revoke(restart)  # nothing to revoke, and no Kubernetes call
 
 
 def test_namespace_resolution() -> None:
@@ -104,7 +113,11 @@ def test_namespace_resolution() -> None:
 
 
 def test_plan_is_deterministic_and_secret_free() -> None:
-    g = grant(system_config={"context": "kind-weirkey", "server": "https://k8s", "token": "nope"})
+    g = grant(
+        "kubernetes.pods.logs",
+        resources=["pod/p1"],
+        system_config={"context": "kind-weirkey", "server": "https://k8s", "token": "nope"},
+    )
     plan = KubernetesExecutor(
         api_client=lambda _: pytest.fail("plan must not call Kubernetes")
     ).plan(g)
@@ -209,17 +222,49 @@ def issue(executor: KubernetesExecutor, g: Grant, tmp_path: Path) -> tuple[dict[
 
 
 @live
-def test_restart_token_can_only_restart_the_named_deployment(cluster, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+def test_restart_changes_only_the_restart_annotation(cluster) -> None:  # type: ignore[no-untyped-def]
     executor, ns = cluster
-    plan, cfg = issue(executor, grant(params={"namespace": ns}), tmp_path)
+    apps = client.AppsV1Api(config.new_client_from_config(config_file=KUBECONFIG))
+    before = apps.read_namespaced_deployment("payments", ns).spec
+    g = grant(params={"namespace": ns})
+    result = executor.run(g, executor.plan(g))
+    after = apps.read_namespaced_deployment("payments", ns).spec
+    at = result["deployments"]["payments"]["restarted_at"]
+    assert after.template.metadata.annotations == {"kubectl.kubernetes.io/restartedAt": at}
+    assert after.template.spec.containers == before.template.spec.containers
+    assert after.replicas == before.replicas
+    assert apps.read_namespaced_deployment("billing", ns).spec.template.metadata.annotations is None
 
-    ok = kubectl(cfg, "rollout", "restart", "deployment/payments")
-    assert ok.returncode == 0, ok.stderr
+
+@live
+def test_scale_sets_the_approved_count(cluster) -> None:  # type: ignore[no-untyped-def]
+    executor, ns = cluster
+    apps = client.AppsV1Api(config.new_client_from_config(config_file=KUBECONFIG))
+    g = grant("kubernetes.scale", params={"namespace": ns, "replicas": 3})
+    result = executor.run(g, executor.plan(g))
+    assert result["deployments"]["payments"] == {"replicas_before": 1, "replicas": 3}
+    assert apps.read_namespaced_deployment("payments", ns).spec.replicas == 3
+    assert apps.read_namespaced_deployment("billing", ns).spec.replicas == 1
+    missing = grant(
+        "kubernetes.scale",
+        resources=["deployment/payments", "deployment/zz-missing"],  # changed in name order
+        params={"namespace": ns, "replicas": 2},
+    )
+    with pytest.raises(ExecutorError, match="zz-missing: 404.*already changed: payments"):
+        executor.run(missing, executor.plan(missing))
+
+
+@live
+def test_token_stops_working_after_revoke(cluster, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    executor, ns = cluster
+    g = grant("kubernetes.pods.logs", resources=["pod/p1"], params={"namespace": ns})
+    plan, cfg = issue(executor, g, tmp_path)
+    assert "NotFound" in kubectl(cfg, "get", "pod", "p1").stderr  # allowed, just absent
     for denied in (
-        ("rollout", "restart", "deployment/billing"),
-        ("delete", "deployment", "payments"),
+        ("get", "pod", "p2"),
         ("get", "secrets"),
-        ("get", "deployments", "-n", "default"),
+        ("rollout", "restart", "deployment/payments"),
+        ("get", "pods", "-n", "default"),
     ):
         r = kubectl(cfg, *denied)
         assert r.returncode != 0 and "forbidden" in r.stderr, (denied, r.stderr)
@@ -227,25 +272,15 @@ def test_restart_token_can_only_restart_the_named_deployment(cluster, tmp_path: 
     executor.revoke(plan)
     # RBAC is gone at once; the token itself stops authenticating once the API server
     # notices its ServiceAccount was deleted.
-    assert "forbidden" in kubectl(cfg, "rollout", "restart", "deployment/payments").stderr
+    assert "forbidden" in kubectl(cfg, "get", "pod", "p1").stderr
     for _ in range(60):
-        after = kubectl(cfg, "get", "deployment", "payments")
+        after = kubectl(cfg, "get", "pod", "p1")
         if "Unauthorized" in after.stderr or "must be logged in" in after.stderr:
             break
         time.sleep(1)
     else:
         pytest.fail(f"token still authenticates: {after.stderr}")
     executor.revoke(plan)  # idempotent
-
-
-@live
-def test_scale_token(cluster, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    executor, ns = cluster
-    plan, cfg = issue(executor, grant("kubernetes.scale", params={"namespace": ns}), tmp_path)
-    r = kubectl(cfg, "scale", "deployment/payments", "--replicas=2")
-    assert r.returncode == 0, r.stderr
-    assert "forbidden" in kubectl(cfg, "scale", "deployment/billing", "--replicas=2").stderr
-    executor.revoke(plan)
 
 
 @live

@@ -1,5 +1,10 @@
-"""Kubernetes executor: one ServiceAccount, Role and RoleBinding per request, plus a bound token.
+"""Kubernetes executor.
 
+Restarts and scaling are run by Weirkey itself: RBAC can't limit a deployment patch to the
+restart annotation or the approved replica count, so a token for them would allow far more
+than was approved.
+
+Read access (logs) gets one ServiceAccount, Role and RoleBinding per request, plus a bound token.
 The Role grants only the verbs an action needs, on only the named objects. Revoking deletes all
 three objects; Kubernetes then rejects the token even if it has not expired yet.
 """
@@ -16,7 +21,7 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 from weirkey.errors import ExecutorError, InvalidInputError
-from weirkey.execution import Credential, Grant
+from weirkey.execution import Credential, Grant, runs_itself
 from weirkey.models import utcnow
 
 LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
@@ -34,6 +39,8 @@ KINDS = {
 MIN_TOKEN_SECONDS = 600  # the API server rejects shorter TokenRequests
 TIMEOUT = 10  # seconds per Kubernetes API call, so a stalled cluster can't hang the sweeper
 MANAGED_BY = {"app.kubernetes.io/managed-by": "weirkey"}
+RUN_ACTIONS = {"kubernetes.rollout_restart", "kubernetes.scale"}
+RESTARTED_AT = "kubectl.kubernetes.io/restartedAt"  # what `kubectl rollout restart` sets
 log = logging.getLogger(__name__)
 
 
@@ -57,19 +64,17 @@ def _names(resources: list[tuple[str, str]], kind: str, action: str) -> list[str
 
 def rules_for(action: str, resources: list[tuple[str, str]]) -> list[dict[str, Any]]:
     """RBAC rules for an action. Pod-log rules are completed at issue time with live pod names."""
-    if action == "kubernetes.rollout_restart":
-        names = _names(resources, "deployment", action)
-        return [_rule("apps", "deployments", ["get", "patch"], names)]
-    if action == "kubernetes.scale":
-        names = _names(resources, "deployment", action)
-        return [
-            _rule("apps", "deployments", ["get"], names),
-            _rule("apps", "deployments/scale", ["get", "patch", "update"], names),
-        ]
     if action == "kubernetes.pods.logs":
         pods = sorted({n for k, n in resources if k == "pod"})
         return [_rule("", "pods", ["get"], pods), _rule("", "pods/log", ["get"], pods)]
     raise InvalidInputError(f"the Kubernetes executor does not support {action}")
+
+
+def replicas_for(grant: Grant) -> int:
+    n = grant.scope.get("params", {}).get("replicas")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise InvalidInputError("kubernetes.scale needs params.replicas, a whole number >= 0")
+    return n
 
 
 def namespace_for(grant: Grant) -> str:
@@ -109,6 +114,18 @@ class KubernetesExecutor:
     def plan(self, grant: Grant) -> dict[str, Any]:
         resources = [parse_resource(r) for r in grant.scope["resources"]]
         action = grant.scope["action"]
+        if action in RUN_ACTIONS:
+            plan: dict[str, Any] = {
+                "executor": "kubernetes",
+                "mode": "run",
+                "action": action,
+                "namespace": namespace_for(grant),
+                "system_config": {k: grant.system_config.get(k) for k in ("context", "in_cluster")},
+                "deployments": _names(resources, "deployment", action),
+            }
+            if action == "kubernetes.scale":
+                plan["replicas"] = replicas_for(grant)
+            return plan
         return {
             "executor": "kubernetes",
             "namespace": namespace_for(grant),
@@ -134,7 +151,43 @@ class KubernetesExecutor:
                 raise
             raise ExecutorError(f"Kubernetes request failed: {exc}") from exc
 
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        api = self._client(plan)
+        apps = client.AppsV1Api(api)
+        ns = plan["namespace"]
+        done: dict[str, Any] = {}
+        for name in plan["deployments"]:
+            try:
+                if plan["action"] == "kubernetes.scale":
+                    done[name] = self._scale(apps, ns, name, plan["replicas"])
+                else:
+                    done[name] = self._restart(apps, ns, name)
+            except Exception as exc:
+                what = f"; already changed: {', '.join(done)}" if done else ""
+                if isinstance(exc, ApiException):
+                    raise ExecutorError(
+                        f"Kubernetes refused to change deployment {name}: "
+                        f"{exc.status} {exc.reason}{what}"
+                    ) from exc
+                raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
+        return {"namespace": ns, "deployments": done}
+
+    def _restart(self, apps: client.AppsV1Api, ns: str, name: str) -> dict[str, Any]:
+        at = utcnow().isoformat()
+        body = {"spec": {"template": {"metadata": {"annotations": {RESTARTED_AT: at}}}}}
+        apps.patch_namespaced_deployment(name, ns, body, _request_timeout=TIMEOUT)
+        return {"restarted_at": at}
+
+    def _scale(self, apps: client.AppsV1Api, ns: str, name: str, replicas: int) -> dict[str, Any]:
+        before: Any = apps.read_namespaced_deployment_scale(name, ns, _request_timeout=TIMEOUT)
+        apps.patch_namespaced_deployment_scale(
+            name, ns, {"spec": {"replicas": replicas}}, _request_timeout=TIMEOUT
+        )
+        return {"replicas_before": before.spec.replicas, "replicas": replicas}
+
     def revoke(self, plan: dict[str, Any]) -> None:
+        if runs_itself(plan):
+            return  # nothing was handed out
         api = self._client(plan)
         try:
             self._delete(api, plan)
