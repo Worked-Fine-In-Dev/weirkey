@@ -1,0 +1,298 @@
+"""Kubernetes executor: one ServiceAccount, Role and RoleBinding per request, plus a bound token.
+
+The Role grants only the verbs an action needs, on only the named objects. Revoking deletes all
+three objects; Kubernetes then rejects the token even if it has not expired yet.
+"""
+
+import base64
+import json
+import logging
+import math
+import re
+from collections.abc import Callable
+from typing import Any
+
+from kubernetes import client, config
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import Credential, Grant
+from weirkey_server.models import utcnow
+
+LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+NAME = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
+KINDS = {
+    "deployment": "deployment",
+    "deployments": "deployment",
+    "deploy": "deployment",
+    "deployment.apps": "deployment",
+    "deployments.apps": "deployment",
+    "pod": "pod",
+    "pods": "pod",
+    "po": "pod",
+}
+MIN_TOKEN_SECONDS = 600  # the API server rejects shorter TokenRequests
+TIMEOUT = 10  # seconds per Kubernetes API call, so a stalled cluster can't hang the sweeper
+MANAGED_BY = {"app.kubernetes.io/managed-by": "weirkey"}
+log = logging.getLogger(__name__)
+
+
+def _rule(group: str, resource: str, verbs: list[str], names: list[str]) -> dict[str, Any]:
+    return {"api_groups": [group], "resources": [resource], "verbs": verbs, "resource_names": names}
+
+
+def parse_resource(ref: str) -> tuple[str, str]:
+    kind, sep, name = ref.partition("/")
+    if not sep or kind.lower() not in KINDS or not NAME.match(name):
+        raise InvalidInputError(f"unsupported Kubernetes resource {ref!r}; use deployment/<name>")
+    return KINDS[kind.lower()], name
+
+
+def _names(resources: list[tuple[str, str]], kind: str, action: str) -> list[str]:
+    wrong = [f"{k}/{n}" for k, n in resources if k != kind]
+    if wrong:
+        raise InvalidInputError(f"{action} only applies to {kind}s, not {', '.join(wrong)}")
+    return sorted({n for _, n in resources})
+
+
+def rules_for(action: str, resources: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """RBAC rules for an action. Pod-log rules are completed at issue time with live pod names."""
+    if action == "kubernetes.rollout_restart":
+        names = _names(resources, "deployment", action)
+        return [_rule("apps", "deployments", ["get", "patch"], names)]
+    if action == "kubernetes.scale":
+        names = _names(resources, "deployment", action)
+        return [
+            _rule("apps", "deployments", ["get"], names),
+            _rule("apps", "deployments/scale", ["get", "patch", "update"], names),
+        ]
+    if action == "kubernetes.pods.logs":
+        pods = sorted({n for k, n in resources if k == "pod"})
+        return [_rule("", "pods", ["get"], pods), _rule("", "pods/log", ["get"], pods)]
+    raise InvalidInputError(f"the Kubernetes executor does not support {action}")
+
+
+def namespace_for(grant: Grant) -> str:
+    ns = grant.scope.get("params", {}).get("namespace") or grant.system_config.get("namespace")
+    ns = ns or "default"
+    if not isinstance(ns, str) or not LABEL.match(ns):
+        raise InvalidInputError(f"invalid namespace {ns!r}")
+    allowed = grant.system_config.get("namespaces")
+    if allowed is not None and ns not in allowed:
+        raise InvalidInputError(f"namespace {ns!r} is not allowed on {grant.system_name}")
+    return ns
+
+
+def _api_error(what: str, exc: ApiException) -> ExecutorError:
+    return ExecutorError(f"Kubernetes refused to {what}: {exc.status} {exc.reason}")
+
+
+class KubernetesExecutor:
+    def __init__(
+        self,
+        kubeconfig: str | None = None,
+        api_client: Callable[[dict[str, Any]], client.ApiClient] | None = None,
+    ) -> None:
+        self._kubeconfig = kubeconfig
+        self._api_client = api_client or self._default_client
+
+    def _default_client(self, system_config: dict[str, Any]) -> client.ApiClient:
+        if system_config.get("in_cluster"):
+            cfg = client.Configuration()
+            config.load_incluster_config(client_configuration=cfg)  # type: ignore[no-untyped-call]
+            return client.ApiClient(cfg)
+        api: client.ApiClient = config.new_client_from_config(  # type: ignore[no-untyped-call]
+            config_file=self._kubeconfig, context=system_config.get("context")
+        )
+        return api
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        resources = [parse_resource(r) for r in grant.scope["resources"]]
+        action = grant.scope["action"]
+        return {
+            "executor": "kubernetes",
+            "namespace": namespace_for(grant),
+            "service_account": f"weirkey-{grant.request_id}",
+            "system_config": {k: grant.system_config.get(k) for k in ("context", "in_cluster")},
+            "rules": rules_for(action, resources),
+            "log_deployments": (
+                sorted({n for k, n in resources if k == "deployment"})
+                if action == "kubernetes.pods.logs"
+                else []
+            ),
+        }
+
+    def issue(self, grant: Grant, plan: dict[str, Any]) -> Credential:
+        api = self._client(plan)
+        try:
+            rules = self._resolve_logs(api, plan)
+            self._create(api, plan, rules)
+            return self._token(api, grant, plan)
+        except Exception as exc:
+            self._cleanup(api, plan)
+            if isinstance(exc, ExecutorError):
+                raise
+            raise ExecutorError(f"Kubernetes request failed: {exc}") from exc
+
+    def revoke(self, plan: dict[str, Any]) -> None:
+        api = self._client(plan)
+        try:
+            self._delete(api, plan)
+        except ExecutorError:
+            raise
+        except Exception as exc:
+            raise ExecutorError(f"Kubernetes request failed: {exc}") from exc
+
+    def _cleanup(self, api: client.ApiClient, plan: dict[str, Any]) -> None:
+        try:
+            self._delete(api, plan)
+        except Exception:
+            log.exception("could not clean up %s; the sweeper will retry", plan["service_account"])
+
+    def _client(self, plan: dict[str, Any]) -> client.ApiClient:
+        try:
+            return self._api_client(plan.get("system_config") or {})
+        except Exception as exc:
+            raise ExecutorError(f"cannot load Kubernetes credentials: {exc}") from exc
+
+    def _resolve_logs(self, api: client.ApiClient, plan: dict[str, Any]) -> list[dict[str, Any]]:
+        rules: list[dict[str, Any]] = plan["rules"]
+        if not plan["log_deployments"]:
+            return rules
+        ns = plan["namespace"]
+        apps, core = client.AppsV1Api(api), client.CoreV1Api(api)
+        pods = set(rules[0]["resource_names"])
+        for name in plan["log_deployments"]:
+            try:
+                dep: Any = apps.read_namespaced_deployment(name, ns, _request_timeout=TIMEOUT)
+                selector = label_selector(dep.spec.selector)
+                sets: Any = apps.list_namespaced_replica_set(
+                    ns, label_selector=selector, _request_timeout=TIMEOUT
+                ).items
+                found: Any = core.list_namespaced_pod(
+                    ns, label_selector=selector, _request_timeout=TIMEOUT
+                ).items
+            except ApiException as exc:
+                raise _api_error(f"read deployment {name}", exc) from exc
+            # Labels can overlap other workloads; only pods the deployment owns count.
+            owned_sets = {rs.metadata.uid for rs in sets if _controlled_by(rs, {dep.metadata.uid})}
+            owned = [p.metadata.name for p in found if _controlled_by(p, owned_sets)]
+            if not selector or not owned:
+                raise ExecutorError(f"deployment {name} has no pods to read logs from")
+            pods.update(owned)
+        names = sorted(pods)
+        return [{**r, "resource_names": names} for r in rules]
+
+    def _create(
+        self, api: client.ApiClient, plan: dict[str, Any], rules: list[dict[str, Any]]
+    ) -> None:
+        ns, name = plan["namespace"], plan["service_account"]
+        if any(not r["resource_names"] for r in rules):
+            # An empty resourceNames list means every object of that type.
+            raise ExecutorError("refusing to grant access without naming the objects")
+        meta = client.V1ObjectMeta(name=name, namespace=ns, labels=MANAGED_BY)
+        core, rbac = client.CoreV1Api(api), client.RbacAuthorizationV1Api(api)
+        try:
+            core.create_namespaced_service_account(
+                ns, client.V1ServiceAccount(metadata=meta), _request_timeout=TIMEOUT
+            )
+            role_rules = [client.V1PolicyRule(**r) for r in rules]
+            rbac.create_namespaced_role(
+                ns, client.V1Role(metadata=meta, rules=role_rules), _request_timeout=TIMEOUT
+            )
+            binding = client.V1RoleBinding(
+                metadata=meta,
+                role_ref=client.V1RoleRef(
+                    api_group="rbac.authorization.k8s.io", kind="Role", name=name
+                ),
+                subjects=[client.RbacV1Subject(kind="ServiceAccount", name=name, namespace=ns)],
+            )
+            rbac.create_namespaced_role_binding(ns, binding, _request_timeout=TIMEOUT)
+        except ApiException as exc:
+            raise _api_error(f"create access in namespace {ns}", exc) from exc
+
+    def _token(self, api: client.ApiClient, grant: Grant, plan: dict[str, Any]) -> Credential:
+        ns, name = plan["namespace"], plan["service_account"]
+        seconds = math.ceil((grant.expires_at - utcnow()).total_seconds())
+        if seconds <= 0:
+            raise ExecutorError("the approval window has already ended")
+        spec = client.V1TokenRequestSpec(
+            audiences=[], expiration_seconds=max(seconds, MIN_TOKEN_SECONDS)
+        )
+        try:
+            resp = client.CoreV1Api(api).create_namespaced_service_account_token(
+                name, ns, client.AuthenticationV1TokenRequest(spec=spec), _request_timeout=TIMEOUT
+            )
+        except ApiException as exc:
+            raise _api_error("issue a token", exc) from exc
+        status = resp.status
+        if status is None or not status.token or status.expiration_timestamp is None:
+            raise ExecutorError("Kubernetes returned an empty token")
+        # Never report a lifetime past the approval: revocation ends the token at expires_at.
+        expires_at = min(status.expiration_timestamp, grant.expires_at)
+        server = grant.system_config.get("server") or api.configuration.host
+        return Credential(
+            kind="kubeconfig",
+            secret=kubeconfig(server, api.configuration, ns, name, status.token),
+            expires_at=expires_at,
+        )
+
+    def _delete(self, api: client.ApiClient, plan: dict[str, Any]) -> None:
+        ns, name = plan["namespace"], plan["service_account"]
+        core, rbac = client.CoreV1Api(api), client.RbacAuthorizationV1Api(api)
+        deletes = (
+            rbac.delete_namespaced_role_binding,
+            rbac.delete_namespaced_role,
+            core.delete_namespaced_service_account,
+        )
+        for delete in deletes:
+            try:
+                delete(name, ns, _request_timeout=TIMEOUT)
+            except ApiException as exc:
+                if exc.status != 404:
+                    raise _api_error(f"revoke access in namespace {ns}", exc) from exc
+
+
+def label_selector(selector: client.V1LabelSelector) -> str:
+    parts = [f"{k}={v}" for k, v in sorted((selector.match_labels or {}).items())]
+    for e in selector.match_expressions or []:
+        values = ",".join(e.values or [])
+        parts.append(
+            {
+                "In": f"{e.key} in ({values})",
+                "NotIn": f"{e.key} notin ({values})",
+                "Exists": e.key,
+                "DoesNotExist": f"!{e.key}",
+            }[e.operator]
+        )
+    return ",".join(parts)
+
+
+def _controlled_by(obj: Any, owner_uids: set[Any]) -> bool:
+    refs = (obj.metadata.owner_references or []) if obj.metadata else []
+    return any(r.controller and r.uid in owner_uids for r in refs)
+
+
+def kubeconfig(
+    server: str, cfg: client.Configuration, namespace: str, user: str, token: str
+) -> str:
+    cluster: dict[str, Any] = {"server": server}
+    if cfg.ssl_ca_cert:
+        with open(cfg.ssl_ca_cert, "rb") as f:
+            cluster["certificate-authority-data"] = base64.b64encode(f.read()).decode()
+    elif not cfg.verify_ssl:
+        cluster["insecure-skip-tls-verify"] = True
+    doc = {
+        "apiVersion": "v1",
+        "kind": "Config",
+        "clusters": [{"name": "weirkey", "cluster": cluster}],
+        "users": [{"name": user, "user": {"token": token}}],
+        "contexts": [
+            {
+                "name": "weirkey",
+                "context": {"cluster": "weirkey", "user": user, "namespace": namespace},
+            }
+        ],
+        "current-context": "weirkey",
+    }
+    return json.dumps(doc, indent=2) + "\n"

@@ -1,0 +1,250 @@
+"""Issue and revoke short-lived credentials for approved requests.
+
+Executor calls reach real infrastructure, so they never run inside a database transaction:
+each operation records its intent, commits, calls the executor, then records the outcome.
+"""
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from weirkey_server import evidence, lifecycle
+from weirkey_server.errors import ConflictError, ExecutorError, ForbiddenError, InvalidInputError
+from weirkey_server.models import AccessRequest, Actor, RequestStatus, utcnow
+
+S = RequestStatus
+log = logging.getLogger(__name__)
+CLEANUP_PENDING = "cleanup_pending"
+
+
+@dataclass(frozen=True)
+class Grant:
+    """Everything an executor needs, copied out of the database so no session is held."""
+
+    request_id: str
+    system_name: str
+    system_config: dict[str, Any]
+    scope: dict[str, Any]
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class Credential:
+    kind: str
+    secret: str
+    expires_at: datetime
+
+
+class Executor(Protocol):
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """Check the grant and describe what will be created. No side effects."""
+        ...
+
+    def issue(self, grant: Grant, plan: dict[str, Any]) -> Credential:
+        """Create the access described by `plan`. Clean up and raise on failure."""
+        ...
+
+    def revoke(self, plan: dict[str, Any]) -> None:
+        """Remove the access described by `plan`. Idempotent."""
+        ...
+
+
+def _locked(session: Session, request_id: str) -> AccessRequest | None:
+    # populate_existing: the session keeps objects across commits, so reread the row itself.
+    return session.get(AccessRequest, request_id, with_for_update=True, populate_existing=True)
+
+
+def _grant(req: AccessRequest) -> Grant:
+    assert req.system is not None and req.scope is not None  # noqa: S101 - approved requests are scoped
+    assert req.expires_at is not None  # noqa: S101
+    return Grant(
+        request_id=req.id,
+        system_name=req.system.name,
+        system_config=dict(req.system.config or {}),
+        scope=dict(req.scope),
+        expires_at=req.expires_at,
+    )
+
+
+def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executor:
+    kind = req.system.kind if req.system else None
+    executor = executors.get(kind or "")
+    if executor is None:
+        raise InvalidInputError(f"no executor for systems of kind {kind!r}")
+    return executor
+
+
+def issue(
+    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+) -> tuple[AccessRequest, Credential]:
+    req = lifecycle.load_for_update(session, actor, request_id)
+    if actor.id not in (req.requester_id, req.on_behalf_of_id):
+        raise ForbiddenError("only the requester can collect credentials")
+    if req.status is not S.APPROVED:
+        raise ConflictError(f"request is {req.status}, not approved")
+    executor = _executor_for(req, executors)
+    grant = _grant(req)
+    plan = executor.plan(grant)
+    req.execution = plan
+    lifecycle.transition(session, req, S.EXECUTING, actor.id, plan=plan)
+    session.commit()
+
+    try:
+        credential = executor.issue(grant, plan)
+    except ExecutorError as exc:
+        cleaned = _try_revoke(executor, plan, request_id)
+        req = _locked(session, request_id) or req
+        if not cleaned:
+            req.execution = {**plan, CLEANUP_PENDING: True}
+        lifecycle.transition(session, req, S.FAILED, None, error=exc.detail)
+        session.commit()
+        raise
+
+    req = _locked(session, request_id) or req
+    if req.status is not S.EXECUTING:
+        # Cancelled while the credential was being made: take it back before anyone sees it.
+        session.rollback()
+        if not _try_revoke(executor, plan, request_id):
+            req = _locked(session, request_id) or req
+            req.execution = {**plan, CLEANUP_PENDING: True}
+            session.commit()
+        raise ConflictError(f"request is {req.status}, not executing")
+    req.execution = {**plan, "credential_expires_at": credential.expires_at.isoformat()}
+    evidence.record(
+        session,
+        "credential.issued",
+        request_id=req.id,
+        actor_id=actor.id,
+        payload={"kind": credential.kind, "expires_at": credential.expires_at.isoformat()},
+    )
+    session.commit()
+    return req, credential
+
+
+def _try_revoke(executor: Executor, plan: dict[str, Any], request_id: str) -> bool:
+    try:
+        executor.revoke(plan)
+    except Exception:
+        log.exception(
+            "could not clean up access for request %s; the sweeper will retry", request_id
+        )
+        return False
+    return True
+
+
+def _clean_up(session: Session, request_id: str, executors: dict[str, Executor]) -> None:
+    """Retry removing access left behind by a failed or cancelled issue."""
+    req = session.get(AccessRequest, request_id, populate_existing=True)
+    if req is None or not (req.execution or {}).get(CLEANUP_PENDING):
+        return
+    executor = _executor_for(req, executors)
+    plan = {k: v for k, v in (req.execution or {}).items() if k != CLEANUP_PENDING}
+    session.rollback()
+    executor.revoke(plan)
+
+    req = _locked(session, request_id)
+    if req is None or not (req.execution or {}).get(CLEANUP_PENDING):
+        session.rollback()
+        return
+    req.execution = plan
+    evidence.record(
+        session,
+        "credential.revoked",
+        request_id=req.id,
+        actor_id=None,
+        payload={"reason": "cleanup after unfinished issue"},
+    )
+    session.commit()
+
+
+def _revoke(
+    session: Session,
+    request_id: str,
+    executors: dict[str, Executor],
+    actor: Actor | None,
+    to: RequestStatus,
+    reason: str,
+) -> AccessRequest | None:
+    """Revoke outside any transaction, then record it. Returns None if the request moved on."""
+    req = session.get(AccessRequest, request_id, populate_existing=True)
+    if req is None or req.status is not S.EXECUTING:
+        return None
+    executor = _executor_for(req, executors)
+    while True:
+        plan = dict(req.execution or {})
+        session.rollback()
+        executor.revoke(plan)
+
+        req = _locked(session, request_id)
+        if req is None or req.status is not S.EXECUTING:
+            return None
+        if (req.execution or {}) == plan:
+            break
+        # An issue finished while we were revoking and may have created access; revoke again.
+    actor_id = actor.id if actor else None
+    evidence.record(
+        session,
+        "credential.revoked",
+        request_id=req.id,
+        actor_id=actor_id,
+        payload={"reason": reason},
+    )
+    lifecycle.transition(session, req, to, actor_id, reason=reason)
+    session.commit()
+    return req
+
+
+def cancel(
+    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+) -> AccessRequest:
+    req = lifecycle.load_for_update(session, actor, request_id)
+    if req.status is not S.EXECUTING:
+        lifecycle.cancel(session, actor, req)
+        session.commit()
+        return req
+    lifecycle.check_can_cancel(actor, req)
+    done = _revoke(session, request_id, executors, actor, S.CANCELLED, "cancelled")
+    if done is None:
+        req = session.get(AccessRequest, request_id, populate_existing=True) or req
+        raise ConflictError(f"request is {req.status}, not executing")
+    return done
+
+
+def sweep(factory: sessionmaker[Session], executors: dict[str, Executor]) -> None:
+    """Expire lapsed approvals and revoke credentials whose window has ended."""
+    now = utcnow()
+    with factory() as session:
+        stmt = select(AccessRequest.id).where(
+            AccessRequest.status.in_([S.APPROVED, S.EXECUTING]), AccessRequest.expires_at <= now
+        )
+        due = list(session.scalars(stmt))
+        leftovers = select(AccessRequest.id, AccessRequest.execution).where(
+            AccessRequest.status.in_([S.FAILED, S.CANCELLED]),
+            AccessRequest.execution.is_not(None),
+        )
+        stranded = [
+            rid for rid, ex in session.execute(leftovers) if (ex or {}).get(CLEANUP_PENDING)
+        ]
+        session.rollback()
+        for request_id in due:
+            try:
+                req = _locked(session, request_id)
+                if req is not None and lifecycle.expire_if_due(session, req):
+                    session.commit()
+                    continue
+                session.rollback()
+                _revoke(session, request_id, executors, None, S.COMPLETED, "access window ended")
+            except Exception:
+                session.rollback()
+                log.exception("could not end access for request %s; will retry", request_id)
+        # After expiries, so a stalled cleanup can't delay ending live access.
+        for request_id in stranded:
+            try:
+                _clean_up(session, request_id, executors)
+            except Exception:
+                session.rollback()
+                log.exception("could not clean up request %s; will retry", request_id)

@@ -20,7 +20,9 @@ services:
       - ./policies:/policies:ro
 
   api:
-    build: .
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     environment:
       WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey:weirkey@postgres:5432/weirkey
       WEIRKEY_OPA_URL: http://opa:8181

@@ -1,24 +1,9 @@
+# Development workspace. The published packages are server/ (weirkey-server) and sdk-python/ (weirkey).
 [project]
-name = "weirkey"
-version = "0.1.0"
-description = "Self-service control layer for AI agents and developers"
-readme = "README.md"
+name = "weirkey-workspace"
+version = "0"
 requires-python = ">=3.12"
-dependencies = [
-    "alembic>=1.13",
-    "fastapi>=0.115",
-    "httpx>=0.27",
-    "kubernetes>=31",
-    "psycopg[binary]>=3.2",
-    "pydantic>=2.8",
-    "pydantic-settings>=2.4",
-    "sqlalchemy>=2.0.30",
-    "typer>=0.12",
-    "uvicorn[standard]>=0.30",
-]
-
-[project.scripts]
-weirkey = "weirkey.cli:main"
+dependencies = ["weirkey", "weirkey-server"]
 
 [dependency-groups]
 dev = [
@@ -28,12 +13,15 @@ dev = [
     "ruff>=0.6",
 ]
 
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+[tool.uv]
+package = false
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/weirkey"]
+[tool.uv.workspace]
+members = ["server", "sdk-python"]
+
+[tool.uv.sources]
+weirkey = { workspace = true }
+weirkey-server = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -43,15 +31,18 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "SIM", "S"]
 ignore = ["B008"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["weirkey", "weirkey_server", "tests"]
+
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
-"migrations/versions/**" = ["E501"]
+"server/tests/**" = ["S101", "S105", "S106"]
+"server/migrations/versions/**" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-exclude = ["migrations/"]
+exclude = ["server/migrations/"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["server/tests"]

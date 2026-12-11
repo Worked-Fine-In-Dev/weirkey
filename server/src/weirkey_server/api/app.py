@@ -1,0 +1,111 @@
+import logging
+import threading
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from weirkey_server import __version__
+from weirkey_server.api.routes import actors, evidence, requests, slack, systems
+from weirkey_server.bootstrap import ensure_bootstrap_admin
+from weirkey_server.config import Settings, get_settings
+from weirkey_server.db import make_engine, make_session_factory
+from weirkey_server.errors import WeirkeyError
+from weirkey_server.execution import Executor, sweep
+from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
+from weirkey_server.k8s import KubernetesExecutor
+from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
+from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
+
+log = logging.getLogger(__name__)
+
+
+def default_policy(settings: Settings) -> PolicyEngine:
+    if settings.opa_url:
+        return OPAPolicy(settings.opa_url, settings.opa_decision_path, settings.opa_timeout_seconds)
+    return RequireApprovalPolicy()
+
+
+def default_proposer(settings: Settings) -> Proposer:
+    if settings.llm_url:
+        key = settings.llm_api_key.get_secret_value() if settings.llm_api_key else None
+        return LLMProposer(settings.llm_url, settings.llm_model, key, settings.llm_timeout_seconds)
+    return RuleBasedProposer()
+
+
+def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None:
+    if client.has_token and settings.slack_approval_channel:
+        return SlackNotifier(client, settings.slack_approval_channel)
+    return None
+
+
+def default_executors(settings: Settings) -> dict[str, Executor]:
+    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+
+
+def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:
+    """Run `run` every `interval` seconds until the returned event is set."""
+    stop = threading.Event()
+
+    def loop() -> None:
+        while not stop.wait(interval):
+            try:
+                run()
+            except Exception:
+                log.exception("sweep failed")
+
+    threading.Thread(target=loop, name="weirkey-sweeper", daemon=True).start()
+    return stop
+
+
+def create_app(
+    settings: Settings | None = None,
+    policy: PolicyEngine | None = None,
+    proposer: Proposer | None = None,
+    slack_client: SlackClient | None = None,
+    executors: dict[str, Executor] | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    engine = make_engine(settings.database_url)
+    session_factory = make_session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        with session_factory() as session:
+            ensure_bootstrap_admin(session, settings)
+        stop = None
+        if settings.sweep_interval_seconds > 0:
+            stop = start_sweeper(
+                settings.sweep_interval_seconds,
+                lambda: sweep(session_factory, app.state.executors),
+            )
+        yield
+        if stop is not None:
+            stop.set()
+        engine.dispose()
+
+    app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+    app.state.policy = policy or default_policy(settings)
+    app.state.proposer = proposer or default_proposer(settings)
+    token = settings.slack_bot_token
+    app.state.slack = slack_client or SlackClient(
+        token.get_secret_value() if token else None, settings.slack_api_url
+    )
+    app.state.notifier = default_notifier(settings, app.state.slack)
+    app.state.executors = default_executors(settings) if executors is None else executors
+
+    @app.exception_handler(WeirkeyError)
+    async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+    @app.get("/healthz", tags=["health"])
+    def healthz() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    for module in (actors, systems, requests, evidence, slack):
+        app.include_router(module.router)
+    return app

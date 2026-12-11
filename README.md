@@ -158,8 +158,8 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
 
 ```bash
 uv sync
-uv run alembic upgrade head          # SQLite at ./weirkey.db by default
-WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uv run uvicorn weirkey.main:app --reload
+uv run alembic -c server/alembic.ini upgrade head   # SQLite at ./weirkey.db by default
+WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin uv run uvicorn weirkey_server.main:app --reload
 ```
 
 Or with Postgres via Docker Compose:
@@ -246,23 +246,33 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 uv sync
 uv run pre-commit install
 uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy src
+uv run ruff check . && uv run ruff format --check . && uv run mypy server/src sdk-python/src
 # Against Postgres:
 WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/weirkey uv run pytest
 # Policies, and the API against a local OPA server:
 opa test policies
-opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest tests/test_policy.py
+opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest server/tests/test_policy.py
 # The Kubernetes executor against a real cluster (kind):
 kind create cluster --name weirkey
-WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest tests/test_k8s.py
+WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py
 # New migration after changing models:
-uv run alembic revision --autogenerate -m "describe change"
+uv run alembic -c server/alembic.ini revision --autogenerate -m "describe change"
 ```
 
-Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request state machine),
-`evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI proposers),
-`slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep), `k8s.py`
-(Kubernetes executor), `cli.py` (`weirkey` command), `api/` (FastAPI routes).
+Layout:
+
+| Path | What it is |
+|---|---|
+| `server/` | `weirkey-server`: the control plane, its migrations, tests and container image |
+| `sdk-python/` | `weirkey` on PyPI: the `weirkey` CLI, with only `httpx` and `typer` as dependencies |
+| `policies/` | Starter Rego policy packs |
+| `docker-compose.yml` | Local stack: API, Postgres, OPA |
+
+Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
+machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
+proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
+`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
+`sdk-python/src/weirkey/cli.py`.
 
 ## Roadmap
 
@@ -276,4 +286,7 @@ Layout: `src/weirkey/` — `models.py` (data model), `lifecycle.py` (request sta
 
 ## License
 
-Not yet chosen. All rights reserved until a license is added.
+[Apache License 2.0](LICENSE), except files under `ee/`, which use the
+[Weirkey Enterprise License](ee/LICENSE). Contributions need the [CLA](CLA.md); see
+[CONTRIBUTING.md](CONTRIBUTING.md). "Weirkey" is a trademark of Worked Fine In Dev LLC
+([TRADEMARKS.md](TRADEMARKS.md)).
