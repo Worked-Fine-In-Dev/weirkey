@@ -300,7 +300,7 @@ curl -s -H "$ADMIN" $API/v1/evidence/verify
 | `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its tokens) |
 | `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
 | `DELETE /v1/actors/{id}/tokens`       | admin          | Revoke all of an actor's tokens      |
-| `POST /v1/actors/me/tokens`           | any            | Replace your tokens with one only you know |
+| `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak) |
 | `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
@@ -345,9 +345,9 @@ Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable:
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack later, set `external_id` on
-that actor instead of creating another. Admins mint each actor's first token, so a request
-from an admin can only be approved with a token its approver rotated through
-`POST /v1/actors/me/tokens`.
+that actor instead of creating another. A token never approves a request whose requester
+issued it, even after rotation: whoever minted a token could also have rotated it. So an
+admin's own request needs an approver whose token another admin issued, or a Slack approval.
 
 ## Development
 
