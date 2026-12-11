@@ -52,10 +52,12 @@ class Allow:
         return PolicyResult(DecisionOutcome.ALLOW, ["low risk"], "test", "1")
 
 
-def _slack_client(settings: Settings, fake: FakeSlack, policy: PolicyEngine | None = None):  # type: ignore[no-untyped-def]
+def _slack_client(  # type: ignore[no-untyped-def]
+    settings: Settings, fake: FakeSlack, policy: PolicyEngine | None = None, secret: str = SECRET
+):
     settings = settings.model_copy(
         update={
-            "slack_signing_secret": SecretStr(SECRET),
+            "slack_signing_secret": SecretStr(secret),
             "slack_bot_token": SecretStr("xoxb-test"),
             "slack_approval_channel": "C_APPROVALS",
         }
@@ -175,6 +177,17 @@ def test_escape_blocks_mentions_and_links() -> None:
 def test_slack_routes_off_without_signing_secret(client: TestClient) -> None:
     r = client.post("/v1/slack/commands", content="text=hi", headers=_signed("text=hi"))
     assert r.status_code == 404
+
+
+def test_blank_signing_secret_keeps_slack_off(settings: Settings, fake: FakeSlack) -> None:
+    gen = _slack_client(settings, fake, secret="")
+    c = next(gen)
+    try:
+        form = {"text": "help", "user_id": "U1"}
+        status = _post(c, "/v1/slack/commands", form, secret="").status_code
+    finally:
+        gen.close()
+    assert status == 404
 
 
 def test_rejects_bad_or_stale_signatures(sc: TestClient) -> None:

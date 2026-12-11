@@ -39,12 +39,15 @@ HELP = (
 
 
 async def slack_form(request: Request, settings: SettingsDep) -> dict[str, str]:
-    secret = settings.slack_signing_secret
-    if secret is None:
+    # A blank secret is a public signing key, so treat it as not configured.
+    secret = (
+        settings.slack_signing_secret.get_secret_value() if settings.slack_signing_secret else ""
+    )
+    if not secret:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Slack is not configured")
     body = await request.body()
     if not verify_signature(
-        secret.get_secret_value(),
+        secret,
         request.headers.get("X-Slack-Request-Timestamp", ""),
         body,
         request.headers.get("X-Slack-Signature", ""),
