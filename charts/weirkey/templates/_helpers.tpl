@@ -21,8 +21,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- define "weirkey.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "weirkey.fullname" .) .Values.serviceAccount.name -}}
+{{- else if .Values.serviceAccount.name -}}
+{{- .Values.serviceAccount.name -}}
+{{- else if .Values.rbac.create -}}
+{{- fail "serviceAccount.name is required when serviceAccount.create=false and rbac.create=true; binding executor permissions to the namespace's default service account would give them to every pod that uses it" -}}
 {{- else -}}
-{{- default "default" .Values.serviceAccount.name -}}
+default
 {{- end -}}
 {{- end -}}
 
