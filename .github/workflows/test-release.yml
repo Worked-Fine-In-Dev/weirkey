@@ -1,0 +1,92 @@
+name: test-release
+
+# Rehearses a release on TestPyPI: builds main as X.Y.Z.devN (N = run number, since TestPyPI
+# never accepts the same version twice), publishes both packages there, then installs them.
+# Nothing goes to PyPI, GHCR or GitHub Releases.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Run from main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::run this workflow from main, not $GITHUB_REF"
+          exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+        with:
+          enable-cache: false
+      - name: Stamp a dev version
+        id: version
+        run: |
+          version="$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2).dev$GITHUB_RUN_NUMBER"
+          sed -i "0,/^version = .*/s//version = \"$version\"/" sdk-python/pyproject.toml server/pyproject.toml
+          grep -m1 '^version' sdk-python/pyproject.toml server/pyproject.toml
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: |
+          uv build --package weirkey --out-dir dist
+          uv build --package weirkey-server --out-dir dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: python-dist
+          path: dist/
+
+  # Only this job can mint the TestPyPI identity, so it runs no build code and checks out nothing.
+  testpypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/weirkey/${{ needs.build.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: python-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  # Fetches only the two weirkey wheels from TestPyPI and takes every dependency from PyPI,
+  # since anyone can upload look-alike dependencies to TestPyPI.
+  verify:
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # v3.2.4
+        with:
+          enable-cache: false
+      - name: Download the wheels from TestPyPI
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            uvx pip download --no-deps --only-binary :all: --dest wheels \
+              --index-url https://test.pypi.org/simple/ \
+              "weirkey==$VERSION" "weirkey-server==$VERSION" && exit 0
+            sleep 30
+          done
+          exit 1
+      - name: SDK and CLI run
+        run: |
+          uv run --isolated --no-project --with wheels/weirkey-*.whl weirkey --help
+          uv run --isolated --no-project --with wheels/weirkey-*.whl python -c \
+            "import importlib.metadata as m; assert m.version('weirkey') == '$VERSION'"
+      - name: Server creates its database and runs
+        run: |
+          WEIRKEY_DATABASE_URL=sqlite:///$RUNNER_TEMP/wheel.db uv run --isolated --no-project \
+            --with wheels/weirkey_server-*.whl python -c "from weirkey_server.cli import upgrade; upgrade()"
+          uv run --isolated --no-project --with wheels/weirkey_server-*.whl weirkey-server --help
