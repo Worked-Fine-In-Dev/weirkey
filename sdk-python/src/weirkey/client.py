@@ -85,7 +85,7 @@ class Client:
             if resp.is_redirect:
                 location = resp.headers.get("location")
                 raise WeirkeyError(
-                    f"{resp.status_code}: redirected to {location}; use that as WEIRKEY_API_URL",
+                    f"{resp.status_code}: redirected to {location}; check WEIRKEY_API_URL",
                     resp.status_code,
                 )
             try:
