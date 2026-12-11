@@ -291,6 +291,8 @@ def approve(
     conflicted = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
     if approver.id in conflicted:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
+    if not (approver.is_approver or approver.is_admin):
+        raise ForbiddenError("only approvers can approve requests; an admin can make you one")
 
     session.add(
         Approval(request_id=req.id, approver_id=approver.id, verdict=verdict, comment=comment)
