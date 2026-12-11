@@ -30,7 +30,8 @@ opa:
   image:
     repository: openpolicyagent/opa
     tag: 1.23.2
-  # Name of a ConfigMap of .rego files to load instead of the starter policies.
+  # Name of a ConfigMap of .rego files to load instead of the starter policies. OPA reloads
+  # it when the ConfigMap changes (after the kubelet syncs the volume, about a minute).
   policiesConfigMap: ""
   resources: {}
 

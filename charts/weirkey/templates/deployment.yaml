@@ -76,7 +76,7 @@ spec:
           image: "{{ .Values.opa.image.repository }}:{{ .Values.opa.image.tag }}"
           # Localhost only: OPA's API is unauthenticated and can replace policies.
           # ConfigMap volumes hold each file three times under ..data dirs; load only the top level.
-          args: [run, --server, --addr=127.0.0.1:8181, --skip-version-check, --ignore=.*, /policies]
+          args: [run, --server, --watch, --addr=127.0.0.1:8181, --skip-version-check, --ignore=.*, /policies]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
