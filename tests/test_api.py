@@ -238,3 +238,63 @@ def test_cancel_after_expiry_records_expiry(client: TestClient, make_actor, stag
     r = client.post(f"/v1/requests/{req['id']}/cancel", headers=auth(dev["token"]))
     assert r.status_code == 409
     assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "expired"
+
+
+def test_oversized_scope_is_rejected(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    dev = make_actor("dev")
+    base = {"action": "kubernetes.rollout_restart", "duration_seconds": 60}
+    for scope in (
+        {**base, "resources": [f"deployment/d{i}" for i in range(51)]},
+        {**base, "resources": ["deployment/" + "x" * 300]},
+        {**base, "resources": ["deployment/a"], "params": {"blob": "x" * 5000}},
+    ):
+        r = client.post(
+            "/v1/requests",
+            json={"system_id": staging["id"], "scope": scope},
+            headers=auth(dev["token"]),
+        )
+        assert r.status_code == 422, r.text
+    assert client.get("/v1/requests").json() == []
+
+
+def test_admin_minted_token_cannot_approve_admins_request(
+    client: TestClient,
+    make_actor,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    lead = make_actor("lead")
+    req = client.post("/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}).json()
+    url = f"/v1/requests/{req['id']}/approvals"
+    minted = client.post(f"/v1/actors/{lead['id']}/tokens").json()["token"]
+    for token in (lead["token"], minted):
+        r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
+        assert r.status_code == 403 and "rotate" in r.json()["detail"]
+
+    rotated = client.post("/v1/actors/me/tokens", headers=auth(lead["token"])).json()["token"]
+    assert client.get("/v1/actors/me", headers=auth(lead["token"])).status_code == 401
+    assert client.get("/v1/actors/me", headers=auth(minted)).status_code == 401
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(rotated))
+    assert r.status_code == 200, r.text
+
+
+def test_disable_and_revoke(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
+    dev, ops = make_actor("dev"), make_actor("ops")
+    assert client.delete(f"/v1/actors/{dev['id']}/tokens").json() == {"revoked": 1}
+    assert client.get("/v1/actors/me", headers=auth(dev["token"])).status_code == 401
+
+    r = client.patch(f"/v1/actors/{ops['id']}", json={"disabled": True})
+    assert r.status_code == 200 and r.json()["disabled"] is True
+    assert client.get("/v1/actors/me", headers=auth(ops["token"])).status_code == 401
+    assert client.post(f"/v1/actors/{ops['id']}/tokens").status_code == 422
+    me = client.get("/v1/actors/me").json()
+    assert client.patch(f"/v1/actors/{me['id']}", json={"disabled": True}).status_code == 422
+
+
+def test_link_external_id_on_existing_actor(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
+    lead, other = make_actor("lead"), make_actor("other")
+    r = client.patch(f"/v1/actors/{lead['id']}", json={"external_id": "slack:U1"})
+    assert r.status_code == 200 and r.json()["external_id"] == "slack:U1"
+    r = client.patch(f"/v1/actors/{other['id']}", json={"external_id": "slack:U1"})
+    assert r.status_code == 409
+    bot = make_actor("bot", kind="agent", owner_id=lead["id"])
+    assert client.patch(f"/v1/actors/{bot['id']}", json={"is_approver": True}).status_code == 422

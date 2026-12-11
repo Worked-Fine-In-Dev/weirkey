@@ -1,7 +1,9 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -10,6 +12,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./weirkey.db"
     bootstrap_admin_name: str = "admin"
     bootstrap_admin_token: SecretStr | None = None
+    evidence_key: SecretStr | None = None
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
     opa_url: str | None = None
@@ -23,6 +26,16 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
+
+    @field_validator("bootstrap_admin_token", "evidence_key")
+    @classmethod
+    def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:
+            raise ValueError(
+                f"must be at least {MIN_SECRET_LENGTH} characters; "
+                "generate one with: openssl rand -hex 32"
+            )
+        return value
 
 
 @lru_cache
