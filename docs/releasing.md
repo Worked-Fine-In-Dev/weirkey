@@ -31,7 +31,7 @@ Nothing is published unless the tagged commit is on `main`, the tag matches the 
 ## Rehearsing on TestPyPI
 
 `.github/workflows/test-release.yml` publishes `main` to [TestPyPI](https://test.pypi.org) as
-`X.Y.Z.devN` (N is the run number) and then installs both packages from there. It publishes
+`X.Y.Z.devN` (N is the run number × 1000 + the re-run attempt) and then installs both packages from there. It publishes
 nothing to PyPI, GHCR or GitHub Releases, and needs no tag or version bump.
 
 One-time setup:

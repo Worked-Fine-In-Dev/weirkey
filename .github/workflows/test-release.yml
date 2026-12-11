@@ -1,7 +1,8 @@
 name: test-release
 
-# Rehearses a release on TestPyPI: builds main as X.Y.Z.devN (N = run number, since TestPyPI
-# never accepts the same version twice), publishes both packages there, then installs them.
+# Rehearses a release on TestPyPI: builds main as X.Y.Z.devN, where N is unique per run and
+# re-run attempt since TestPyPI never accepts the same version twice, publishes both packages
+# there, then installs them.
 # Nothing goes to PyPI, GHCR or GitHub Releases.
 
 on:
@@ -30,7 +31,8 @@ jobs:
       - name: Stamp a dev version
         id: version
         run: |
-          version="$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2).dev$GITHUB_RUN_NUMBER"
+          dev=$((GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT))
+          version="$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2).dev$dev"
           sed -i "0,/^version = .*/s//version = \"$version\"/" sdk-python/pyproject.toml server/pyproject.toml
           grep -m1 '^version' sdk-python/pyproject.toml server/pyproject.toml
           echo "version=$version" >> "$GITHUB_OUTPUT"
