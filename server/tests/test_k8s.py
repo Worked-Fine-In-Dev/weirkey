@@ -237,6 +237,21 @@ def test_restart_changes_only_the_restart_annotation(cluster) -> None:  # type: 
 
 
 @live
+def test_paused_deployment_is_not_restarted(cluster) -> None:  # type: ignore[no-untyped-def]
+    executor, ns = cluster
+    apps = client.AppsV1Api(config.new_client_from_config(config_file=KUBECONFIG))
+    apps.patch_namespaced_deployment("billing", ns, {"spec": {"paused": True}})
+    try:
+        g = grant(resources=["deployment/billing"], params={"namespace": ns})
+        with pytest.raises(ExecutorError, match="billing is paused"):
+            executor.run(g, executor.plan(g))
+        spec = apps.read_namespaced_deployment("billing", ns).spec
+        assert spec.template.metadata.annotations is None
+    finally:
+        apps.patch_namespaced_deployment("billing", ns, {"spec": {"paused": False}})
+
+
+@live
 def test_scale_sets_the_approved_count(cluster) -> None:  # type: ignore[no-untyped-def]
     executor, ns = cluster
     apps = client.AppsV1Api(config.new_client_from_config(config_file=KUBECONFIG))

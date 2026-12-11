@@ -164,6 +164,8 @@ class KubernetesExecutor:
                     done[name] = self._restart(apps, ns, name)
             except Exception as exc:
                 what = f"; already changed: {', '.join(done)}" if done else ""
+                if isinstance(exc, ExecutorError):
+                    raise ExecutorError(f"{exc.detail}{what}") from exc
                 if isinstance(exc, ApiException):
                     raise ExecutorError(
                         f"Kubernetes refused to change deployment {name}: "
@@ -173,6 +175,10 @@ class KubernetesExecutor:
         return {"namespace": ns, "deployments": done}
 
     def _restart(self, apps: client.AppsV1Api, ns: str, name: str) -> dict[str, Any]:
+        current: Any = apps.read_namespaced_deployment(name, ns, _request_timeout=TIMEOUT)
+        if current.spec.paused:
+            # Kubernetes would accept the annotation but roll nothing out until it is resumed.
+            raise ExecutorError(f"deployment {name} is paused; resume it before restarting")
         at = utcnow().isoformat()
         body = {"spec": {"template": {"metadata": {"annotations": {RESTARTED_AT: at}}}}}
         apps.patch_namespaced_deployment(name, ns, body, _request_timeout=TIMEOUT)

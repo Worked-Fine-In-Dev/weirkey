@@ -367,3 +367,24 @@ def test_change_made_after_cancel_is_still_recorded(client, fake, approved) -> N
     r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
     assert r.json()["status"] == "cancelled"
     assert "action.executed" in [e["event_type"] for e in _events(client, rid)]
+
+
+def test_interrupted_run_is_not_marked_completed(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+
+    def crash() -> None:
+        raise RuntimeError("server stopped")
+
+    fake.during_run = crash
+    with pytest.raises(RuntimeError):
+        client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert _status(client, rid) == "executing"
+    session.get(AccessRequest, rid).expires_at = utcnow() - timedelta(seconds=1)
+    session.commit()
+
+    sweep(app.state.session_factory, app.state.executors)
+    assert _status(client, rid) == "failed"
+    types = [e["event_type"] for e in _events(client, rid)]
+    assert "action.unconfirmed" in types
+    assert "credential.revoked" not in types
+    assert "action.executed" not in types
