@@ -65,13 +65,15 @@ def _ephemeral(text: str) -> dict[str, Any]:
 
 def _actor_for(session: Session, user_id: str) -> Actor | None:
     actor = session.scalars(select(Actor).where(Actor.external_id == external_id(user_id))).first()
-    return actor if actor is not None and actor.kind is ActorKind.HUMAN else None
+    if actor is None or actor.kind is not ActorKind.HUMAN or actor.disabled:
+        return None
+    return actor
 
 
 def _unknown_user(user_id: str) -> dict[str, Any]:
     return _ephemeral(
-        "You are not registered in Weirkey. Ask an admin to create a human actor with "
-        f"external_id `{external_id(user_id)}`."
+        "You are not linked to Weirkey. Ask an admin to set external_id "
+        f"`{external_id(user_id)}` on your existing human actor."
     )
 
 

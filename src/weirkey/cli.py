@@ -14,6 +14,8 @@ systems_app = typer.Typer(help="Target systems.")
 actors_app = typer.Typer(help="People and agents (admin).")
 app.add_typer(systems_app, name="systems")
 app.add_typer(actors_app, name="actors")
+token_app = typer.Typer(help="Your API token.")
+app.add_typer(token_app, name="token")
 
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print the raw JSON response.")]
 
@@ -308,6 +310,47 @@ def actors_add(
         _print_json(actor)
     else:
         typer.echo(f"id:    {actor['id']}\ntoken: {actor['token']}")
+
+
+@actors_app.command("update")
+def actors_update(
+    actor_id: str,
+    external_id: Annotated[
+        str | None, typer.Option(help="Link an identity elsewhere, e.g. slack:U0123ABCD.")
+    ] = None,
+    approver: Annotated[
+        bool | None, typer.Option("--approver/--no-approver", help="Grant or remove approval.")
+    ] = None,
+    disable: Annotated[
+        bool | None,
+        typer.Option("--disable/--enable", help="Disabling also revokes every token."),
+    ] = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Change an existing actor (admin)."""
+    body = {"external_id": external_id, "is_approver": approver, "disabled": disable}
+    actor = _call(
+        "PATCH", f"/v1/actors/{actor_id}", json={k: v for k, v in body.items() if v is not None}
+    )
+    if as_json:
+        _print_json(actor)
+    else:
+        state = "disabled" if actor.get("disabled") else "active"
+        typer.echo(f"{actor['id']} {_safe(actor['name'])} ({state})")
+
+
+@actors_app.command("revoke-tokens")
+def actors_revoke_tokens(actor_id: str) -> None:
+    """Revoke every API token an actor holds (admin)."""
+    result = _call("DELETE", f"/v1/actors/{actor_id}/tokens")
+    typer.echo(f"revoked {result['revoked']} token(s)")
+
+
+@token_app.command("rotate")
+def token_rotate() -> None:
+    """Revoke all your tokens and print a new one that only you have seen."""
+    result = _call("POST", "/v1/actors/me/tokens")
+    typer.echo(result["token"])
 
 
 def main() -> None:

@@ -71,6 +71,8 @@ weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
 weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
 weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
+weirkey actors update $ID --disable      # admin; also: --approver, --external-id, revoke-tokens
+weirkey token rotate                     # replace your tokens with one only you know
 ```
 
 ## Slack
@@ -83,8 +85,8 @@ human, and the `/weirkey` slash command lets people ask in plain language from S
    command at `https://<weirkey>/v1/slack/commands`.
 3. Set `WEIRKEY_SLACK_SIGNING_SECRET`, `WEIRKEY_SLACK_BOT_TOKEN` and
    `WEIRKEY_SLACK_APPROVAL_CHANNEL` (channel ID).
-4. Link each person: an admin creates (or recreates) their actor with
-   `external_id = slack:<Slack user ID>`.
+4. Link each person to their existing actor, never a second one:
+   `weirkey actors update <id> --external-id slack:<Slack user ID>`.
 
 Every callback must carry a valid Slack signature less than five minutes old. Button clicks go
 through the same checks as the API: unknown Slack users, non-approvers and agents can't approve,

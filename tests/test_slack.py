@@ -422,3 +422,24 @@ def test_slack_calls_do_not_hold_database_locks(settings: Settings) -> None:
     finally:
         gen.close()
     assert len(probe.replies()) == 2 and len(probe.posts()) == 1
+
+
+def test_slack_link_on_existing_actor_keeps_segregation(sc: TestClient, fake: FakeSlack) -> None:
+    dev, lead = _actor(sc, "dev"), _actor(sc, "lead")
+    req = _submit(sc, dev["token"], _system(sc))
+    linked = sc.patch(f"/v1/actors/{dev['id']}", json={"external_id": "slack:UDEV"})
+    assert linked.status_code == 200, linked.text
+    assert (
+        sc.post(
+            "/v1/actors", json={"kind": "human", "name": "dev2", "external_id": "slack:UDEV"}
+        ).status_code
+        == 409
+    )
+    _click(sc, "UDEV", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+    assert "segregation of duties" in fake.replies()[0]["text"]
+
+    sc.patch(f"/v1/actors/{lead['id']}", json={"external_id": "slack:ULEAD", "disabled": True})
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+    assert "slack:ULEAD" in fake.replies()[1]["text"]
