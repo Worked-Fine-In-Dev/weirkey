@@ -67,9 +67,11 @@ from weirkey import Client, WeirkeyError, scope
 with Client() as wk:
     req = wk.request("restart the payments pods in staging", wait=True, timeout=600)
     if req["status"] == "approved":
-        kubeconfig = wk.credentials(req["id"])["kubeconfig"]   # issued once
+        kubeconfig = wk.credentials(req["id"])["kubeconfig"]  # issued once
     # or give the scope yourself:
-    wk.request(system=sys_id, scope=scope("kubernetes.scale", ["deployment/web"], params={"replicas": 3}))
+    wk.request(
+        system=sys_id, scope=scope("kubernetes.scale", ["deployment/web"], params={"replicas": 3})
+    )
 ```
 
 `wait=True` polls until the request leaves `pending_approval`; it returns `approved`,
