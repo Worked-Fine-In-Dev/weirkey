@@ -80,3 +80,48 @@ def test_events_beyond_head_are_detected(session: Session) -> None:
     session.commit()
     result = evidence.verify_chain(session)
     assert not result.valid
+
+
+def _forge(session: Session) -> None:
+    """Rewrite event 2 and recompute every later hash and the head, as a database writer could."""
+    events = session.query(EvidenceEvent).order_by(EvidenceEvent.seq).all()
+    events[1].payload = {"i": 999}
+    prev = events[0].hash
+    for e in events[1:]:
+        e.prev_hash = prev
+        e.hash = evidence.compute_hash(
+            seq=e.seq,
+            prev_hash=prev,
+            event_type=e.event_type,
+            request_id=e.request_id,
+            actor_id=e.actor_id,
+            payload=e.payload,
+            created_at=e.created_at,
+        )
+        prev = e.hash
+    session.execute(update(EvidenceChainHead).values(hash=prev))
+    session.commit()
+    session.expire_all()
+
+
+def test_keyed_chain_detects_recomputed_hashes(app) -> None:  # type: ignore[no-untyped-def]
+    from weirkey.db import make_session_factory
+
+    factory = make_session_factory(app.state.engine, evidence_key=b"k" * 32)
+    with factory() as s:
+        for i in range(3):
+            evidence.record(s, "evt", payload={"i": i})
+        s.commit()
+        assert evidence.verify_chain(s).keyed
+        _forge(s)
+        result = evidence.verify_chain(s)
+    assert not result.valid and result.first_invalid_seq == 2
+
+
+def test_unkeyed_chain_cannot_detect_recomputed_hashes(session: Session) -> None:
+    for i in range(3):
+        evidence.record(session, "evt", payload={"i": i})
+    session.commit()
+    _forge(session)
+    result = evidence.verify_chain(session)
+    assert result.valid and not result.keyed

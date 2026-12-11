@@ -46,8 +46,10 @@ def make_engine(url: str) -> Engine:
     return engine
 
 
-def make_session_factory(engine: Engine) -> sessionmaker[Session]:
-    return sessionmaker(bind=engine, expire_on_commit=False)
+def make_session_factory(
+    engine: Engine, evidence_key: bytes | None = None
+) -> sessionmaker[Session]:
+    return sessionmaker(bind=engine, expire_on_commit=False, info={"evidence_key": evidence_key})
 
 
 def session_scope(factory: sessionmaker[Session]) -> Iterator[Session]:

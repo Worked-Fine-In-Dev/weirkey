@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -18,11 +19,19 @@ def default_policy(settings: Settings) -> PolicyEngine:
         return OPAPolicy(settings.opa_url, settings.opa_decision_path, settings.opa_timeout_seconds)
     return RequireApprovalPolicy()
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(settings: Settings | None = None, policy: PolicyEngine | None = None) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
-    session_factory = make_session_factory(engine)
+    key = settings.evidence_key.get_secret_value().encode() if settings.evidence_key else None
+    if key is None:
+        logger.warning(
+            "WEIRKEY_EVIDENCE_KEY is not set: anyone who can write the database "
+            "can rewrite the evidence log undetected"
+        )
+    session_factory = make_session_factory(engine, evidence_key=key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

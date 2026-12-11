@@ -5,9 +5,9 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from weirkey.auth import actor_for_token
+from weirkey.auth import token_for
 from weirkey.config import Settings
-from weirkey.models import Actor
+from weirkey.models import Actor, ApiToken
 from weirkey.policy import PolicyEngine
 
 _bearer = HTTPBearer(auto_error=False)
@@ -33,18 +33,25 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 PolicyDep = Annotated[PolicyEngine, Depends(get_policy)]
 
 
-def current_actor(
+def current_token(
     session: SessionDep,
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> Actor:
-    actor = actor_for_token(session, creds.credentials) if creds else None
-    if actor is None:
+) -> ApiToken:
+    token = token_for(session, creds.credentials) if creds else None
+    if token is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "missing or invalid token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return actor
+    return token
+
+
+TokenDep = Annotated[ApiToken, Depends(current_token)]
+
+
+def current_actor(token: TokenDep) -> Actor:
+    return token.actor
 
 
 ActorDep = Annotated[Actor, Depends(current_actor)]
