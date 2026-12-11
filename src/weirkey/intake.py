@@ -47,15 +47,17 @@ DEFAULT_DURATION_SECONDS = 3600
 
 _UNIT_SECONDS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hr": 3600, "hour": 3600}
 _DURATION = re.compile(r"\bfor\s+(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?)\b")
-_RESOURCE = re.compile(r"\b([a-z0-9][a-z0-9-]*)\s+(?:pods?|deployment|service|app)\b")
-# Word edges that keep hyphenated names like audit-logs or team-app whole.
-_START, _END = r"(?<![a-z0-9-])", r"(?![a-z0-9-])"
-_KIND_FIRST_RESOURCE = re.compile(_START + r"(?:deployment|service|app)\s+([a-z0-9][a-z0-9-]*)\b")
-_EXPLICIT_RESOURCE = re.compile(r"\bdeployment/([a-z0-9][a-z0-9-]*)\b")
-_NAMESPACE = re.compile(r"\bnamespace\s+([a-z0-9][a-z0-9-]*)\b")
+# Identifier-aware word edges: names like audit-logs, internal_app or logs.backend stay whole.
+_START, _END = r"(?<![a-z0-9_./-])", r"(?![a-z0-9_-])"
+_ID = r"([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)"
+_NAME = _ID + _END
+_RESOURCE = re.compile(_START + _ID + r"\s+(?:pods?|deployment|service|app)" + _END)
+_KIND_FIRST_RESOURCE = re.compile(_START + r"(?:deployment|service|app)\s+" + _NAME)
+_EXPLICIT_RESOURCE = re.compile(_START + r"deployment/" + _NAME)
+_NAMESPACE = re.compile(_START + r"namespace\s+" + _NAME)
 _REPLICAS = re.compile(r"\bto\s+(\d+)\s*(?:replicas?|pods?)?\b")
 _VERB_OBJECT = re.compile(
-    r"\b(?:restart|bounce|reboot|scale|logs?\s+(?:for|of|from))\s+(?:the\s+)?([a-z0-9][a-z0-9-]*)\b"
+    _START + r"(?:restart|bounce|reboot|scale|logs?\s+(?:for|of|from))\s+(?:the\s+)?" + _NAME
 )
 _ACTION_VERBS = {
     "kubernetes.rollout_restart": _START + r"(?:restart|bounce|reboot)" + _END,
@@ -75,7 +77,7 @@ def _env(word: str) -> str:
 
 
 def _words(text: str) -> set[str]:
-    return {_env(w) for w in re.findall(r"[a-z0-9-]+", text)}
+    return {_env(w) for w in re.findall(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*", text)}
 
 
 class RuleBasedProposer:
@@ -129,7 +131,7 @@ class RuleBasedProposer:
         matches = [
             s
             for s in systems
-            if re.search(rf"(?<![a-z0-9-]){re.escape(s.name.lower())}(?![a-z0-9-])", text)
+            if re.search(_START + re.escape(s.name.lower()) + _END, text)
             or _env(s.environment.lower()) in words
         ]
         if len(matches) == 1:

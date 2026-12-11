@@ -329,3 +329,34 @@ def test_rules_keep_identifiers_whole(text: str, action: str, resource: str) -> 
         f"kubernetes.{action}",
         [f"deployment/{resource}"],
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "action", "resource", "namespace"),
+    [
+        (
+            "restart the tenant-namespace deployment in namespace web",
+            "rollout_restart",
+            "tenant-namespace",
+            "web",
+        ),
+        ("restart deployment/logs.backend", "rollout_restart", "logs.backend", None),
+        ("restart deployment/payments.", "rollout_restart", "payments", None),
+        ("restart the internal_app please, deployment/api", "rollout_restart", "api", None),
+    ],
+)
+def test_rules_respect_identifier_characters(
+    text: str, action: str, resource: str, namespace: str | None
+) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING])
+    assert isinstance(out, Proposal), out
+    assert out.scope.action == f"kubernetes.{action}"
+    assert out.scope.resources == [f"deployment/{resource}"]
+    assert out.scope.params.get("namespace") == namespace
+
+
+@pytest.mark.parametrize(
+    "text", ["show logs where restart_count is high", "restart the internal_app please"]
+)
+def test_rules_ignore_words_inside_identifiers(text: str) -> None:
+    assert isinstance(RuleBasedProposer().propose(text, [STAGING]), NoProposal)
