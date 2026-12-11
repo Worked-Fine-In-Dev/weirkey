@@ -360,3 +360,17 @@ def test_rules_respect_identifier_characters(
 )
 def test_rules_ignore_words_inside_identifiers(text: str) -> None:
     assert isinstance(RuleBasedProposer().propose(text, [STAGING]), NoProposal)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["restart deployment.apps/payments", "restart deploy/payments", "restart deployments/payments"],
+)
+def test_rules_read_qualified_deployment_references(text: str) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING])
+    assert isinstance(out, Proposal), out
+    assert out.scope.resources == ["deployment/payments"]
+
+
+def test_rules_leave_other_slash_references_unscoped() -> None:
+    assert isinstance(RuleBasedProposer().propose("restart statefulset/db", [STAGING]), NoProposal)

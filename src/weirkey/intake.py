@@ -48,12 +48,12 @@ DEFAULT_DURATION_SECONDS = 3600
 _UNIT_SECONDS = {"m": 60, "min": 60, "minute": 60, "h": 3600, "hr": 3600, "hour": 3600}
 _DURATION = re.compile(r"\bfor\s+(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?)\b")
 # Identifier-aware word edges: names like audit-logs, internal_app or logs.backend stay whole.
-_START, _END = r"(?<![a-z0-9_./-])", r"(?![a-z0-9_-])"
+_START, _END = r"(?<![a-z0-9_./-])", r"(?![a-z0-9_/-])"
 _ID = r"([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)"
 _NAME = _ID + _END
 _RESOURCE = re.compile(_START + _ID + r"\s+(?:pods?|deployment|service|app)" + _END)
 _KIND_FIRST_RESOURCE = re.compile(_START + r"(?:deployment|service|app)\s+" + _NAME)
-_EXPLICIT_RESOURCE = re.compile(_START + r"deployment/" + _NAME)
+_EXPLICIT_RESOURCE = re.compile(_START + r"(?:deployments?|deploy)(?:\.apps)?/" + _NAME)
 _NAMESPACE = re.compile(_START + r"namespace\s+" + _NAME)
 _REPLICAS = re.compile(r"\bto\s+(\d+)\s*(?:replicas?|pods?)?\b")
 _VERB_OBJECT = re.compile(
