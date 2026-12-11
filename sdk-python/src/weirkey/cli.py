@@ -247,7 +247,7 @@ def credentials(
 
 @app.command()
 def mcp() -> None:
-    """Run the MCP server on stdio so AI agents can request access (needs weirkey[mcp])."""
+    """Run the MCP server on stdio so AI agents can request access (needs weirkey\\[mcp])."""
     try:
         from weirkey.mcp_server import main as serve
     except ModuleNotFoundError as exc:
