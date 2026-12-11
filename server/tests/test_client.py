@@ -119,3 +119,18 @@ def test_redirect_is_an_error() -> None:
     with pytest.raises(WeirkeyError, match="redirected to https://wk.example") as err:
         Client(http=http).whoami()
     assert err.value.status_code == 301
+
+
+def test_execute_has_weirkey_make_the_change(connect, people, staging, app) -> None:  # type: ignore[no-untyped-def]
+    from tests.test_execution import FakeExecutor
+
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    dev, lead = connect(people["dev"]["token"]), connect(people["lead"]["token"])
+    req = dev.request(
+        system=staging["id"],
+        scope=scope("kubernetes.scale", ["deployment/web"], 600, {"replicas": 3}),
+    )
+    lead.approve(req["id"])
+    done = dev.execute(req["id"])
+    assert done["status"] == "completed"
+    assert done["execution"]["result"]["deployments"]

@@ -205,7 +205,7 @@ def cancel(request_id: str, as_json: JsonOpt = False) -> None:
 @app.command()
 def execute(request_id: str, as_json: JsonOpt = False) -> None:
     """Have Weirkey make your approved change (restart, scale) itself."""
-    _show(_call("POST", f"/v1/requests/{request_id}/execute"), as_json)
+    _show(_api(lambda c: c.execute(request_id)), as_json)
 
 
 @app.command()

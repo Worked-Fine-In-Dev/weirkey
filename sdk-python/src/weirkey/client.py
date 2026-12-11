@@ -185,6 +185,11 @@ class Client:
         result: Request = self._call("POST", f"/v1/requests/{request_id}/cancel")
         return result
 
+    def execute(self, request_id: str) -> Request:
+        """Have Weirkey make the approved change itself (restart, scale); no credentials."""
+        result: Request = self._call("POST", f"/v1/requests/{request_id}/execute")
+        return result
+
     def credentials(self, request_id: str) -> dict[str, Any]:
         """Collect the short-lived credential for an approved request. Works only once."""
         result: dict[str, Any] = self._call("POST", f"/v1/requests/{request_id}/credentials")
