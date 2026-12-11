@@ -238,8 +238,10 @@ Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sideca
 starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
 
 ```bash
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 helm install weirkey charts/weirkey -n weirkey --create-namespace \
-  --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=wk_dev_admin \
+  --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" \
+  --set secrets.WEIRKEY_EVIDENCE_KEY="$(openssl rand -hex 32)" \
   --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
 ```
 
@@ -247,7 +249,8 @@ The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
 `rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
 you trust the Weirkey pod as much as a cluster admin. Settings are in
-`charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`.
+`charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
+(the pod doesn't restart on Secret changes, so run `kubectl rollout restart` after editing it).
 The image isn't published yet: build it with `docker build -f server/Dockerfile .` and set
 `image.repository`/`image.tag`. `scripts/helm-smoke.sh` installs the chart on kind and walks a
 restart and a log request end to end (CI runs it).
