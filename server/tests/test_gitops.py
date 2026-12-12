@@ -200,6 +200,19 @@ def test_delete_removes_the_file_and_prunes_only_that_object(argo: FakeArgo) -> 
     assert "logs" not in argo.cluster.objects
 
 
+def test_a_delete_without_the_required_policy_is_refused_before_committing(
+    argo: FakeArgo,
+) -> None:
+    run(argo)
+    before, syncs = commits(argo.bare), len(argo.syncs)
+    ex, g = executor(argo), gitops_grant("aws.delete")
+    ex.explicit_annotations = {"example.com/delete-policy": "keep"}
+    with pytest.raises(ExecutorError, match="delete-policy annotation"):
+        ex.run(g, ex.plan(g))
+    assert commits(argo.bare) == before and len(argo.syncs) == syncs
+    assert "logs" in argo.cluster.objects
+
+
 def test_delete_of_something_that_never_existed(argo: FakeArgo) -> None:
     before = commits(argo.bare)
     out = run(argo, "aws.delete")["resources"][f"{BUCKETS}/logs"]

@@ -304,6 +304,8 @@ class ControllerExecutor:
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
         auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
         content, digest = None, None
+        # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
+        kept = not apply and current is not None and self._kept(current)
         if apply:
             self._check_apply(ref, current, plan)
             manifest = self._manifest(plan, group, version, kind, name, current)
@@ -347,7 +349,6 @@ class ControllerExecutor:
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
                 return {**result, **self._wait_ready(obj, found, deadline)}
             if not apply and found is None:
-                kept = current is not None and self._kept(current)
                 done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
                 return {**result, **done}
             failed = gitops.sync_failure(self._argocd.get(app), commit, resource)
