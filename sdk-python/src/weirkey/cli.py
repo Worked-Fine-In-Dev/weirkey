@@ -242,6 +242,8 @@ def run_gate(
     execute: bool,
 ) -> dict[str, Any]:
     """`weirkey gate` without printing the result; raises typer.Exit on errors it reported."""
+    if timeout < 0:
+        _fail("--timeout must be 0 or more")
     explicit = _explicit_scope(system, action, resource, duration, param)
     try:
         with make_client() as client:

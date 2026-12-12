@@ -41,9 +41,9 @@ def request_access(
         # swap it for every thread, mixing up tasks an orchestrator runs side by side.
         req = run_gate(
             request,
-            system=system,
-            justification=justification,
-            action=action,
+            system=system or None,
+            justification=justification or None,
+            action=action or None,
             resource=list(resources),
             duration=duration,
             param=[f"{k}={json.dumps(v)}" for k, v in (params or {}).items()],

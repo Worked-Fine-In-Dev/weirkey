@@ -216,3 +216,19 @@ def test_side_by_side_steps_each_get_their_own_result(  # type: ignore[no-untype
         shown = [f.result() for f in futures]
     assert {s["status"] for s in shown} == {"approved"}
     assert len({s["id"] for s in shown}) == 4
+
+
+def test_blank_scope_options_are_left_to_weirkey(  # type: ignore[no-untyped-def]
+    app, as_dev: None, staging: dict[str, Any], client: TestClient
+) -> None:
+    app.state.policy = FixedPolicy("allow")
+    shown = request_access("restart web", system="", action="", justification="")
+    assert shown["status"] == "approved"
+    req = client.get(f"/v1/requests/{shown['id']}").json()
+    assert req["justification"] is None
+
+
+def test_negative_timeout_is_refused(as_dev: None, client: TestClient) -> None:
+    with pytest.raises(AccessNotGranted, match="its error is above"):
+        request_access("scale web", timeout=-1)
+    assert client.get("/v1/requests").json() == []
