@@ -84,10 +84,16 @@ class FakeCodeBuild:
 
     def start_build(self, **kw: Any) -> dict[str, Any]:
         assert kw["projectName"] == "weirkey-infra" and kw["sourceVersion"] == "main"
-        assert set(kw) == {"projectName", "sourceVersion", "environmentVariablesOverride"}
+        assert set(kw) == {
+            "projectName",
+            "sourceVersion",
+            "environmentVariablesOverride",
+            "idempotencyToken",
+        }
         overrides = kw["environmentVariablesOverride"]
         assert {v["type"] for v in overrides} == {"PLAINTEXT"}
         variables = {v["name"]: v["value"] for v in overrides}
+        assert kw["idempotencyToken"] == variables["WEIRKEY_RUN_ID"]
         assert variables["WEIRKEY_WORKSPACE"] == "live/pay"
         self.calls.append("start")
         if self.error:
@@ -248,6 +254,7 @@ def test_the_example_buildspec() -> None:
     doc = yaml.safe_load((root / "examples/aws-codebuild/buildspec.yml").read_text())
     assert "variables" not in doc["env"], "a start-build override would replace them"
     assert list(doc["env"]["secrets-manager"]) == ["WEIRKEY_RUNNER_TOKEN"]
+    assert float(doc["phases"]["install"]["runtime-versions"]["python"]) >= 3.12
     (script,) = doc["phases"]["build"]["commands"]
     assert 'pip install -q "weirkey==RELEASE_VERSION"' in script, "pin a release"
     last = script.rstrip().splitlines()[-1]
