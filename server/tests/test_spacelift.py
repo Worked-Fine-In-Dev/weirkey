@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -61,6 +62,7 @@ class FakeSpacelift:
         self.targets: list[str] | None = None
         self.requests: list[httpx.Request] = []
         self.left = 0
+        self.run_type = ""
 
     def move(self, state: str) -> None:
         self.state = state
@@ -79,7 +81,8 @@ class FakeSpacelift:
             self.move(self.failed_plan)
             return
         changes = self.targeted if self.targets is not None else self.full
-        self.move("UNCONFIRMED" if changes else "FINISHED")
+        # A proposed run ends after planning; it is never confirmed.
+        self.move("UNCONFIRMED" if changes and self.run_type == "TRACKED" else "FINISHED")
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.requests.append(req)
@@ -114,7 +117,7 @@ class FakeSpacelift:
         if name:
             self.ops.append(name)
             if name == "runTrigger":
-                assert "TRACKED" in q
+                self.run_type = re.search(r"runType: (\w+)", q).group(1)  # type: ignore[union-attr]
                 self.move("QUEUED")
                 self.left = self.polls
             elif name == "runTargetedReplan":
@@ -175,6 +178,7 @@ def test_apply_confirms_the_checked_targeted_replan() -> None:
     }
     assert fake.targets == ["aws_instance.cache", "aws_instance.web"]
     assert fake.ops == ["runTrigger", "runTargetedReplan", "runConfirm"]
+    assert fake.run_type == "TRACKED"
 
 
 def test_waits_for_the_replan_not_the_first_plan() -> None:
@@ -215,11 +219,28 @@ def test_destroy_only_deletes() -> None:
         run(fake, grant(action="terraform.destroy"))
 
 
-def test_plan_action_records_and_discards() -> None:
-    fake = FakeSpacelift([("aws_instance.web", "DELETE")])
+def test_plan_action_uses_a_proposed_run() -> None:
+    fake = FakeSpacelift(full=[("aws_instance.web", "DELETE"), ("aws_instance.db", "CHANGE")])
     out = run(fake, grant(action="terraform.plan"))
-    assert out["applied"] is False and out["changes"][0]["actions"] == ["delete"]
-    assert fake.ops == ["runTrigger", "runTargetedReplan", "runDiscard"]
+    assert out == {
+        "run": "run-1",
+        "url": URL,
+        "applied": False,
+        "changes": [{"address": "aws_instance.web", "actions": ["delete"]}],
+        "other_changes": 1,
+    }
+    assert fake.run_type == "PROPOSED" and fake.ops == ["runTrigger"]
+
+
+def test_plan_action_works_on_autodeploy_stacks() -> None:
+    fake = FakeSpacelift(autodeploy=True)
+    assert run(fake, grant(action="terraform.plan"))["applied"] is False
+    assert fake.run_type == "PROPOSED" and fake.ops == ["runTrigger"]
+
+
+def test_failed_proposed_plan_fails_the_request() -> None:
+    with pytest.raises(ExecutorError, match="ended FAILED"):
+        run(FakeSpacelift(failed_plan="FAILED"), grant(action="terraform.plan"))
 
 
 def test_nothing_to_change_applies_nothing() -> None:
@@ -305,16 +326,3 @@ def test_refused_replan_discards_the_full_plan() -> None:
     with pytest.raises(ExecutorError, match="needs Business"):
         run(fake)
     assert fake.ops == ["runTrigger", "runTargetedReplan", "runDiscard"]
-
-
-def test_window_ending_while_checking_still_records_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = spacelift.check
-
-    def slow_check(*args: Any) -> None:
-        real(*args)
-        monkeypatch.setattr(spacelift, "utcnow", lambda: utcnow() + timedelta(days=1))
-
-    monkeypatch.setattr(spacelift, "check", slow_check)
-    fake = FakeSpacelift()
-    out = run(fake, grant(action="terraform.plan"))
-    assert out["changes"] and fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
