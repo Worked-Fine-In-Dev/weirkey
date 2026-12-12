@@ -323,7 +323,9 @@ workflows:
 `weirkey terraform plan` plans only the approved addresses and sends the planned actions (not
 their values) to Weirkey, which checks them. `weirkey terraform apply` applies that saved plan
 only if Weirkey accepted it, the window is still open, and the commit hasn't changed, then
-reports the outcome. Weirkey asks Atlantis to plan first and asks it to apply only after its
+reports the outcome. Like Atlantis's own steps, the step runs in the project's Terraform
+workspace, adds `env/<workspace>.tfvars` when it exists, and runs the Terraform or OpenTofu
+version Atlantis set for the project (set `WEIRKEY_TERRAFORM` to override). Weirkey asks Atlantis to plan first and asks it to apply only after its
 step accepted a plan, so a project on another workflow never applies. Only the branch in `ref`
 can claim a Weirkey run, so a pull request's plan can't take it over; plans and applies that
 Weirkey didn't start fail at the Weirkey step, so change these projects through Weirkey only.
