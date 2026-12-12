@@ -178,6 +178,9 @@ class RuleBasedProposer:
             return NoProposal(reason, self.model)
         if not addresses:
             return NoProposal("no Terraform resource address such as aws_instance.web", self.model)
+        if "[" in prose or "]" in prose:
+            # Part of an address went unread; an address found inside it was not what was meant.
+            return NoProposal("an instance key could not be read", self.model)
         from weirkey_server.terraform import WORKSPACE  # noqa: PLC0415 (a module-level import is circular)
 
         params = {}
