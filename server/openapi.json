@@ -281,6 +281,77 @@
         "title": "ActorWithToken",
         "type": "object"
       },
+      "ApplyStarted": {
+        "description": "The apply may start; report its outcome with `apply_token`.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "apply_token": {
+            "title": "Apply Token",
+            "type": "string"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "targets",
+          "state",
+          "changes",
+          "detail",
+          "expires_at",
+          "apply_token"
+        ],
+        "title": "ApplyStarted",
+        "type": "object"
+      },
       "ApprovalCreate": {
         "properties": {
           "comment": {
@@ -926,6 +997,18 @@
             ],
             "title": "Branch"
           },
+          "commit": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
           "head_repository": {
             "anyOf": [
               {
@@ -949,6 +1032,18 @@
               }
             ],
             "title": "Project"
+          },
+          "pull_num": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Num"
           },
           "repository": {
             "anyOf": [
@@ -1150,6 +1245,18 @@
       },
       "StepResult": {
         "properties": {
+          "apply_token": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Token"
+          },
           "commit": {
             "anyOf": [
               {
@@ -2367,7 +2474,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "$ref": "#/components/schemas/ApplyStarted"
                 }
               }
             },

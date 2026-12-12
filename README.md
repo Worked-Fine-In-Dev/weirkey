@@ -327,10 +327,19 @@ only if Weirkey accepted it, the window is still open, and the commit hasn't cha
 reports the outcome. Like Atlantis's own steps, the step runs in the project's Terraform
 workspace, adds `env/<workspace>.tfvars` when it exists, and runs the Terraform or OpenTofu
 version Atlantis set for the project (set `WEIRKEY_TERRAFORM` to override). Weirkey asks Atlantis to plan first and asks it to apply only after its
-step accepted a plan, so a project on another workflow never applies. Only the branch in `ref`
-can claim a Weirkey run, so a pull request's plan can't take it over; plans and applies that
-Weirkey didn't start fail at the Weirkey step, so change these projects through Weirkey only.
-One request runs per project at a time. Atlantis marks its API experimental.
+step accepted a plan, so a project on another workflow never applies. Only Atlantis's run for
+Weirkey's API call can claim a Weirkey run: the step sends `PULL_NUM`, and a pull request's
+plan (a positive number) can't take it over, even from the branch in `ref`; nor can a fork.
+Only the step that started an apply can report how it ended. Plans and applies that Weirkey
+didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
+request runs per project at a time. Atlantis marks its API experimental.
+
+The step keeps `WEIRKEY_RUNNER_TOKEN` out of the environment it gives Terraform, so providers,
+modules and `external` programs can't read it. The token is still shared by every Atlantis
+server and CI pipeline, so anyone who has it can claim an open run whose ID (or Atlantis
+project) they know and report a plan for it or fail it before its apply starts. Keep it out of
+any environment that untrusted code shares, such as Atlantis's own `init` step with
+`--checkout-strategy=merge`.
 
 ## Policy
 
