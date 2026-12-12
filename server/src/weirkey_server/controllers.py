@@ -95,6 +95,9 @@ class ControllerExecutor:
     keeps_on_delete: dict[str, set[str]] = {}
     # Annotation values that make the controller leave the cloud resource as it is on apply.
     skips_apply: dict[str, set[str]] = {}
+    # Set on every object unless the system's config sets them, so the controller's cluster-wide
+    # defaults can't make the evidence wrong. Deletes refuse objects without them.
+    explicit_annotations: dict[str, str] = {}
 
     def __init__(
         self,
@@ -136,6 +139,8 @@ class ControllerExecutor:
             isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
         ):
             raise InvalidInputError("config.annotations must map strings to strings")
+        defaults = sorted(set(self.explicit_annotations) - set(annotations))
+        annotations = {**self.explicit_annotations, **annotations}
         wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
         if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
             raise InvalidInputError("config.wait_seconds must be a whole number >= 0")
@@ -149,6 +154,8 @@ class ControllerExecutor:
             "annotations": annotations,
             "wait_seconds": wait,
         }
+        if defaults:
+            plan["default_annotations"] = defaults
         if verb == "apply":
             spec = params.get("spec")
             # An empty spec is allowed: CRD defaults can fill in every field.
@@ -171,7 +178,15 @@ class ControllerExecutor:
         remaining = (grant.expires_at - utcnow()).total_seconds()
         deadline = time.monotonic() + max(0.0, min(float(plan["wait_seconds"]), remaining))
         done: dict[str, Any] = {}
-        for ref in plan["resources"]:
+        for i, ref in enumerate(plan["resources"]):
+            if grant.cancelled():
+                # Leaves a partial change, recorded exactly; the rest was never started.
+                return {
+                    "namespace": ns,
+                    "resources": done,
+                    "cancelled": True,
+                    "not_started": plan["resources"][i:],
+                }
             try:
                 plural, group, name = parse_resource(ref, self.group_suffix, self.example)
                 version, kind = self._discover(apis, objects, group, plural)
@@ -183,12 +198,18 @@ class ControllerExecutor:
                     )
                 if plan["action"].endswith(".apply"):
                     found = ((current or {}).get("metadata") or {}).get("annotations") or {}
-                    effective = {**found, **plan["annotations"]}
-                    if any(effective.get(k) in v for k, v in self.skips_apply.items()):
+                    # An object someone set to be skipped stays skipped: Weirkey won't undo it.
+                    if any(
+                        a.get(k) in v
+                        for a in (found, plan["annotations"])
+                        for k, v in self.skips_apply.items()
+                    ):
                         raise ExecutorError(
                             f"{ref} is annotated so the {self.kind} controller won't apply its "
                             "spec; refusing to report a change that won't happen"
                         )
+                    # A default the admin didn't configure never replaces a value someone set.
+                    kept = {k: found[k] for k in plan.get("default_annotations", ()) if k in found}
                     body: dict[str, Any] = {
                         "apiVersion": f"{group}/{version}",
                         "kind": kind,
@@ -196,7 +217,7 @@ class ControllerExecutor:
                             "name": name,
                             "namespace": ns,
                             "labels": MANAGED_BY,
-                            "annotations": plan["annotations"],
+                            "annotations": {**plan["annotations"], **kept},
                         },
                         "spec": plan["spec"],
                     }
@@ -275,6 +296,13 @@ class ControllerExecutor:
             return {"deleted": True, "already_gone": True}
         meta = current["metadata"]
         annotations = meta.get("annotations") or {}
+        missing = sorted(set(self.explicit_annotations) - set(annotations))
+        if missing:
+            name = meta.get("name", "the object")
+            raise ExecutorError(
+                f"{name} has no {', '.join(missing)} annotation, so Weirkey can't tell whether "
+                f"the {self.kind} controller will delete the cloud resource; set it and ask again"
+            )
         kept = any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
         # Only the object that was checked is deleted, never a replacement.
         obj.delete(meta["uid"])
@@ -365,6 +393,8 @@ class AsoExecutor(ControllerExecutor):
     example = "resourcegroups.resources.azure.com/payments"
     keeps_on_delete = {"serviceoperator.azure.com/reconcile-policy": {"detach-on-delete", "skip"}}
     skips_apply = {"serviceoperator.azure.com/reconcile-policy": {"skip"}}
+    # ASO can be configured to keep Azure resources by default; never rely on that setting.
+    explicit_annotations = {"serviceoperator.azure.com/reconcile-policy": "manage"}
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.

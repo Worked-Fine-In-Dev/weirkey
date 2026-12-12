@@ -249,7 +249,10 @@ resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition 
 request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
 approval window), the request still completes, recording `"ready": false`. If something else
 changes the spec before it's ready, it records `superseded_by_generation` instead. A delete of
-an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`.
+an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`. Cancelling
+a request while it deletes several objects stops it before the next one: the evidence records
+which were deleted (`resources`) and which were left (`not_started`). A delete already sent to
+Kubernetes isn't undone.
 
 Each system's `config`:
 
@@ -280,8 +283,12 @@ Config, ownership, `wait_seconds` and RBAC work as for `ack`, e.g.
 `"kinds": ["resourcegroups.resources.azure.com"]`. A `Ready` condition with severity `Error`
 fails the request with ASO's message; `Warning` means ASO is still retrying, so Weirkey keeps
 waiting. Requests can't set annotations, since ASO reads them for credentials and the reconcile
-policy. A delete with reconcile policy `detach-on-delete` or `skip` records
-`"cloud_resource_kept": true`.
+policy. Weirkey sets `serviceoperator.azure.com/reconcile-policy: manage` on every new object, so
+ASO's cluster-wide default reconcile policy can't make "deleted" in the evidence untrue. To keep
+Azure resources when their object is deleted, set the annotation to `detach-on-delete` in the
+system's `config.annotations`; deletes then record `"cloud_resource_kept": true`. Updates keep
+a policy someone set on an existing object, unless `config.annotations` sets one. Weirkey never
+applies to an object annotated `skip`, and refuses to delete one without a reconcile policy.
 
 ## Google Cloud resources through Kubernetes (Config Connector)
 
