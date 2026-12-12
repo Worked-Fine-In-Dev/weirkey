@@ -29,6 +29,7 @@ def upgrade() -> None:
         sa.Column("ref", sa.String(length=255), nullable=True),
         sa.Column("workspace", sa.String(length=200), nullable=True),
         sa.Column("commit", sa.String(length=64), nullable=True),
+        sa.Column("apply_token_hash", sa.String(length=64), nullable=True),
         sa.Column("changes", sa.JSON(), nullable=True),
         sa.Column("detail", sa.Text(), nullable=True),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
