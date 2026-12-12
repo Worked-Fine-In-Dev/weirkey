@@ -38,6 +38,7 @@ BranchOpt = Annotated[
             "HEAD_BRANCH_NAME",
             "GITHUB_REF_NAME",
             "CI_COMMIT_REF_NAME",
+            "BITBUCKET_BRANCH",
             "BUILD_SOURCEBRANCH",
             "BRANCH_NAME",
         ],
@@ -47,7 +48,14 @@ CommitOpt = Annotated[
     str | None,
     typer.Option(
         "--commit",
-        envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION", "GIT_COMMIT"],
+        envvar=[
+            "HEAD_COMMIT",
+            "GITHUB_SHA",
+            "CI_COMMIT_SHA",
+            "BITBUCKET_COMMIT",
+            "BUILD_SOURCEVERSION",
+            "GIT_COMMIT",
+        ],
     ),
 ]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
