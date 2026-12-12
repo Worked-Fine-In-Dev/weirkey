@@ -114,7 +114,7 @@ class FakeTekton:
             "weirkey-x7k2p",
             {"spec": {"status": "Cancelled"}},
         )
-        assert kw["_content_type"] == "application/merge-patch+json"
+        assert set(kw) == {"_request_timeout"}, "kubernetes<36 rejects other keywords"
         self.calls.append("cancel")
         return {}
 

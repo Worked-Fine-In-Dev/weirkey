@@ -152,8 +152,9 @@ class Tekton(CiRunner):
                     ns,
                     "pipelineruns",
                     pipeline["id"],
+                    # A merge patch: the client's default for custom objects. Clients before 36
+                    # don't accept _content_type.
                     {"spec": {"status": "Cancelled"}},
-                    _content_type="application/merge-patch+json",
                     _request_timeout=TIMEOUT,
                 ),
             )
