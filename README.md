@@ -190,6 +190,73 @@ errors are handled as LlamaIndex handles any tool error. `get_credentials` retur
 kubeconfig's path. Async agents run each call in a worker thread, so a long wait doesn't block
 the event loop.
 
+## Managed agent platforms
+
+**Amazon Bedrock Agents.** Weirkey runs as an action group in your Lambda function, with handler
+`weirkey.bedrock_agents.lambda_handler` and no extra dependencies. Example:
+[examples/bedrock-agents](examples/bedrock-agents/deploy.py).
+
+```python
+from weirkey.bedrock_agents import function_schema
+
+bedrock_agent.create_agent_action_group(
+    agentId=...,
+    agentVersion="DRAFT",
+    actionGroupName="weirkey",
+    actionGroupExecutor={"lambda": function_arn},
+    functionSchema=function_schema(),
+)
+```
+
+- Install `weirkey[aws]` in the function and set `WEIRKEY_TOKEN_SECRET` to the Secrets Manager
+  ARN of an agent token; the function's role needs `secretsmanager:GetSecretValue` on it.
+- Let only your agent invoke the function: add a resource policy for `bedrock.amazonaws.com`
+  with the agent's ARN as `SourceArn`.
+- Set the function's timeout to 15 minutes, so a wait of up to 600 seconds finishes.
+- `get_credentials` isn't offered, since the kubeconfig would stay inside Lambda. Weirkey API
+  errors go back to the model with `REPROMPT`.
+
+**Azure AI Foundry Agent Service.** `pip install 'weirkey[azure-ai-foundry]'`. Foundry prompt
+agents call function tools in your app, which runs them and sends back the results. Example:
+[examples/azure-ai-foundry](examples/azure-ai-foundry/agent.py).
+
+```python
+from weirkey.azure_ai_foundry import (
+    WEIRKEY_INSTRUCTIONS,
+    call_weirkey_tools,
+    weirkey_function_tools,
+)
+
+agent = project.agents.create_version(
+    agent_name="ops",
+    definition=PromptAgentDefinition(
+        model=..., instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_function_tools()
+    ),
+)
+response = openai.responses.create(input=..., conversation=conversation.id)
+while outputs := call_weirkey_tools(response.output):
+    response = openai.responses.create(input=outputs, conversation=conversation.id)
+```
+
+Calls to your other functions are left for you. `get_credentials` writes the kubeconfig on the
+machine running your app and returns only its path. For Foundry hosted agents built with
+Microsoft Agent Framework, use the [Agent Framework tools](#microsoft-agent-framework-tools).
+
+**Vertex AI Agent Engine.** Deploy an ADK agent with the [Google ADK tools](#google-adk-tools).
+Agent Engine reads the agent token from Secret Manager into `WEIRKEY_TOKEN`, using the agent's
+service account, which needs `roles/secretmanager.secretAccessor` on the secret. Leave out
+`get_credentials`, since the kubeconfig would stay inside Agent Engine. Example:
+[examples/vertex-agent-engine](examples/vertex-agent-engine/deploy.py).
+
+```python
+agent_engines.create(
+    agent_engines.AdkApp(agent=agent),
+    requirements=["weirkey[google-adk]", "google-cloud-aiplatform[agent_engines,adk]"],
+    env_vars={"WEIRKEY_API_URL": ..., "WEIRKEY_TOKEN": SecretRef(secret=..., version="latest")},
+    service_account=...,
+)
+```
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default

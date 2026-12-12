@@ -32,6 +32,7 @@ openai-agents = ["openai-agents>=0.27,<1"]
 agent-framework = ["agent-framework-core>=1.27,<2"]
 google-adk = ["google-adk>=2.16,<3"]
 llama-index = ["llama-index-core>=0.14.25,<0.15"]
+azure-ai-foundry = ["azure-ai-projects>=2.12,<3"]
 
 [project.scripts]
 weirkey = "weirkey.cli:main"
