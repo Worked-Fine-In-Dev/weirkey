@@ -298,6 +298,12 @@ def test_the_action_and_example_workflow() -> None:
     step = action["runs"]["steps"][-1]
     assert "weirkey terraform run" in step["run"] and "${{" not in step["run"]
     assert step["env"]["WEIRKEY_RUN_ID"] == "${{ inputs.run }}"
+    # It holds the runner token: install only locked, hashed wheels and build nothing.
+    assert "uvx" not in step["run"] and "pip install" not in step["run"]
+    sync = next(line for line in step["run"].splitlines() if "uv sync" in line)
+    for flag in ["--frozen", "--no-build", "--no-install-project", "--package weirkey"]:
+        assert flag in sync, flag
+    assert "--no-sync" in step["run"] and "python -P -m weirkey" in step["run"]
     assert (ROOT / "sdk-python/pyproject.toml").exists()
     flow = yaml.safe_load((ROOT / "examples/github-actions/weirkey.yml").read_text())
     assert set(flow[True]["workflow_dispatch"]["inputs"]) == {"weirkey_run", "workspace"}
