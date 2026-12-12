@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     kubeconfig: str | None = None
     hcp_terraform_token: SecretStr | None = None
     hcp_terraform_address: str = "https://app.terraform.io"
+    spacelift_endpoint: str | None = None
+    spacelift_api_key_id: str | None = None
+    spacelift_api_key_secret: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
     gitops_author_name: str = "Weirkey"

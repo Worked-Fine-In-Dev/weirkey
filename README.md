@@ -338,6 +338,26 @@ Enterprise, also set `WEIRKEY_HCP_TERRAFORM_ADDRESS` to its URL. The workspace's
 still apply: Weirkey creates runs with auto-apply off, and a run held by a failed policy check
 is discarded rather than overridden.
 
+### Spacelift
+
+```json
+{"runner": "spacelift", "workspace": "payments-staging", "workspaces": ["payments-staging", "payments-qa"]}
+```
+
+`workspace` is a stack ID. Set `WEIRKEY_SPACELIFT_ENDPOINT` (for example
+`https://acme.app.spacelift.io`), `WEIRKEY_SPACELIFT_API_KEY_ID` and
+`WEIRKEY_SPACELIFT_API_KEY_SECRET` to a secret-based API key with write access to those stacks.
+
+Spacelift can't start a targeted run, so Weirkey starts a tracked run, waits for its plan, then
+replans it with only the approved addresses. Targeted replans need Spacelift's Business plan
+or above. Stacks must have autodeploy off, or Spacelift would apply the full plan before
+Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` starts a proposed run
+instead, which can't be applied and never triggers dependent stacks. It plans the whole stack,
+so Weirkey records only the approved addresses' changes and a count of the others. Spacelift has no targeted destroy either: on Spacelift,
+`terraform.destroy` applies the deletion of resources already removed from the stack's code,
+and fails if the targeted plan does anything else. A run that an approval policy keeps from
+being confirmed is discarded.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -660,6 +680,9 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_HCP_TERRAFORM_TOKEN`     | unset (HCP Terraform runs refused) |
 | `WEIRKEY_HCP_TERRAFORM_ADDRESS`   | `https://app.terraform.io` |
+| `WEIRKEY_SPACELIFT_ENDPOINT`      | unset (Spacelift runs refused) |
+| `WEIRKEY_SPACELIFT_API_KEY_ID`    | unset                    |
+| `WEIRKEY_SPACELIFT_API_KEY_SECRET`| unset                    |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
 | `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
