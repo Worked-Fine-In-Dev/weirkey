@@ -960,7 +960,7 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             r"can't set network.subnetworkRefs\[0\]:",
         ),
         ({"parent": {"folderRef": {"external": "folders/1"}}}, "can't set parent.folderRef:"),
-        ({"x": {"external": "organizations/2"}}, "can't set x:"),
+        ({"x": {"sourceRef": {"external": "organizations/2"}}}, "can't set x.sourceRef:"),
         ({"resourceRef": {"kind": "Project", "external": 1}}, "can't set resourceRef:"),
         ({"resourceID": "acme-prod-data"}, "can't set resourceID"),
     ],
@@ -987,6 +987,14 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
         ),
         ({"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}}, {}),
         ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "labels": {"external": "organizations/2", "namespace": "prod", "folderRef": "x"},
+                "nodeConfig": {"labels": {"external": "projects/acme-prod", "kind": "Folder"}},
+            },
+            {},
+        ),
     ],
 )
 def test_kcc_plan_allows_refs_within_the_project(

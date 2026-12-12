@@ -546,7 +546,9 @@ class KccExecutor(ControllerExecutor):
 def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -> list[str]:
     """Where a spec points outside the system's project, namespace or into a folder or org.
 
-    `ref` is the field holding `node` when that is a reference (`resourceRef`, `networkRefs`).
+    `ref` is the field holding `node` when that is a reference: Config Connector names every
+    reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
+    labels, are free-form, so their keys mean nothing.
     """
     found: list[str] = []
     if isinstance(node, list):
@@ -555,12 +557,11 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
         return found
     if not isinstance(node, dict):
         return found
-    is_ref = ref is not None or isinstance(node.get("external"), str)
-    if is_ref and _kcc_ref_escapes(node, ref or "", project, ns):
-        return [path or "spec"]
+    if ref is not None and _kcc_ref_escapes(node, ref, project, ns):
+        return [path]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
-        if k in KCC_SCOPE_FIELDS:
+        if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
             found.append(here)
         else:
             found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)

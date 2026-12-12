@@ -315,7 +315,7 @@ Config, ownership, `wait_seconds` and RBAC work as for `ack`. Each system covers
 project, set with the `cnrm.cloud.google.com/project-id` annotation in its `annotations`;
 Weirkey refuses systems without one. Requests can't name another project, folder or
 organization anywhere in the spec: `folderRef` and `organizationRef` are refused at any depth,
-as is any reference (`*Ref`, `*Refs`, or anything with an `external`) whose `external` names
+as is any reference (a `...Ref` or `...Refs` field) whose `external` names
 another project, a folder or an organization, or whose `namespace` is another namespace, and
 so are folder or organization annotations in the system's config. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
