@@ -827,9 +827,15 @@ least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack later, set `external_id` on
-that actor instead of creating another. A token never approves a request whose requester
-issued it, even after rotation: whoever minted a token could also have rotated it. So an
-admin's own request needs an approver whose token another admin issued, or a Slack approval.
+that actor instead of creating another. Whoever minted a token, or last set an actor's
+`external_id`, can act as that actor, even after rotation. So a request can't be approved by
+the admin who issued the token or linked the login it was submitted or scoped with, nor with
+a token or sign-in that the requester (or the agent's owner) issued or linked. An admin's
+own request needs an approver whose token or link another admin set up. Links made before
+Weirkey recorded who set them, and requests submitted before then, count as set up by any
+admin: an admin's request can't be approved through such a link, and such a request needs a
+non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
+current `external_id` (`PATCH /v1/actors/{id}`).
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls

@@ -59,6 +59,8 @@ class Actor(Base):
     kind: Mapped[ActorKind] = mapped_column(_enum(ActorKind))
     name: Mapped[str] = mapped_column(String(200))
     external_id: Mapped[str | None] = mapped_column(String(500), unique=True)
+    # The admin who last set external_id: they control which Slack/OIDC/Backstage login acts as it.
+    external_id_set_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_approver: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -104,6 +106,8 @@ class AccessRequest(Base):
     system_id: Mapped[str | None] = mapped_column(ForeignKey("systems.id"))
     scope: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus), index=True)
+    # Who minted the tokens (or linked the sign-ins) used to submit and scope it.
+    credential_controller_ids: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # What the executor created for this request (never the secret), so it can be revoked.
     execution: Mapped[dict[str, Any] | None] = mapped_column(JSON)
