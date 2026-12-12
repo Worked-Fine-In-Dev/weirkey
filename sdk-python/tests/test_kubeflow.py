@@ -4,9 +4,11 @@ an older Kubernetes client than the server, so CI runs it in its own environment
 from importlib.metadata import version
 from pathlib import Path
 
+import pytest
 import yaml
 from kfp import compiler, dsl, kubernetes
 
+from weirkey import kubeflow
 from weirkey.kubeflow import request_access
 
 
@@ -50,3 +52,17 @@ def test_compiles(tmp_path: Path) -> None:
     secret = platform["platforms"]["kubernetes"]["deploymentSpec"]["executors"]
     env = secret["exec-request-access"]["secretAsEnv"][0]
     assert env["secretName"] == "weirkey"
+
+
+def test_local_runner_task_is_returned_as_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kfp.dsl.pipeline_task import TaskState
+
+    class Ran:
+        state = TaskState.FINAL
+
+        def set_caching_options(self, enable_caching: bool) -> None:
+            raise AssertionError("KFP refuses this on a task that already ran")
+
+    task = Ran()
+    monkeypatch.setattr(kubeflow, "_component", lambda *a, **k: task)
+    assert kubeflow.request_access(text="x") is task

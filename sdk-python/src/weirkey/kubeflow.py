@@ -28,6 +28,7 @@ from importlib.metadata import version
 from typing import Any
 
 from kfp import dsl
+from kfp.dsl.pipeline_task import TaskState
 
 from weirkey._kubeflow_step import request_access as _request_access
 
@@ -44,5 +45,6 @@ _component = dsl.component(
 def request_access(*args: Any, **kwargs: Any) -> Any:
     # A cached step would reuse an earlier run's request instead of asking again.
     task = _component(*args, **kwargs)
-    task.set_caching_options(False)
+    if task.state != TaskState.FINAL:  # KFP's local runner has already run it
+        task.set_caching_options(False)
     return task
