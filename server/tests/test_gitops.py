@@ -61,7 +61,14 @@ class FakeArgo:
         self.cluster, self.bare = cluster, bare
         self.app: dict[str, Any] = {
             "metadata": {"name": "cloud"},
-            "spec": {"source": {"repoURL": URL, "path": "clusters/prod", "targetRevision": "main"}},
+            "spec": {
+                "source": {
+                    "repoURL": URL,
+                    "path": "clusters/prod",
+                    "targetRevision": "main",
+                    "directory": {"recurse": True},
+                }
+            },
             "status": {},
         }
         self.syncs: list[dict[str, Any]] = []
@@ -81,7 +88,8 @@ class FakeArgo:
             self.busy -= 1
             return httpx.Response(400, json={"message": "another operation is already in progress"})
         self.syncs.append(body)
-        rev = body.get("revision") or git(self.bare, "rev-parse", "main")
+        rev = body.get("revision") or (body.get("revisions") or [None])[0]
+        rev = rev or git(self.bare, "rev-parse", "main")
         if self.fail:
             res = {**body["resources"][0], "status": "SyncFailed", "message": self.fail}
             self.app["status"]["operationState"] = {
@@ -241,10 +249,66 @@ def test_multi_source_apps_and_url_spelling(argo: FakeArgo) -> None:
     argo.app["spec"] = {
         "sources": [
             {"repoURL": "https://charts.example.com", "chart": "x"},
-            {"repoURL": "https://GIT.example.com/acme/gitops/", "path": "."},
+            {
+                "repoURL": "https://GIT.example.com/acme/gitops/",
+                "path": ".",
+                "directory": {"recurse": True},
+            },
         ]
     }
-    assert run(argo)["resources"][f"{BUCKETS}/logs"]["ready"] is True
+    out = run(argo)["resources"][f"{BUCKETS}/logs"]
+    assert out["ready"] is True
+    sync = argo.syncs[0]
+    assert sync["sourcePositions"] == [2] and sync["revisions"] == [out["commit"]]
+    assert "revision" not in sync
+
+
+def test_a_multi_source_failure_is_found_in_revisions(argo: FakeArgo) -> None:
+    argo.app["spec"] = {"sources": [{"repoURL": URL, "path": ".", "directory": {"recurse": True}}]}
+    argo.fail = "denied"
+    with pytest.raises(ExecutorError, match="denied"):
+        run(argo)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"repoURL": URL, "path": "clusters/prod"},
+        {"repoURL": URL, "path": "clusters/prod", "directory": {"recurse": False}},
+        {"repoURL": URL, "path": "clusters/prod", "kustomize": {}},
+        {"repoURL": URL, "path": "clusters/prod", "helm": {}, "directory": {"recurse": True}},
+    ],
+)
+def test_an_app_that_would_not_read_weirkeys_files_is_refused(
+    argo: FakeArgo, source: dict[str, Any]
+) -> None:
+    argo.app["spec"]["source"] = source
+    before = commits(argo.bare)
+    with pytest.raises(ExecutorError, match=r"directory.recurse: true"):
+        run(argo)
+    assert commits(argo.bare) == before
+
+
+@pytest.mark.parametrize(
+    ("automated", "revision"),
+    [({}, False), ({"enabled": True}, False), ({"enabled": False}, True), (None, True)],
+)
+def test_auto_sync_detection(argo: FakeArgo, automated: Any, revision: bool) -> None:
+    argo.app["spec"]["syncPolicy"] = {"automated": automated}
+    run(argo)
+    assert ("revision" in argo.syncs[0]) is revision
+
+
+def test_a_stale_live_object_is_not_taken_for_the_new_spec(argo: FakeArgo) -> None:
+    run(argo)
+    # The new spec drops a field, so the old live object still holds every approved field.
+    ex = executor(argo)
+    g = gitops_grant(wait=0)
+    plan = ex.plan(g)
+    plan["spec"] = {"name": SPEC["name"]}
+    argo.applies = False
+    out = ex.run(g, plan)["resources"][f"{BUCKETS}/logs"]
+    assert out["ready"] is False
 
 
 def test_a_failed_sync_fails_the_request_with_argos_message(argo: FakeArgo) -> None:

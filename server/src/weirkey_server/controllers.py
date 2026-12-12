@@ -13,6 +13,7 @@ instead and Argo CD applies it; see `gitops`. Annotations, which select regions,
 adoption of existing cloud resources, come only from the system's config, never from a request.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -67,6 +68,15 @@ def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool
     """
     seen = cond.get("observedGeneration", (obj.get("status") or {}).get("observedGeneration"))
     return not isinstance(seen, int) or seen >= generation
+
+
+SPEC_DIGEST = "weirkey.dev/spec-sha256"
+
+
+def _applied(found: dict[str, Any], digest: str | None) -> bool:
+    """Whether the live object was applied from the committed spec with this digest."""
+    annotations = found.get("metadata", {}).get("annotations") or {}
+    return digest is not None and annotations.get(SPEC_DIGEST) == digest
 
 
 def _within(approved: Any, actual: Any) -> bool:
@@ -263,11 +273,17 @@ class ControllerExecutor:
         path = f"{cfg['path']}/{ns}/{obj.plural}.{group}/{name}.json"
         apply = plan["action"].endswith(".apply")
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
-        auto = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
-        content = None
+        auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
+        content, digest = None, None
         if apply:
             self._check_apply(ref, current, plan)
             manifest = self._manifest(plan, group, version, kind, name)
+            # Marks the live object as applied from this spec, so a stale one isn't taken for it.
+            digest = hashlib.sha256(json.dumps(plan["spec"], sort_keys=True).encode()).hexdigest()
+            manifest["metadata"]["annotations"] = {
+                **(manifest["metadata"]["annotations"] or {}),
+                SPEC_DIGEST: digest,
+            }
             content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         verb = "apply" if apply else "delete"
         commit, existed = self._git.change(
@@ -287,9 +303,10 @@ class ControllerExecutor:
         synced = False
         while True:
             if not synced:
-                synced = self._argocd.sync(app, resource, None if auto else commit, not apply)
+                revision = None if auto else commit
+                synced = self._argocd.sync(app, resource, revision, not apply, position)
             found = obj.get()
-            if apply and found is not None and _within(plan["spec"], found.get("spec")):
+            if apply and found is not None and _applied(found, digest):
                 if not _ours(found):
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
                 return {**result, **self._wait_ready(obj, found, deadline)}
