@@ -113,6 +113,18 @@ def test_execute_must_complete(app, step, staging: dict[str, Any]) -> None:  # t
     assert "not completed" in code
 
 
+def test_scope_without_an_action_is_refused(step, client: TestClient) -> None:  # type: ignore[no-untyped-def]
+    code, _ = step(text="scale web", resources="deployment/web", execute="true")
+    assert code and client.get("/v1/requests").json() == []
+
+
+def test_text_may_start_with_a_dash(app, step, staging: dict[str, Any], client: TestClient) -> None:  # type: ignore[no-untyped-def]
+    app.state.policy = FixedPolicy("allow")
+    code, out = step(**scale(staging, text="- scale web\n- for training"))
+    assert code == 0
+    assert client.get(f"/v1/requests/{out['request-id']}").json()["raw_text"].startswith("- scale")
+
+
 def test_params_must_be_an_object(step, staging: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
     code, _ = step(**scale(staging, params="[1]"))
     assert code == "params must be a JSON object"

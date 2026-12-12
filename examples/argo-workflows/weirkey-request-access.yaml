@@ -80,20 +80,23 @@ spec:
           if not isinstance(params, dict):
               sys.exit("params must be a JSON object")
           execute = (env("WK_EXECUTE") or "").lower() == "true"
-          args = ["gate", env("WK_TEXT", ""), "--json", "--timeout", env("WK_TIMEOUT") or "3600"]
+          args = ["gate", "--json", "--timeout", env("WK_TIMEOUT") or "3600"]
           if env("WK_SYSTEM"):
               args += ["--system", env("WK_SYSTEM")]
           if env("WK_JUSTIFICATION"):
               args += ["--justification", env("WK_JUSTIFICATION")]
           if env("WK_ACTION"):
               args += ["--action", env("WK_ACTION"), "--duration", env("WK_DURATION") or "3600"]
-              for r in (env("WK_RESOURCES") or "").splitlines():
-                  if r.strip():
-                      args += ["--resource", r.strip()]
-              for k, v in params.items():
-                  args += ["--param", f"{k}={json.dumps(v)}"]
+          # Passed even without an action, so gate rejects them instead of dropping them.
+          for r in (env("WK_RESOURCES") or "").splitlines():
+              if r.strip():
+                  args += ["--resource", r.strip()]
+          for k, v in params.items():
+              args += ["--param", f"{k}={json.dumps(v)}"]
           if execute:
               args.append("--execute")
+          # `--` so request text starting with a dash is never read as an option.
+          args += ["--", env("WK_TEXT", "")]
 
           # gate cancels the request on SIGTERM, which Argo sends when the workflow is stopped.
           out = io.StringIO()
