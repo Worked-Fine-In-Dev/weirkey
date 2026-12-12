@@ -201,7 +201,11 @@ class Client:
 
     def execute(self, request_id: str) -> Request:
         """Have Weirkey make the approved change itself (restart, scale); no credentials."""
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/execute")
+        # The reply comes once the change is made, which can take minutes (a cloud resource).
+        t = self._http.timeout
+        wait = httpx.Timeout(connect=t.connect, read=None, write=t.write, pool=t.pool)
+        path = f"/v1/requests/{request_id}/execute"
+        result: Request = self._call("POST", path, extensions={"timeout": wait.as_dict()})
         return result
 
     def credentials(self, request_id: str) -> dict[str, Any]:

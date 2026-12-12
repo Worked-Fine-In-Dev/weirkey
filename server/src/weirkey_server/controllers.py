@@ -79,6 +79,8 @@ class ControllerExecutor:
     prefix: str  # actions are <prefix>.apply and <prefix>.delete
     group_suffix: str  # API groups the controller serves end with this
     ready_conditions: tuple[str, ...] = ("Ready",)
+    # Annotation values that make the controller keep the cloud resource when the object goes.
+    keeps_on_delete: dict[str, set[str]] = {}
 
     def __init__(
         self,
@@ -165,7 +167,7 @@ class ControllerExecutor:
                         f"{ref} exists and was not created by Weirkey; refusing to change it"
                     )
                 if plan["action"].endswith(".apply"):
-                    body = {
+                    body: dict[str, Any] = {
                         "apiVersion": f"{group}/{version}",
                         "kind": kind,
                         "metadata": {
@@ -176,9 +178,13 @@ class ControllerExecutor:
                         },
                         "spec": plan["spec"],
                     }
+                    if current is not None:
+                        # Fails if the object changed since it was checked, so a replacement
+                        # Weirkey didn't create is never written.
+                        body["metadata"]["resourceVersion"] = current["metadata"]["resourceVersion"]
                     done[ref] = self._wait_ready(obj, obj.apply(body), deadline)
                 else:
-                    done[ref] = self._delete(obj, current is not None, deadline)
+                    done[ref] = self._delete(obj, current, deadline)
             except Exception as exc:
                 what = f"; already changed: {', '.join(done)}" if done else ""
                 if isinstance(exc, ExecutorError):
@@ -220,6 +226,10 @@ class ControllerExecutor:
                     reason = failed.get("message") or failed.get("reason") or failed["type"]
                     raise ExecutorError(f"the {self.kind} controller could not apply it: {reason}")
                 ready = [conds[t] for t in self.ready_conditions if t in conds]
+                newer = current["metadata"]["generation"]
+                if newer != generation:
+                    # Something changed the spec again; its outcome isn't this request's.
+                    return {**result, "superseded_by_generation": newer}
                 if any(
                     c.get("status") == "True" and _current(current, c, generation) for c in ready
                 ):
@@ -231,16 +241,23 @@ class ControllerExecutor:
             self._sleep(POLL_SECONDS)
             current = obj.get()
 
-    def _delete(self, obj: "_Object", exists: bool, deadline: float) -> dict[str, Any]:
-        if not exists:
+    def _delete(
+        self, obj: "_Object", current: dict[str, Any] | None, deadline: float
+    ) -> dict[str, Any]:
+        if current is None:
             return {"deleted": True, "already_gone": True}
-        obj.delete()
+        meta = current["metadata"]
+        annotations = meta.get("annotations") or {}
+        kept = any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
+        # Only the object that was checked is deleted, never a replacement.
+        obj.delete(meta["uid"])
         # Finalizers keep the object until the controller has deleted the cloud resource.
         while obj.get() is not None:
             if time.monotonic() >= deadline:
                 return {"deleted": False}
             self._sleep(POLL_SECONDS)
-        return {"deleted": True}
+        # With a retain policy the controller lets the object go and leaves the cloud resource.
+        return {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
 
 
 def _ours(obj: dict[str, Any]) -> bool:
@@ -285,9 +302,12 @@ class _Object:
         applied: dict[str, Any] = json.loads(resp.data)
         return applied
 
-    def delete(self) -> None:
+    def delete(self, uid: str) -> None:
+        options = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid))
         try:
-            self._api.delete_namespaced_custom_object(*self._args, _request_timeout=TIMEOUT)
+            self._api.delete_namespaced_custom_object(
+                *self._args, body=options, _request_timeout=TIMEOUT
+            )
         except ApiException as exc:
             if exc.status != 404:
                 raise
@@ -301,6 +321,7 @@ class AckExecutor(ControllerExecutor):
     group_suffix = ".services.k8s.aws"
     # Older ACK runtimes report only ACK.ResourceSynced; newer ones add Ready, which means the same.
     ready_conditions = ("Ready", "ACK.ResourceSynced")
+    keeps_on_delete = {"services.k8s.aws/deletion-policy": {"retain"}}
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         terminal = conditions.get("ACK.Terminal")

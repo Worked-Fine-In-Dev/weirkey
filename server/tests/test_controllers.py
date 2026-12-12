@@ -20,6 +20,7 @@ from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
 
 BUCKETS = "buckets.s3.services.k8s.aws"
+MINE = {"labels": {"app.kubernetes.io/managed-by": "weirkey"}}
 SPEC = {"name": "acme-logs", "tagging": {"tagSet": [{"key": "team", "value": "payments"}]}}
 
 
@@ -189,14 +190,24 @@ class FakeCluster:
         assert kw["_content_type"] == "application/apply-patch+yaml"
         assert kw["_preload_content"] is False
         self.applied.append(body)
-        obj = self.objects.setdefault(name, {"metadata": {"generation": 0}, "status": {}})
-        obj["metadata"] = {**body["metadata"], "generation": obj["metadata"]["generation"] + 1}
+        obj = self.objects.setdefault(
+            name, {"metadata": {"generation": 0, "uid": f"uid-{name}"}, "status": {}}
+        )
+        old = obj["metadata"]
+        rv = body["metadata"].get("resourceVersion")
+        if rv is not None and rv != old.get("resourceVersion"):
+            raise ApiException(status=409, reason="Conflict")
+        gen = old["generation"] + 1
+        obj["metadata"] = {**body["metadata"], "generation": gen, "uid": old["uid"]}
+        obj["metadata"]["resourceVersion"] = str(gen)
         obj["spec"] = body["spec"]
         return SimpleNamespace(data=json.dumps(obj).encode())
 
     def delete_namespaced_custom_object(
-        self, group: str, version: str, ns: str, plural: str, name: str, **_: Any
+        self, group: str, version: str, ns: str, plural: str, name: str, **kw: Any
     ) -> Any:
+        if kw["body"].preconditions.uid != self.objects[name]["metadata"]["uid"]:
+            raise ApiException(status=409, reason="Conflict")
         if self.finalize:
             del self.objects[name]
 
@@ -257,11 +268,46 @@ def test_older_ack_runtimes_report_resource_synced(fake: FakeCluster) -> None:
 
 def test_a_condition_about_an_earlier_spec_is_not_ready(fake: FakeCluster) -> None:
     fake.objects["logs"] = {
-        "metadata": {"generation": 1, "labels": {"app.kubernetes.io/managed-by": "weirkey"}},
+        "metadata": {**MINE, "generation": 1, "uid": "u1", "resourceVersion": "1"},
         "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]},
     }
     out = run(grant(system_config={"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}))
     assert out["resources"][f"{BUCKETS}/logs"] == {"generation": 2, "ready": False}
+
+
+def test_updates_and_deletes_only_touch_the_object_that_was_checked(
+    fake: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch = fake.get_namespaced_custom_object
+
+    def replaced_after_check(*args: Any, **kw: Any) -> Any:
+        found = fetch(*args, **kw)
+        fake.objects["logs"] = {"metadata": {"generation": 1, "uid": "theirs"}}
+        fake.objects["logs"]["metadata"]["resourceVersion"] = "9"
+        return found
+
+    for g in (grant(), grant(action="aws.delete", params={})):
+        fake.objects["logs"] = {"metadata": {**MINE, "generation": 1, "uid": "u1"}}
+        fake.objects["logs"]["metadata"]["resourceVersion"] = "1"
+        monkeypatch.setattr(fake, "get_namespaced_custom_object", replaced_after_check)
+        with pytest.raises(ExecutorError, match="409"):
+            run(g)
+        assert fake.objects["logs"]["metadata"]["uid"] == "theirs"
+        monkeypatch.setattr(fake, "get_namespaced_custom_object", fetch)
+
+
+def test_a_later_change_supersedes_the_request(fake: FakeCluster) -> None:
+    def someone_else_applies(obj: dict[str, Any]) -> None:
+        obj["metadata"]["generation"] = 2
+        ready(obj)
+
+    fake.react = someone_else_applies
+    out = run(grant())
+    assert out["resources"][f"{BUCKETS}/logs"] == {
+        "generation": 1,
+        "ready": False,
+        "superseded_by_generation": 2,
+    }
 
 
 def test_terminal_error_fails_the_request(fake: FakeCluster) -> None:
@@ -291,7 +337,7 @@ def test_objects_weirkey_did_not_create_are_left_alone(fake: FakeCluster) -> Non
 
 
 def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
-    fake.objects["logs"] = {"metadata": {"labels": {"app.kubernetes.io/managed-by": "weirkey"}}}
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
     g = grant(action="aws.delete", resources=[f"{BUCKETS}/logs", f"{BUCKETS}/gone"], params={})
     assert run(g)["resources"] == {
         f"{BUCKETS}/gone": {"deleted": True, "already_gone": True},
@@ -300,9 +346,16 @@ def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
     assert fake.objects == {}
 
 
+def test_delete_says_when_ack_keeps_the_aws_resource(fake: FakeCluster) -> None:
+    retain = {"services.k8s.aws/deletion-policy": "retain"}
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1", "annotations": retain}}
+    out = run(grant(action="aws.delete", params={}))
+    assert out["resources"] == {f"{BUCKETS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
 def test_delete_still_finalizing_when_the_wait_ends(fake: FakeCluster) -> None:
     fake.finalize = False
-    fake.objects["logs"] = {"metadata": {"labels": {"app.kubernetes.io/managed-by": "weirkey"}}}
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
     cfg = {"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}
     out = run(grant(action="aws.delete", params={}, system_config=cfg))
     assert out["resources"] == {f"{BUCKETS}/logs": {"deleted": False}}
