@@ -34,6 +34,7 @@ class FakeExecutor:
         return {"executor": "fake", "name": f"weirkey-{grant.request_id}"}
 
     def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        self.grant = grant
         if self.during_run:
             self.during_run()
         if self.fail_run:
@@ -367,6 +368,20 @@ def test_change_made_after_cancel_is_still_recorded(client, fake, approved) -> N
     r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
     assert r.json()["status"] == "cancelled"
     assert "action.executed" in [e["event_type"] for e in _events(client, rid)]
+
+
+def test_executor_sees_a_cancel_made_while_it_runs(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
+    rid, dev, _ = approved("kubernetes.scale")
+    seen: list[bool] = []
+
+    def cancel() -> None:
+        seen.append(fake.grant.cancelled())
+        client.post(f"/v1/requests/{rid}/cancel", headers=auth(dev["token"]))
+        seen.append(fake.grant.cancelled())
+
+    fake.during_run = cancel
+    client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+    assert seen == [False, True]
 
 
 def test_interrupted_run_is_not_marked_completed(client, fake, approved, app, session) -> None:  # type: ignore[no-untyped-def]

@@ -247,7 +247,10 @@ Approvers see the whole spec, and policy can check it via `input.request.scope.p
 Weirkey only changes objects it created (labelled `app.kubernetes.io/managed-by: weirkey`), so
 resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition fails the
 request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
-approval window), the request still completes, recording `"ready": false`.
+approval window), the request still completes, recording `"ready": false`. Cancelling a
+request while it deletes several objects stops it before the next one: the evidence records
+which were deleted (`resources`) and which were left (`not_started`). A delete already sent
+to Kubernetes isn't undone.
 
 Each system's `config`:
 
