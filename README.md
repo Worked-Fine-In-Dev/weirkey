@@ -269,6 +269,14 @@ The published image doesn't include Terraform. Build one on top of it that adds 
 `terraform` or `tofu` binary and your configurations, and set `WEIRKEY_TERRAFORM_ROOT` (and
 `WEIRKEY_TERRAFORM_BIN=tofu` for OpenTofu). With Helm, set both under `config`.
 
+Weirkey never writes into the configuration: `init` runs with `-lockfile=readonly` and keeps
+its `.terraform` data in a temporary directory, so configurations baked into a read-only image
+work (the Helm chart's root filesystem is read-only). Commit `.terraform.lock.hcl` to pin
+providers, and use a remote backend for state, since local `terraform.tfstate` needs a writable
+directory. Providers are downloaded on each run unless you set `TF_PLUGIN_CACHE_DIR` to a
+writable path. Only one run per `working_dir` happens at a time; a second one fails at once
+instead of waiting.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.

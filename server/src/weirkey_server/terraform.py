@@ -10,6 +10,7 @@ kind of change the action doesn't allow (terraform.apply never deletes or replac
 terraform.destroy only deletes). Only then does it apply that exact saved plan.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -73,17 +74,25 @@ def in_scope(address: str, approved: list[str]) -> bool:
 
 def run_command(args: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:
     """Run Terraform; on timeout interrupt it first so it can release the state lock."""
+    # Its own process group, so the interrupt and the kill also reach provisioners and other
+    # programs Terraform started, as Ctrl-C in a terminal would.
     with subprocess.Popen(  # noqa: S603 - fixed binary, no shell, validated arguments
-        args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        args,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
     ) as proc:
         try:
             out, err = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.send_signal(signal.SIGINT)
+            _signal_group(proc, signal.SIGINT)
             try:
                 proc.communicate(timeout=STOP_SECONDS)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _signal_group(proc, signal.SIGKILL)
                 proc.communicate()
             raise ExecutorError(
                 f"terraform {args[1]} did not finish before the window ended"
@@ -92,6 +101,11 @@ def run_command(args: list[str], cwd: Path, env: dict[str, str], timeout: float)
         detail = (err or out).strip()[-MAX_ERROR:]
         raise ExecutorError(f"terraform {args[1]} failed: {detail}")
     return out
+
+
+def _signal_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, sig)
 
 
 class TerraformExecutor:
@@ -139,18 +153,35 @@ class TerraformExecutor:
         cwd = Path(plan["working_dir"])
         if not cwd.is_dir():
             raise ExecutorError(f"working directory {cwd} does not exist")
-        with self._lock(cwd), tempfile.TemporaryDirectory(prefix="weirkey-tf-") as tmp:
+        # A run waiting for the directory could start after its request was cancelled, so a
+        # busy directory fails the run instead.
+        lock = self._lock(cwd)
+        if not lock.acquire(blocking=False):
+            raise ExecutorError(f"another Terraform run is using {cwd}; try again when it ends")
+        try:
+            return self._run(grant, plan, cwd)
+        finally:
+            lock.release()
+
+    def _run(self, grant: Grant, plan: dict[str, Any], cwd: Path) -> dict[str, Any]:
+        with tempfile.TemporaryDirectory(prefix="weirkey-tf-") as tmp:
             planfile = str(Path(tmp) / "plan")
             # Providers and external programs in the configuration see this environment, so
             # Weirkey's own secrets (evidence key, tokens, database URL) are left out.
             env = {k: v for k, v in os.environ.items() if not k.startswith("WEIRKEY_")}
-            env |= {"TF_IN_AUTOMATION": "1", "TF_INPUT": "0", "TF_WORKSPACE": plan["workspace"]}
+            env |= {
+                "TF_IN_AUTOMATION": "1",
+                "TF_INPUT": "0",
+                "TF_WORKSPACE": plan["workspace"],
+                # init writes here, not into the configuration, which may be read-only.
+                "TF_DATA_DIR": str(Path(tmp) / "data"),
+            }
 
             def tf(*args: str) -> str:
                 timeout = _seconds_left(grant.expires_at)
                 return self._runner([self._binary, *args], cwd, env, timeout)
 
-            tf("init", "-input=false", "-no-color")
+            tf("init", "-input=false", "-no-color", "-lockfile=readonly")
             destroy = ["-destroy"] if plan["action"] == "terraform.destroy" else []
             targets = [f"-target={t}" for t in plan["targets"]]
             tf(
@@ -170,7 +201,7 @@ class TerraformExecutor:
         return {"workspace": plan["workspace"], "changes": changes, "applied": applied}
 
     def _lock(self, cwd: Path) -> threading.Lock:
-        # One run per working directory at a time: init and plan share its .terraform folder.
+        # One run per working directory at a time: runs share its local state, if any.
         with self._locks_guard:
             return self._locks.setdefault(str(cwd), threading.Lock())
 

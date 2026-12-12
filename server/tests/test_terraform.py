@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import time
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth
+from weirkey_server import terraform
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
@@ -258,6 +260,49 @@ def test_slow_command_is_interrupted(tmp_path: Path) -> None:
     script.chmod(0o755)
     with pytest.raises(ExecutorError, match="did not finish"):
         run_command([str(script), "apply"], tmp_path, dict(os.environ), 0.5)
+
+
+def test_interrupt_reaches_programs_terraform_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(terraform, "STOP_SECONDS", 0.5)
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "fake-tf"
+    # A background child of a non-interactive shell ignores SIGINT, like a stubborn provisioner.
+    script.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nwait\n")
+    script.chmod(0o755)
+    with pytest.raises(ExecutorError, match="did not finish"):
+        run_command([str(script), "apply"], tmp_path, dict(os.environ), 0.5)
+    child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail("the provisioner outlived the run")
+
+
+def test_busy_working_dir_fails_instead_of_waiting(root: Path) -> None:
+    fake = FakeTerraform([("aws_instance.web", ["update"])])
+    tf = executor(root, fake)
+    g = grant()
+    p = tf.plan(g)
+    with tf._lock(Path(p["working_dir"])), pytest.raises(ExecutorError, match="another"):
+        tf.run(g, p)
+    assert fake.calls == []
+    tf.run(g, p)
+    assert fake.commands() == ["init", "plan", "show", "apply"]
+
+
+def test_init_leaves_the_configuration_alone(root: Path) -> None:
+    fake = FakeTerraform()
+    tf = executor(root, fake)
+    g = grant()
+    tf.run(g, tf.plan(g))
+    assert "-lockfile=readonly" in fake.calls[0]
+    assert not Path(fake.env["TF_DATA_DIR"]).is_relative_to(root)
 
 
 def test_execute_through_the_api(client: TestClient, app, make_actor, root: Path) -> None:  # type: ignore[no-untyped-def]
