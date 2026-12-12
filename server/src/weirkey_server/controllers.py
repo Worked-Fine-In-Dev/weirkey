@@ -520,6 +520,47 @@ class AsoExecutor(ControllerExecutor):
     # ASO can be configured to keep Azure resources by default; never rely on that setting.
     explicit_annotations = {"serviceoperator.azure.com/reconcile-policy": "manage"}
 
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """ASO manages, and on delete removes, whatever Azure resource a spec points at, and
+        takes over one that already exists. So a spec may only point at what the approver sees:
+        its owner is an object in the request's namespace, its Azure name is the object's name,
+        and any other ARM ID lies in a scope the system's admin allows."""
+        plan = super().plan(grant)
+        spec = plan.get("spec")
+        if spec is None:
+            return plan
+        cfg = grant.system_config
+        if "azureName" in spec and cfg.get("allow_azure_name") is not True:
+            raise InvalidInputError(
+                f"spec can't set azureName on {grant.system_name}: the Azure name is the "
+                "object's name, so approvers see it; set config.allow_azure_name to allow it"
+            )
+        owner = spec.get("owner")
+        if owner is not None and (
+            not isinstance(owner, dict)
+            or "armId" in owner
+            or not isinstance(owner.get("name"), str)
+            or not NAME.match(owner["name"])
+        ):
+            raise InvalidInputError(
+                'spec.owner must be {"name": ...}, an object in the request\'s namespace; '
+                "an armId could point outside the system"
+            )
+        scopes = cfg.get("arm_scopes") or []
+        if not isinstance(scopes, list) or not all(
+            isinstance(s, str) and s.lower().startswith("/subscriptions/") for s in scopes
+        ):
+            raise InvalidInputError(
+                "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
+            )
+        for path, arm_id in _arm_ids(spec, "spec"):
+            if not any(_arm_within(arm_id, s) for s in scopes):
+                raise InvalidInputError(
+                    f"{path} {arm_id!r} is outside the ARM scopes {grant.system_name} allows "
+                    "(config.arm_scopes)"
+                )
+        return plan
+
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
         ready = conditions.get("Ready")
@@ -528,9 +569,32 @@ class AsoExecutor(ControllerExecutor):
         return None
 
 
+def _arm_ids(node: Any, path: str) -> list[tuple[str, Any]]:
+    """Every `armId` in a spec, with where it is."""
+    found: list[tuple[str, Any]] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            found += [(f"{path}.{k}", v)] if k == "armId" else _arm_ids(v, f"{path}.{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _arm_ids(v, f"{path}[{i}]")
+    return found
+
+
+def _arm_within(arm_id: Any, scope: str) -> bool:
+    """Whether an ARM ID is the scope or lies under it; ARM IDs are case-insensitive."""
+    if not isinstance(arm_id, str):
+        return False
+    parts = arm_id.lower().strip("/").split("/")
+    want = scope.lower().strip("/").split("/")
+    return "" not in parts and "." not in parts and ".." not in parts and parts[: len(want)] == want
+
+
 KCC_PROJECT = "cnrm.cloud.google.com/project-id"
 KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
-KCC_SCOPE_FIELDS = ("projectRef", "folderRef", "organizationRef")
+KCC_SCOPE_FIELDS = ("folderRef", "organizationRef")
+KCC_SCOPE_KINDS = ("Folder", "Organization")
+KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/]*)")
 
 
 class KccExecutor(ControllerExecutor):
@@ -563,15 +627,17 @@ class KccExecutor(ControllerExecutor):
                 f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
             )
         spec = plan.get("spec") or {}
-        # Some resources take their project only from projectRef, so this project's is allowed.
-        own = [{"external": project}, {"external": f"projects/{project}"}]
-        named = [
-            f for f in KCC_SCOPE_FIELDS if f in spec and not (f == "projectRef" and spec[f] in own)
-        ]
+        named = _kcc_escapes(spec, "", project, plan["namespace"], ref=None)
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
                 f"only in project {project}"
+            )
+        if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
+            # Names the cloud resource apart from the object, so a create could adopt any of them.
+            raise InvalidInputError(
+                f"spec can't set resourceID on {grant.system_name}: the cloud name is the "
+                "object's name, so approvers see it; set config.allow_resource_id to allow it"
             )
         return plan
 
@@ -584,3 +650,48 @@ class KccExecutor(ControllerExecutor):
         ):
             return ready
         return None
+
+
+def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -> list[str]:
+    """Where a spec points outside the system's project, namespace or into a folder or org.
+
+    `ref` is the field holding `node` when that is a reference (`resourceRef`, `networkRefs`).
+    """
+    found: list[str] = []
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _kcc_escapes(v, f"{path}[{i}]", project, ns, ref)
+        return found
+    if not isinstance(node, dict):
+        return found
+    is_ref = ref is not None or isinstance(node.get("external"), str)
+    if is_ref and _kcc_ref_escapes(node, ref or "", project, ns):
+        return [path or "spec"]
+    for k, v in node.items():
+        here = f"{path}.{k}" if path else k
+        if k in KCC_SCOPE_FIELDS:
+            found.append(here)
+        else:
+            found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
+    return found
+
+
+def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> bool:
+    if ref.get("namespace", ns) != ns or ref.get("kind") in KCC_SCOPE_KINDS:
+        return True
+    names_project = field == "projectRef" or ref.get("kind") == "Project"
+    external = ref.get("external")
+    if external is None:
+        # A Project object in the namespace could stand for any project.
+        return names_project
+    if not isinstance(external, str):
+        return True
+    scopes = KCC_SCOPE_SEGMENT.findall(external)
+    if any(kind != "projects" or name != project for kind, name in scopes):
+        return True
+    if names_project:
+        # Some resources take their project only from projectRef, so this project's is allowed.
+        return external not in (project, f"projects/{project}")
+    # IAM grants on a resource named only by its global name (a bucket, say) could reach any
+    # project, so they must name an object in the namespace, created in this project.
+    return field == "resourceRef" and not scopes
