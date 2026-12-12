@@ -7,13 +7,15 @@ if ! printf '%s' "${WEIRKEY_RUN_ID:-}" | grep -Eqx '[0-9a-f-]{36}' ||
    printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
   echo "invalid WEIRKEY_RUN_ID or WEIRKEY_WORKSPACE"; exit 1
 fi
-# This step gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
-# Replace RELEASE_VERSION with a release that has `weirkey terraform run` before use.
+# This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed wheels in the
+# weirkey-requirements.txt you commit (see the README), so no new release runs here.
 # Agents keep their files between builds; the saved plan can hold secret values.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export PLANFILE="$tmp/weirkey.tfplan"
-python3 -m venv "$tmp/venv" && "$tmp/venv/bin/pip" install -q "weirkey==RELEASE_VERSION"
+python3 -m venv "$tmp/venv"
+"$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps \
+  -r weirkey-requirements.txt
 cd "$WEIRKEY_WORKSPACE"
 terraform init -input=false
 # Set on the command, not as a parameter: a custom build can't send the token elsewhere.

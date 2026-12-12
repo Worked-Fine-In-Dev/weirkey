@@ -574,8 +574,8 @@ could use them.
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
 build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, and set
-`RELEASE_VERSION` and `WEIRKEY_API_URL` in `weirkey.sh`. Give the VCS root a branch
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
 specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
 `WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
 and `WEIRKEY_RUNNER_TOKEN`.
