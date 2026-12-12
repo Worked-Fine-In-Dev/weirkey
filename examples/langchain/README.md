@@ -28,6 +28,15 @@ tools = weirkey_tools(include=["request_access", "check_request", "cancel_reques
 tools = weirkey_tools(lambda: Client(url, token))  # your own client
 ```
 
+In a hand-built LangGraph graph, put the tools in a `ToolNode`:
+
+```python
+from langgraph.prebuilt import ToolNode, tools_condition
+
+graph.add_node("tools", ToolNode(weirkey_tools()))
+graph.add_conditional_edges("model", tools_condition)
+```
+
 API errors, such as a denied request or a credential already collected, come back to the model
 as the tool result instead of stopping the agent. `get_credentials` writes the kubeconfig to a
 mode-600 file under `~/.weirkey/credentials` and returns only its path, so the token never
