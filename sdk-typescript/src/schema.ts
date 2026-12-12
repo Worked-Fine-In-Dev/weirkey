@@ -614,6 +614,11 @@ export interface components {
             commit?: string | null;
             /** Resource Changes */
             resource_changes?: components["schemas"]["PlannedResource"][];
+            /**
+             * Url
+             * @description The pipeline job's URL.
+             */
+            url?: string | null;
         };
         /** PlanVerdict */
         PlanVerdict: {
@@ -740,6 +745,8 @@ export interface components {
         /**
          * RunClaim
          * @description Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.
+         *
+         *     Either way the step's branch must be the one Weirkey ran the pipeline on.
          */
         RunClaim: {
             /** Branch */

@@ -192,7 +192,8 @@ class RuleBasedProposer:
         params = {}
         if workspace:
             part = "bare" if workspace.group("bare") is not None else "quoted"
-            name = text[workspace.start(part) : workspace.end(part)].rstrip(".")
+            raw = text[workspace.start(part) : workspace.end(part)]
+            name = raw if raw == "." else raw.rstrip(".")
             if not WORKSPACE.match(name):
                 return NoProposal(f"invalid workspace {name!r}", self.model)
             params["workspace"] = name

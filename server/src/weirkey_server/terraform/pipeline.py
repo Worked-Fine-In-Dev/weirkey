@@ -14,6 +14,9 @@ so one pipeline project serves one request at a time.
 import hashlib
 import hmac
 import secrets
+import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -41,8 +44,15 @@ def snapshot(run: TerraformRun) -> dict[str, Any]:
 class Runs:
     """Weirkey's side of the runs: open one for a request, read it, close it."""
 
-    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        poll: float = 5.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._factory = session_factory
+        self._poll = poll
+        self._sleep = sleep
 
     def open(self, grant: Grant, plan: dict[str, Any], runner: str, key: str, ref: str) -> str:
         with self._factory() as s:
@@ -78,6 +88,17 @@ class Runs:
     def get(self, run_id: str) -> dict[str, Any]:
         with self._factory() as s:
             return snapshot(_locked(s, run_id))
+
+    def wait(
+        self, run_id: str, until: datetime, done: Callable[[dict[str, Any]], bool]
+    ) -> dict[str, Any]:
+        """Poll the run until `done` says so or `until` passes; returns its last state."""
+        while True:
+            run = self.get(run_id)
+            left = (until - utcnow()).total_seconds()
+            if done(run) or left <= 0:
+                return run
+            self._sleep(min(self._poll, left))
 
     def close(self, run_id: str) -> dict[str, Any]:
         """Stop waiting: a run that hasn't started applying can no longer apply."""
@@ -117,13 +138,16 @@ def claim(
         # Only Atlantis runs are found by project; a CI run needs its ID and directory.
         key = lock_key(runner, repository, project)
         run = session.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
-        # Only the branch Weirkey asked for: a pull request's plan can't take over the run,
-        # nor can a fork's branch of the same name.
+        # A fork's branch of the same name can't take over the run either, nor can a pull
+        # request's plan: only Atlantis's run for Weirkey's API call.
         fork = head_repository is not None and head_repository.lower() != repository.lower()
-        if run is not None and (run.ref != branch or fork or not _api_run(run, pull_num, commit)):
+        if run is not None and (fork or not _api_run(run, pull_num, commit)):
             run = None
     else:
         raise NotFoundError("name the run, or the runner, repository and project")
+    # Only the branch Weirkey asked for: a pull request's pipeline can't take over the run.
+    if run is not None and run.ref != branch:
+        run = None
     if run is None or run.state not in OPEN:
         raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
     return run
@@ -171,7 +195,11 @@ def _record(session: Session, run: TerraformRun, event: str, **payload: Any) -> 
 
 
 def submit_plan(
-    session: Session, run_id: str, commit: str | None, plan_json: dict[str, Any]
+    session: Session,
+    run_id: str,
+    commit: str | None,
+    plan_json: dict[str, Any],
+    url: str | None = None,
 ) -> tuple[TerraformRun, bool]:
     """Check a plan; returns the run and whether the step may apply it."""
     run = _locked(session, run_id)
@@ -187,11 +215,11 @@ def submit_plan(
             raise ExecutorError("the window ended before the plan was ready; nothing was applied")
     except ExecutorError as exc:
         run.state, run.detail, run.lock_key = "refused", exc.detail, None
-        _record(session, run, "refused", changes=found, detail=exc.detail)
+        _record(session, run, "refused", changes=found, detail=exc.detail, url=url)
         session.commit()
         return run, False
     run.state = "planned"
-    _record(session, run, "planned", changes=found)
+    _record(session, run, "planned", changes=found, url=url)
     session.commit()
     return run, run.action != "terraform.plan"
 

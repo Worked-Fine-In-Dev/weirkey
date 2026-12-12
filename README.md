@@ -406,6 +406,28 @@ project) they know and report a plan for it or fail it before its apply starts. 
 any environment that untrusted code shares, such as Atlantis's own `init` step with
 `--checkout-strategy=merge`.
 
+### GitHub Actions
+
+```json
+{"runner": "github-actions", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`workspace` is the directory of the Terraform configuration in the repository. Set
+`WEIRKEY_GITHUB_ACTIONS_TOKEN` to a token that can dispatch and cancel workflow runs in that
+repository (a fine-grained token or GitHub App with Actions write access), and
+`WEIRKEY_RUNNER_TOKEN`. `WEIRKEY_GITHUB_API_URL` points at GitHub Enterprise Server.
+
+Weirkey dispatches the workflow in `config.workflow` (default `weirkey.yml`) on `ref` with the
+inputs `weirkey_run` and `workspace`. The workflow runs `terraform init`, then the
+`actions/terraform` step, which plans only the approved addresses, has Weirkey check the plan,
+and applies it only if Weirkey accepts it. Start from
+[`examples/github-actions/weirkey.yml`](examples/github-actions/weirkey.yml). Put
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials in a GitHub environment whose deployment
+branches are limited to `ref`: the step reports its branch, but only the environment stops a
+workflow on another branch from using the token. A pipeline that hasn't reported a plan
+within the window, or hasn't started its apply, is cancelled. One request runs per directory
+at a time.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -733,6 +755,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SPACELIFT_API_KEY_SECRET`| unset                    |
 | `WEIRKEY_ATLANTIS_URL`            | unset (Atlantis runs refused) |
 | `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
+| `WEIRKEY_GITHUB_ACTIONS_TOKEN`    | unset (GitHub Actions runs refused) |
+| `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

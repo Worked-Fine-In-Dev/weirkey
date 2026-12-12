@@ -28,6 +28,8 @@ secrets:
   WEIRKEY_SPACELIFT_API_KEY_SECRET: ""
   # Atlantis's API secret, and the token Weirkey's step in Atlantis or CI uses to report plans.
   WEIRKEY_ATLANTIS_TOKEN: ""
+  # Dispatches and cancels the Weirkey workflow in the configured GitHub repositories.
+  WEIRKEY_GITHUB_ACTIONS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.
