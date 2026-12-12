@@ -82,13 +82,9 @@ _TF_ADDRESS = re.compile(
     # taken in part: aws_instance.web[x] must not become aws_instance.web.
     r"(?![\w\[-]|\.[\w*])"
 )
-# Workspace names are case-sensitive and may contain underscores, so read them from the
-# original text.
-# Atlantis project names may hold "/" and "."; a sentence's final "." is not part of the name.
-_TF_WORKSPACE = re.compile(
-    r"(?i)(?<![\w./-])workspace\s+([A-Za-z0-9_](?:[A-Za-z0-9_/-]|\.(?=[A-Za-z0-9_/-])){0,89})"
-    r"(?![\w/-]|\.\w)"
-)
+# Workspace names are case-sensitive, so read them from the original text: the whole word after
+# "workspace", checked once a sentence's final "." is dropped.
+_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([^\s,;:!?()\"'`]+)")
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
@@ -163,9 +159,10 @@ class RuleBasedProposer:
 
     def _terraform(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
-        addresses = list(dict.fromkeys(_TF_ADDRESS.findall(text)))
         workspace = _TF_WORKSPACE.search(text)
-        prose = _TF_WORKSPACE.sub(" ", _TF_ADDRESS.sub(" ", text)).lower()
+        rest = _TF_WORKSPACE.sub(" ", text)
+        addresses = list(dict.fromkeys(_TF_ADDRESS.findall(rest)))
+        prose = _TF_ADDRESS.sub(" ", rest).lower()
         system = self._pick_system(prose, [s for s in systems if s.kind == "terraform"])
         if system is None:
             return NoProposal("could not tell which Terraform system is meant", self.model)
@@ -175,7 +172,14 @@ class RuleBasedProposer:
             return NoProposal(reason, self.model)
         if not addresses:
             return NoProposal("no Terraform resource address such as aws_instance.web", self.model)
-        params = {"workspace": workspace.group(1)} if workspace else {}
+        from weirkey_server.terraform import WORKSPACE  # noqa: PLC0415 (a module-level import is circular)
+
+        params = {}
+        if workspace:
+            name = workspace.group(1).rstrip(".")
+            if not WORKSPACE.match(name):
+                return NoProposal(f"invalid workspace {name!r}", self.model)
+            params["workspace"] = name
         scope = Scope(
             action=actions[0], resources=addresses, duration_seconds=_duration(t), params=params
         )

@@ -147,6 +147,9 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform destroy aws_instance.web.extra in staging",
         "terraform destroy module.app.* in staging",
         "terraform destroy aws_instance.* in staging",
+        # A mistyped project name must not be read as a shorter, other project.
+        "terraform apply aws_instance.web in staging workspace teams/payments..v2",
+        "terraform apply aws_instance.web in staging workspace /teams",
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:
