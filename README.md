@@ -646,10 +646,18 @@ Identity) to the template's service account only.
 pipeline with runtime inputs: the codebase builds branch `ref`, and the pipeline variables
 `weirkey_run_id` and `weirkey_workspace` carry the run. Its step runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `RELEASE_VERSION`,
-`WEIRKEY_API_URL`, the connector and the build infrastructure in it. Set `WEIRKEY_HARNESS_TOKEN`
-to an API key token of a service account used only by Weirkey, with Pipeline Execute on this
-pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness, set `WEIRKEY_HARNESS_URL`.
+[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `WEIRKEY_API_URL`,
+the connector and the build infrastructure in it. Commit `weirkey-requirements.txt` as for GitLab
+CI, and `weirkey-uv-requirements.txt` for the uv the step bootstraps its Python with:
+
+```sh
+echo 'uv==0.13.15' |
+  uv pip compile --universal --generate-hashes - -o weirkey-uv-requirements.txt
+```
+
+Set `WEIRKEY_HARNESS_TOKEN` to an API key token of a service account used only by Weirkey, with
+Pipeline Execute on this pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness,
+set `WEIRKEY_HARNESS_URL`.
 
 Anyone who can execute the pipeline can choose its branch and variables, and so can use the
 runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey's service account,
