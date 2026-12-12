@@ -11,12 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import text as sa_text
+from sqlalchemy import update
 
 from tests.conftest import ADMIN_TOKEN, auth
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
-from weirkey_server.models import DecisionOutcome
+from weirkey_server.models import AccessRequest, Actor, DecisionOutcome
 from weirkey_server.policy import PolicyEngine, PolicyResult
 from weirkey_server.slack import (
     APPROVE_ACTION,
@@ -443,3 +444,94 @@ def test_slack_link_on_existing_actor_keeps_segregation(sc: TestClient, fake: Fa
     _click(sc, "ULEAD", req["id"])
     assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
     assert "slack:ULEAD" in fake.replies()[1]["text"]
+
+
+def test_admin_cannot_link_their_slack_to_an_approver(sc: TestClient, fake: FakeSlack) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    lead = _actor(sc, "lead")
+    req = _submit(sc, ops["token"], _system(sc))
+    linked = sc.patch(
+        f"/v1/actors/{lead['id']}", json={"external_id": "slack:UOPS"}, headers=auth(ops["token"])
+    )
+    assert linked.status_code == 200, linked.text
+    _click(sc, "UOPS", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+    assert "segregation of duties" in fake.replies()[0]["text"]
+
+    # Linked again by an admin the request doesn't involve, the approver can act.
+    sc.patch(f"/v1/actors/{lead['id']}", json={"external_id": "slack:ULEAD"})
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"
+
+
+def test_admin_cannot_approve_a_slack_request_from_a_login_they_linked(
+    sc: TestClient, fake: FakeSlack
+) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    dev = _actor(sc, "dev")
+    sc.patch(
+        f"/v1/actors/{dev['id']}", json={"external_id": "slack:UDEV"}, headers=auth(ops["token"])
+    )
+    _system(sc)
+    form = {"text": "restart the payments pods in staging", "user_id": "UDEV"}
+    _post(sc, "/v1/slack/commands", {**form, "response_url": RESPONSE_URL})
+    (req,) = sc.get("/v1/requests").json()
+    assert req["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = sc.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+
+
+def _forget_controllers(
+    c: TestClient, actor_id: str | None = None, req_id: str | None = None
+) -> None:
+    """Make a row look like it predates recording who controls credentials."""
+    with c.app.state.session_factory() as s:  # type: ignore[attr-defined]
+        if actor_id:
+            s.execute(update(Actor).where(Actor.id == actor_id).values(external_id_set_by_id=None))
+        if req_id:
+            s.execute(
+                update(AccessRequest)
+                .where(AccessRequest.id == req_id)
+                .values(credential_controller_ids=None)
+            )
+        s.commit()
+
+
+def test_a_link_with_an_unknown_linker_fails_closed(sc: TestClient, fake: FakeSlack) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    lead = _actor(sc, "lead", "ULEAD")
+    _forget_controllers(sc, actor_id=lead["id"])
+    req = _submit(sc, ops["token"], _system(sc))
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+    assert "segregation of duties" in fake.replies()[0]["text"]
+
+    # Re-linking the same login records who linked it.
+    assert sc.patch(f"/v1/actors/{lead['id']}", json={"external_id": "slack:ULEAD"}).is_success
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"
+
+
+def test_an_unknown_linker_does_not_block_a_non_admin_request(
+    sc: TestClient, fake: FakeSlack
+) -> None:
+    dev, lead = _actor(sc, "dev"), _actor(sc, "lead", "ULEAD")
+    _forget_controllers(sc, actor_id=lead["id"])
+    req = _submit(sc, dev["token"], _system(sc))
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"
+
+
+def test_a_request_with_unknown_controllers_needs_a_non_admin_approver(
+    sc: TestClient, fake: FakeSlack
+) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    dev, _lead = _actor(sc, "dev"), _actor(sc, "lead", "ULEAD")
+    req = _submit(sc, dev["token"], _system(sc))
+    _forget_controllers(sc, req_id=req["id"])
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = sc.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"
