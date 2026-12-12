@@ -172,6 +172,8 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform apply aws_instance.web in staging workspace /teams",
         'terraform apply aws_instance.web in staging workspace "eu west"',
         'terraform apply aws_instance.web in staging workspace "eu aws_instance.db',
+        'terraform apply aws_instance.web in staging workspace eu, workspace "x destroy it',
+        "terraform apply aws_instance.web in staging workspace eu or workspace us",
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:

@@ -167,6 +167,8 @@ class RuleBasedProposer:
         # "workspace" inside a quoted instance key (aws_instance.web["workspace blue"]) is not one.
         masked = _QUOTED_KEY.sub(lambda m: "_" * len(m.group()), text)
         found = list(_TF_WORKSPACE.finditer(masked))
+        if len(found) > 1:
+            return NoProposal("more than one workspace mentioned", self.model)
         workspace = found[0] if found else None
         rest = text
         for m in reversed(found):
