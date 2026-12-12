@@ -11,7 +11,15 @@ from tests.conftest import auth
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
-from weirkey_server.terraform import TerraformExecutor, hcp, in_scope, parse_address, workspace_for
+from weirkey_server.terraform import (
+    TerraformExecutor,
+    changes,
+    check,
+    hcp,
+    in_scope,
+    parse_address,
+    workspace_for,
+)
 from weirkey_server.terraform.hcp import HcpTerraform
 
 CONFIG = {"runner": "hcp-terraform", "organization": "acme", "workspace": "staging"}
@@ -49,7 +57,10 @@ class FakeHcp:
         applied: str = "applied",
         plan_polls: int = 1,
         apply_polls: int = 1,
+        json_output: int = 307,
+        download: int = 200,
     ) -> None:
+        self.json_output, self.download = json_output, download
         self.changes = changes if changes is not None else [("aws_instance.web", ["update"])]
         self.planned, self.applied = planned, applied
         self.plan_polls, self.apply_polls = plan_polls, apply_polls
@@ -71,6 +82,8 @@ class FakeHcp:
         self.requests.append(req)
         path = req.url.path
         if req.url.host == "archivist.example":
+            if self.download != 200:
+                return httpx.Response(self.download, text="denied")
             doc = {
                 "resource_changes": [
                     {"address": a, "change": {"actions": acts}} for a, acts in self.changes
@@ -96,6 +109,8 @@ class FakeHcp:
                     self.status = self.applied
             return httpx.Response(200, json=self.run_doc())
         if path == "/api/v2/runs/run-1/plan/json-output":
+            if self.json_output != 307:
+                return httpx.Response(self.json_output, json={"errors": [{"title": "forbidden"}]})
             return httpx.Response(307, headers={"location": "https://archivist.example/p?sig=x"})
         if path.startswith("/api/v2/runs/run-1/actions/"):
             action = path.rsplit("/", 1)[1]
@@ -346,3 +361,46 @@ def test_execute_through_the_api(client: TestClient, app, make_actor) -> None:  
     executed = [e for e in events if e["event_type"] == "action.executed"]
     assert executed[0]["payload"]["applied"] is True
     assert executed[0]["payload"]["url"] == f"{WEB}/runs/run-1"
+
+
+@pytest.mark.parametrize("fake", [FakeHcp(json_output=403), FakeHcp(download=403)])
+def test_unreadable_plan_is_discarded_and_its_url_kept_secret(fake: FakeHcp) -> None:
+    with pytest.raises(ExecutorError) as exc:
+        run(fake)
+    assert "sig=" not in exc.value.detail and "archivist" not in exc.value.detail
+    assert fake.actions == ["discard"]
+
+
+def test_window_ending_while_checking_discards_the_run() -> None:
+    fake = FakeHcp()
+    with pytest.raises(ExecutorError, match="window ended"):
+        run(fake, grant(minutes=0))
+    assert fake.actions == ["discard"]
+
+
+def test_imports_and_moves_count_as_changes() -> None:
+    found = changes(
+        {
+            "resource_changes": [
+                {"address": "aws_s3_bucket.a", "change": {"actions": ["no-op"], "importing": {}}},
+                {
+                    "address": "aws_instance.new",
+                    "previous_address": "aws_instance.old",
+                    "change": {"actions": ["no-op"]},
+                },
+            ]
+        }
+    )
+    assert found == [
+        {"address": "aws_s3_bucket.a", "actions": ["import"]},
+        {
+            "address": "aws_instance.new",
+            "actions": ["move"],
+            "previous_address": "aws_instance.old",
+        },
+    ]
+    check(found, ["aws_s3_bucket.a", "aws_instance"], "terraform.apply")
+    with pytest.raises(ExecutorError, match="aws_instance.old"):
+        check(found, ["aws_s3_bucket.a", "aws_instance.new"], "terraform.apply")
+    with pytest.raises(ExecutorError, match="may not make"):
+        check(found, ["aws_s3_bucket.a", "aws_instance"], "terraform.destroy")

@@ -121,11 +121,17 @@ class _Run:
                 "an HCP Terraform policy check failed; Weirkey discarded the run and nothing "
                 f"was applied ({result['url']})"
             )
-        found = changes(self._plan_json(rid))
-        result["changes"] = found
         try:
+            found = changes(self._plan_json(rid))
+            result["changes"] = found
             check(found, plan["targets"], plan["action"])
-        except ExecutorError:
+            if _confirmable(run) and utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    f"applied ({result['url']})"
+                )
+        except (ExecutorError, httpx.HTTPError):
+            # A run left waiting for confirmation blocks every later run in the workspace.
             if _confirmable(run):
                 self._discard(rid)
             raise
@@ -164,10 +170,19 @@ class _Run:
                 "admin access to the workspace"
             )
         # A temporary signed URL, fetched without the token.
-        with httpx.Client(timeout=TIMEOUT, transport=self._transport) as plain:
-            got = plain.get(resp.headers["location"])
-        got.raise_for_status()
-        doc: dict[str, Any] = got.json()
+        # Errors leave the URL out: it works without the token until it expires.
+        try:
+            with httpx.Client(timeout=TIMEOUT, transport=self._transport) as plain:
+                got = plain.get(resp.headers["location"])
+            if not got.is_success:
+                raise ExecutorError(
+                    f"downloading the HCP Terraform plan failed ({got.status_code})"
+                )
+            doc: dict[str, Any] = got.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ExecutorError(
+                f"downloading the HCP Terraform plan failed ({type(exc).__name__})"
+            ) from None
         return doc
 
     def _stop(self, rid: str) -> None:

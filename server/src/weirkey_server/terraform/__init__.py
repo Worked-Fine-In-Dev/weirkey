@@ -20,8 +20,8 @@ from weirkey_server.execution import Credential, Grant
 
 ACTIONS = {"terraform.plan", "terraform.apply", "terraform.destroy"}
 ALLOWED_CHANGES = {
-    "terraform.plan": {"create", "update", "delete"},
-    "terraform.apply": {"create", "update"},
+    "terraform.plan": {"create", "update", "delete", "import", "move"},
+    "terraform.apply": {"create", "update", "import", "move"},
     "terraform.destroy": {"delete"},
 }
 _IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
@@ -73,17 +73,33 @@ def in_scope(address: str, approved: list[str]) -> bool:
 
 
 def changes(plan_json: dict[str, Any]) -> list[dict[str, Any]]:
-    """The changes in a JSON plan (`terraform show -json`), without no-ops and reads."""
+    """The changes in a JSON plan (`terraform show -json`), without no-ops and reads.
+
+    Imports and moves change the state even when Terraform calls them no-ops, so they count.
+    """
     found = []
     for rc in plan_json.get("resource_changes") or []:
-        actions = [a for a in rc.get("change", {}).get("actions", []) if a not in ("no-op", "read")]
+        change = rc.get("change", {})
+        actions = [a for a in change.get("actions", []) if a not in ("no-op", "read")]
+        if change.get("importing") is not None:
+            actions.append("import")
+        if rc.get("previous_address"):
+            actions.append("move")
         if actions:
-            found.append({"address": rc["address"], "actions": actions})
+            entry = {"address": rc["address"], "actions": actions}
+            if rc.get("previous_address"):
+                entry["previous_address"] = rc["previous_address"]
+            found.append(entry)
     return found
 
 
 def check(found: list[dict[str, Any]], targets: list[str], action: str) -> None:
-    outside = [c["address"] for c in found if not in_scope(c["address"], targets)]
+    outside = [
+        a
+        for c in found
+        for a in (c["address"], c.get("previous_address"))
+        if a and not in_scope(a, targets)
+    ]
     if outside:
         raise ExecutorError(
             f"the plan changes resources outside the approval: {', '.join(outside)}; "
