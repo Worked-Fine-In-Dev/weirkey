@@ -13,6 +13,11 @@ The first time you open a pull request, the CLA Assistant bot asks you to sign t
 [Contributor License Agreement](CLA.md). You keep the copyright to your
 work; the CLA lets Worked Fine In Dev LLC distribute it under the project's licenses.
 
+If your employer owns what you write, the company must also sign the
+[Corporate Contributor License Agreement](CCLA.md) and list you in it before your pull request
+can be merged. To arrange that, open an issue asking for a corporate CLA, and we will reply
+with an email address for the signed copy.
+
 ## Licensing of contributions
 
 Code outside `ee/` is Apache-2.0. Code in `ee/` is under the [Weirkey Enterprise
