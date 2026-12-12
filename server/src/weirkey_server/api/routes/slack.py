@@ -106,7 +106,10 @@ def interactions(
     else:
         try:
             req = lifecycle.load_for_update(session, actor, str(action.get("value")))
-            lifecycle.approve(session, actor, req, verdict, None, via="slack")
+            controlled_by = lifecycle.credential_controller(actor, None)
+            lifecycle.approve(
+                session, actor, req, verdict, None, via="slack", controlled_by=controlled_by
+            )
             session.commit()
         except WeirkeyError as exc:
             session.rollback()
@@ -160,7 +163,13 @@ def _submit(state: Any, user_id: str, text: str) -> tuple[dict[str, Any], Approv
         try:
             body = RequestCreate(text=text)
             req = lifecycle.submit(
-                session, actor, body, state.policy, state.settings, state.proposer
+                session,
+                actor,
+                body,
+                state.policy,
+                state.settings,
+                state.proposer,
+                controlled_by=lifecycle.credential_controller(actor, None),
             )
             session.commit()
             session.refresh(req)
