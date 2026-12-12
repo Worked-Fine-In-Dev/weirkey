@@ -240,6 +240,10 @@ Or with Postgres via Docker Compose, using the same two variables:
 docker compose up --build
 ```
 
+The Postgres data lives in the `pgdata18` volume. Stacks created before Postgres 18 used `pgdata`,
+which this release leaves untouched; to keep that data, dump it with the old image and restore it
+into the new one.
+
 API docs: http://localhost:8000/docs
 
 Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sidecar with the
