@@ -596,11 +596,12 @@ Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with th
 `revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
 at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
 Actions. Start from [`examples/tekton/pipeline.yaml`](examples/tekton/pipeline.yaml): set the
-image, the repository URL, `RELEASE_VERSION` and `WEIRKEY_API_URL`, and create the Secret
-`weirkey-runner` with the runner token. Weirkey reaches the cluster in-cluster
-(`"in_cluster": true`, with the chart's `rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG`
-and `context`; it needs only `get` on Pipelines and `create` and `patch` on PipelineRuns. Set
-`WEIRKEY_TEKTON_DASHBOARD_URL` to link runs to the Tekton Dashboard.
+image, the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that
+repository as for GitLab CI, and create the Secret `weirkey-runner` with the runner token.
+Weirkey reaches the cluster in-cluster (`"in_cluster": true`, with the chart's
+`rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG` and `context`; it needs only `get` on
+Pipelines and `create` and `patch` on PipelineRuns. Set `WEIRKEY_TEKTON_DASHBOARD_URL` to link runs
+to the Tekton Dashboard.
 
 Anyone who can create PipelineRuns, TaskRuns or Pods in the namespace, or read its Secrets, can
 use the runner token and the service account's cloud identity. Keep the Pipeline in a

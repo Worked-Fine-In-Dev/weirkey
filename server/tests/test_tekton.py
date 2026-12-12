@@ -280,6 +280,12 @@ def test_every_cluster_shares_the_lock() -> None:
     assert repository({}) == repository({"in_cluster": True}) == repository({"context": "prod"})
 
 
+HASHED_INSTALL = (
+    '"$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps'
+    ' \\ -r "$tmp/src/weirkey-requirements.txt"'
+)
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/tekton/pipeline.yaml").read_text())
@@ -297,7 +303,10 @@ def test_the_example_pipeline() -> None:
     assert env["WEIRKEY_RUNNER_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "weirkey-runner"
     script = step["script"]
     assert "$(params" not in script, "Tekton would substitute params into the script"
-    assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"
+    # A fresh venv in the step's own temporary directory, with only the hashed wheels.
+    assert 'python3 -m venv "$tmp/venv"' in script and 'tmp="$(mktemp -d)"' in script
+    assert HASHED_INSTALL in " ".join(script.split()), "install hashed pins"
+    assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r'WEIRKEY_API_URL=https://\S+ "\$tmp/venv/bin/weirkey" terraform run', last)
     assert """trap 'rm -rf "$tmp"' EXIT""" in script
