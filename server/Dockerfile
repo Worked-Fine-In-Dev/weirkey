@@ -1,6 +1,6 @@
-FROM python:3.15-alpine AS build
+FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3 AS build
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
@@ -19,7 +19,7 @@ COPY server/alembic.ini server/
 RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
 
 # Runtime image: no uv or pip, OS packages patched at build time.
-FROM python:3.15-alpine
+FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3
 
 RUN apk upgrade --no-cache \
     && python -m pip uninstall -y pip \

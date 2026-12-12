@@ -54,3 +54,13 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 git tag v0.1.0 && git push origin v0.1.0
 # then approve the run under Actions → release → Review deployments
 ```
+
+## Verifying a release
+
+The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. Once the
+repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image:
+
+```bash
+gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.1.0 --repo Worked-Fine-In-Dev/weirkey
+gh attestation verify weirkey-0.1.0-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
+```
