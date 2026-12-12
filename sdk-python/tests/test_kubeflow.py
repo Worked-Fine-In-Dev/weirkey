@@ -66,3 +66,22 @@ def test_local_runner_task_is_returned_as_run(monkeypatch: pytest.MonkeyPatch) -
     task = Ran()
     monkeypatch.setattr(kubeflow, "_component", lambda *a, **k: task)
     assert kubeflow.request_access(text="x") is task
+
+
+def test_vertex_component_reads_the_token_from_secret_manager(tmp_path: Path) -> None:
+    from weirkey import vertex
+
+    @dsl.pipeline
+    def on_vertex() -> None:
+        gpus = vertex.request_access(text="scale the GPU pool", system="ml-prod")
+        gpus.set_env_variable("WEIRKEY_TOKEN_SECRET", "projects/p/secrets/weirkey-token")
+
+    out = tmp_path / "pipeline.yaml"
+    compiler.Compiler().compile(on_vertex, str(out))
+    (spec,) = yaml.safe_load_all(out.read_text())  # no Kubernetes platform config
+    assert spec["root"]["dag"]["tasks"]["request-access"]["cachingOptions"] == {}
+    container = spec["deploymentSpec"]["executors"]["exec-request-access"]["container"]
+    assert f"'weirkey[gcp]=={version('weirkey')}'" in "\n".join(container["command"])
+    assert container["env"] == [
+        {"name": "WEIRKEY_TOKEN_SECRET", "value": "projects/p/secrets/weirkey-token"}
+    ]

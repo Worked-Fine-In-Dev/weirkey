@@ -167,6 +167,24 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
   with Python 3.12, the same version you build the pipeline with.
 - **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
 
+## Vertex AI Pipelines
+
+`weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
+It installs `weirkey[gcp]`, so the step reads the Weirkey token from Secret Manager as the
+pipeline job's service account. Vertex AI can't mount Kubernetes Secrets, so pass the secret's
+name, not the token:
+
+```python
+gpus = request_access(text="scale the GPU pool for training", system=weirkey_system_id, ...)
+gpus.set_env_variable("WEIRKEY_API_URL", "https://weirkey.example.com")
+gpus.set_env_variable("WEIRKEY_TOKEN_SECRET", "projects/my-project/secrets/weirkey-token")
+train().after(gpus)
+```
+
+Submit the job with `service_account=` set to an account that has
+`roles/secretmanager.secretAccessor` on that secret. Full pipeline:
+[examples/vertex](examples/vertex/training_pipeline.py).
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
