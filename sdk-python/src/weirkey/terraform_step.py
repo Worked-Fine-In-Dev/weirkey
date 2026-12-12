@@ -69,6 +69,9 @@ TerraformOpt = Annotated[
 ]
 
 
+SECRETS = {"WEIRKEY_RUNNER_TOKEN", "WEIRKEY_TOKEN"}
+
+
 def _fail(message: str) -> NoReturn:
     typer.echo(f"weirkey: {message}", err=True)
     raise typer.Exit(1)
@@ -103,6 +106,7 @@ def _claim(
     project: str | None,
     branch: str | None,
     directory: str | None = None,
+    commit: str | None = None,
 ) -> dict[str, Any]:
     if branch:
         branch = branch.removeprefix("refs/heads/")  # Azure DevOps gives the full ref
@@ -117,6 +121,8 @@ def _claim(
         "repository": f"{owner}/{name}",
         "project": project,
         "branch": branch,
+        "pull_num": os.environ.get("PULL_NUM"),
+        "commit": commit,
     }
     head_owner, head_name = os.environ.get("HEAD_REPO_OWNER"), os.environ.get("HEAD_REPO_NAME")
     if head_owner and head_name:
@@ -142,10 +148,12 @@ def _atlantis_workspace() -> str | None:
 def _env() -> dict[str, str]:
     """Atlantis's project workspace, whatever workspace the checkout was left in.
 
+    Weirkey's tokens stay out: providers, modules and `external` programs see the environment.
+
     `default` is left unset: Atlantis doesn't select it either, and a `cloud` block naming its
     own workspace rejects TF_WORKSPACE=default.
     """
-    env = dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS}
     workspace = _atlantis_workspace()
     if workspace not in (None, "", "default") and "TF_WORKSPACE" not in env:
         env["TF_WORKSPACE"] = workspace
@@ -221,9 +229,9 @@ def _plan(
 
 
 def _apply(http: httpx.Client, rid: str, planfile: str, commit: str | None, terraform: str) -> None:
-    _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
+    started = _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
     code = _terraform(terraform, "apply", "-input=false", planfile).returncode
-    result = {"commit": commit, "ok": code == 0}
+    result = {"commit": commit, "ok": code == 0, "apply_token": started["apply_token"]}
     if code != 0:
         result["detail"] = f"terraform apply exited {code}"
     _call(http, f"/v1/terraform/runs/{rid}/result", result)
@@ -245,7 +253,8 @@ def plan(
     """Plan only the approved addresses, then have Weirkey check the plan."""
     terraform = _binary(terraform)
     with make_http() as http:
-        _plan(http, _claim(http, run, project, branch, directory), planfile, commit, terraform, url)
+        claimed = _claim(http, run, project, branch, directory, commit)
+        _plan(http, claimed, planfile, commit, terraform, url)
 
 
 @app.command()
@@ -262,7 +271,11 @@ def apply(
     terraform = _binary(terraform)
     with make_http() as http:
         _apply(
-            http, _claim(http, run, project, branch, directory)["id"], planfile, commit, terraform
+            http,
+            _claim(http, run, project, branch, directory, commit)["id"],
+            planfile,
+            commit,
+            terraform,
         )
 
 
