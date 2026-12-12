@@ -723,6 +723,13 @@ def test_aso_delete_refuses_objects_without_a_policy(fake: FakeCluster) -> None:
 GCS = "storagebuckets.storage.cnrm.cloud.google.com"
 
 
+KCC_CONFIG = {
+    "namespace": "cloud",
+    "kinds": [GCS],
+    "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+}
+
+
 def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
     fake.group, fake.plural, fake.kind = (
         "storage.cnrm.cloud.google.com",
@@ -735,7 +742,7 @@ def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
         action=kw.pop("action", "gcp.apply"),
         resources=[f"{GCS}/logs"],
         params=kw.pop("params", {"spec": {"location": "EU"}}),
-        system_config={"namespace": "cloud", "kinds": [GCS], **kw.pop("config", {})},
+        system_config={**KCC_CONFIG, **kw.pop("config", {})},
     )
     return ex.run(g, ex.plan(g))
 
@@ -751,6 +758,47 @@ def kcc_status(status: str, reason: str) -> Any:
 def test_kcc_plan_refuses_other_clouds() -> None:
     g = grant(action="gcp.apply", resources=[f"{BUCKETS}/logs"], system_config={"kinds": [GCS]})
     with pytest.raises(InvalidInputError, match="cnrm.cloud.google.com, e.g. storagebuckets"):
+        KccExecutor(api_client=no_cluster).plan(g)
+
+
+def test_kcc_plan_binds_the_system_project() -> None:
+    g = grant(action="gcp.apply", resources=[f"{GCS}/logs"], system_config=KCC_CONFIG)
+    plan = KccExecutor(api_client=no_cluster).plan(g)
+    assert plan["annotations"] == {"cnrm.cloud.google.com/project-id": "acme-weirkey"}
+
+
+@pytest.mark.parametrize(
+    ("config", "spec", "match"),
+    [
+        ({"annotations": {}}, {}, "names no Google project"),
+        (
+            {"annotations": {"cnrm.cloud.google.com/folder-id": "123"}},
+            {},
+            "names no Google project",
+        ),
+        (
+            {
+                "annotations": {
+                    "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                    "cnrm.cloud.google.com/organization-id": "456",
+                }
+            },
+            {},
+            "can't set cnrm.cloud.google.com/organization-id",
+        ),
+        ({}, {"projectRef": {"external": "prod"}}, "can't set projectRef"),
+        ({}, {"location": "EU", "folderRef": {"external": "1"}}, "can't set folderRef"),
+        ({}, {"organizationRef": {"external": "2"}}, "can't set organizationRef"),
+    ],
+)
+def test_kcc_plan_refuses_other_scopes(config: Any, spec: Any, match: str) -> None:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{GCS}/logs"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, **config},
+    )
+    with pytest.raises(InvalidInputError, match=match):
         KccExecutor(api_client=no_cluster).plan(g)
 
 

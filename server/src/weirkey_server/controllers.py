@@ -404,6 +404,11 @@ class AsoExecutor(ControllerExecutor):
         return None
 
 
+KCC_PROJECT = "cnrm.cloud.google.com/project-id"
+KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
+KCC_SCOPE_FIELDS = ("projectRef", "folderRef", "organizationRef")
+
+
 class KccExecutor(ControllerExecutor):
     """Google Cloud Config Connector: systems of kind `kcc`, actions `gcp.apply`/`gcp.delete`."""
 
@@ -415,6 +420,31 @@ class KccExecutor(ControllerExecutor):
     # Config Connector retries most failures (UpdateFailed, DependencyNotReady); these need a
     # different spec or another resource to give way first.
     terminal_reasons = frozenset({"ManagementConflict", "DependencyInvalid"})
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """Each system covers exactly one Google project, which only its admin picks. Config
+        Connector adopts an existing resource with the same name, so that project should hold
+        nothing but what Weirkey creates."""
+        plan = super().plan(grant)
+        annotations = plan["annotations"]
+        project = annotations.get(KCC_PROJECT)
+        if not project:
+            raise InvalidInputError(
+                f'{grant.system_name} names no Google project; set config.annotations["'
+                f'{KCC_PROJECT}"] to a project used only by Weirkey'
+            )
+        other = [a for a in KCC_OTHER_SCOPES if a in annotations]
+        if other:
+            raise InvalidInputError(
+                f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
+            )
+        named = [f for f in KCC_SCOPE_FIELDS if f in (plan.get("spec") or {})]
+        if named:
+            raise InvalidInputError(
+                f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
+                f"only in project {project}"
+            )
+        return plan
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         ready = conditions.get("Ready")
