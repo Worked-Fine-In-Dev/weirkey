@@ -435,3 +435,12 @@ def test_a_field_argo_cd_left_unchanged_is_not_ready(argo: FakeArgo) -> None:
     argo.ignored = {"name": True}
     out = ex.run(g, plan)["resources"][f"{BUCKETS}/logs"]
     assert out["ready"] is False
+
+
+def test_an_approved_null_the_api_server_dropped_still_counts_as_applied(argo: FakeArgo) -> None:
+    executor_ = executor(argo)
+    g = gitops_grant()
+    plan = executor_.plan(g)
+    plan["spec"] = {**SPEC, "versioning": None}
+    out = executor_.run(g, plan)["resources"][f"{BUCKETS}/logs"]
+    assert out["ready"] is True

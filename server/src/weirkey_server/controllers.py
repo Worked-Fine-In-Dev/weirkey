@@ -80,10 +80,13 @@ def _applied(found: dict[str, Any], digest: str | None) -> bool:
 
 
 def _within(approved: Any, actual: Any) -> bool:
-    """Whether every field of `approved` is still set, to the same value, in `actual`."""
+    """Whether every field of `approved` is still set, to the same value, in `actual`.
+
+    An approved null matches a missing field: the API server drops nulls it doesn't keep.
+    """
     if isinstance(approved, dict):
         return isinstance(actual, dict) and all(
-            k in actual and _within(v, actual[k]) for k, v in approved.items()
+            _within(v, actual.get(k)) for k, v in approved.items()
         )
     return bool(approved == actual)
 
