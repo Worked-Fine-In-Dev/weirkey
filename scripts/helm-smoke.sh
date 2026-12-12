@@ -37,8 +37,8 @@ kubectl create ns "$apps"
 created+=("$apps")
 kubectl create ns "$ns"
 created+=("$ns")
-kubectl -n "$apps" create deployment payments --image=registry.k8s.io/pause:3.10
-kubectl -n "$apps" create deployment ledger --image=registry.k8s.io/pause:3.10
+kubectl -n "$apps" create deployment payments --image=registry.k8s.io/pause:3.10.2
+kubectl -n "$apps" create deployment ledger --image=registry.k8s.io/pause:3.10.2
 
 helm install weirkey charts/weirkey -n "$ns" --wait --timeout 3m \
   --set image.repository=weirkey-server --set image.tag=smoke \

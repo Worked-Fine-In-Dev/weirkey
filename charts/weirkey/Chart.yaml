@@ -7,5 +7,6 @@ appVersion: "0.1.0"
 home: https://github.com/Worked-Fine-In-Dev/weirkey
 sources:
   - https://github.com/Worked-Fine-In-Dev/weirkey
-license: Apache-2.0
+annotations:
+  artifacthub.io/license: Apache-2.0
 keywords: [access, approval, policy, opa, ai-agents, kubernetes]

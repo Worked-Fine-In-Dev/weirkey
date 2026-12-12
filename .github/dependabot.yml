@@ -1,0 +1,34 @@
+# Weekly update PRs, grouped per ecosystem. The cooldown skips releases younger than a week,
+# so a compromised release has time to be caught and yanked before it is proposed here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      github-actions: {patterns: ["*"]}
+  - package-ecosystem: uv
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      python: {patterns: ["*"]}
+  - package-ecosystem: docker
+    directory: /server
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      docker: {patterns: ["*"]}
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      docker-compose: {patterns: ["*"]}
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      pre-commit: {patterns: ["*"]}

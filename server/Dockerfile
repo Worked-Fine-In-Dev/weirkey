@@ -1,6 +1,9 @@
-FROM python:3.12-slim AS build
+# A named stage, so Dependabot (which reads FROM lines) keeps uv updated.
+FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
+FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3 AS build
+
+COPY --from=uv /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
@@ -19,12 +22,12 @@ COPY server/alembic.ini server/
 RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
 
 # Runtime image: no uv or pip, OS packages patched at build time.
-FROM python:3.12-slim
+FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3
 
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+RUN apk upgrade --no-cache \
     && python -m pip uninstall -y pip \
-    && groupadd --system --gid 10001 weirkey \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home weirkey \
+    && addgroup -S -g 10001 weirkey \
+    && adduser -S -D -H -u 10001 -G weirkey weirkey \
     && mkdir -p /app/data && chown weirkey:weirkey /app/data
 
 COPY --from=build /app/.venv /app/.venv

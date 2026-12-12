@@ -37,9 +37,20 @@ jobs:
     strategy:
       matrix:
         db: [sqlite, postgres]
+        python: ["3.15"]
+        pg: ["19"]
+        include:
+          # Oldest Python the published packages support.
+          - db: sqlite
+            python: "3.12"
+            pg: "19"
+          # Oldest Postgres still supported upstream.
+          - db: postgres
+            python: "3.15"
+            pg: "15"
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:${{ matrix.pg }}-alpine
         env:
           POSTGRES_USER: weirkey
           POSTGRES_PASSWORD: weirkey
@@ -55,6 +66,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
       - run: uv sync --frozen
       - name: Migrations apply and match models
         if: matrix.db == 'postgres'
@@ -90,15 +103,24 @@ jobs:
           WEIRKEY_TEST_OPA_URL=http://127.0.0.1:8181 uv run pytest -q server/tests/test_policy.py
 
   kubernetes:
+    name: kubernetes (${{ matrix.k8s }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # Oldest and newest Kubernetes minors still supported upstream.
+        include:
+          - k8s: "1.35"
+            node_image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - k8s: "1.37"
+            node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          version: v0.29.0
-          node_image: kindest/node:v1.33.1
+          version: v0.33.0
+          node_image: ${{ matrix.node_image }}
           cluster_name: weirkey
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
@@ -108,19 +130,28 @@ jobs:
         run: uv run pytest -q server/tests/test_k8s.py
 
   helm:
+    name: helm (${{ matrix.k8s }})
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # Oldest and newest Kubernetes minors still supported upstream.
+        include:
+          - k8s: "1.35"
+            node_image: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - k8s: "1.37"
+            node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.18.4
+          version: v4.3.3
       - run: helm lint --strict charts/weirkey
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          version: v0.29.0
-          node_image: kindest/node:v1.33.1
+          version: v0.33.0
+          node_image: ${{ matrix.node_image }}
           cluster_name: weirkey
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
