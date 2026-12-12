@@ -3441,7 +3441,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "dagster" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -3456,7 +3455,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "dagster", specifier = ">=1.10" },
     { name = "mypy", specifier = ">=2.4" },
     { name = "pre-commit", specifier = ">=4.7" },
     { name = "pytest", specifier = ">=9.2" },

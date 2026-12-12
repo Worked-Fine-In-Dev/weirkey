@@ -7,7 +7,6 @@ dependencies = ["weirkey[mcp]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
-    "dagster>=1.10",
     "mypy>=2.4",
     "pre-commit>=4.7",
     "pytest>=9.2",
@@ -49,6 +48,11 @@ exclude = ["server/migrations/"]
 [[tool.mypy.overrides]]
 # Optional extras for WEIRKEY_TOKEN_SECRET; not installed in the dev environment.
 module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# dagster pins watchdog<7, which Google ADK can't use, so it isn't in the dev environment.
+module = ["dagster", "dagster.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

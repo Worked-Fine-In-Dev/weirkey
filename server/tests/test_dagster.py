@@ -1,4 +1,5 @@
-"""Dagster assets that ask Weirkey for access, materialized against a real server."""
+"""Dagster assets that ask Weirkey for access, materialized against a real server. Dagster pins
+watchdog<7, which Google ADK can't use, so CI runs it in its own environment."""
 
 from typing import Any
 
