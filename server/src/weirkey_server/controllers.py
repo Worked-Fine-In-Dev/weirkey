@@ -42,10 +42,10 @@ PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
 # Maps whose keys and values are free text, not fields the controller reads.
 FREE_FORM = ("labels", "tags", "annotations")
 # An ARM ID in free text: a GUID subscription, starting the value, a token or an ARM URL's path,
-# and ending at the first character that can't be in an ARM path.
+# and ending at the first character that can't be in an ARM path (see `_arm_paths` for `)`).
 ARM_PATH = re.compile(
     r"(?:^|(?<=[\s\"'(\[{<=,;:])|(?<=management\.azure\.com))/subscriptions/"
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/[^\s\"'()\[\]{}<>,;|\\?#]*)?",
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/[^\s\"'\[\]{}<>,;|\\?#]*)?",
     re.IGNORECASE,
 )
 log = logging.getLogger(__name__)
@@ -583,7 +583,7 @@ def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
     mean nothing to ASO, so they are skipped."""
     found: list[tuple[str, Any]] = []
     if isinstance(node, str):
-        found += [(path, m) for m in ARM_PATH.findall(node)]
+        found += [(path, m) for m in _arm_paths(node)]
     elif isinstance(node, dict):
         for k, v in node.items():
             here, low = f"{path}.{k}", k.lower()
@@ -600,6 +600,17 @@ def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
     elif isinstance(node, list):
         for i, v in enumerate(node):
             found += _arm_ids(v, f"{path}[{i}]", ref)
+    return found
+
+
+def _arm_paths(text: str) -> list[str]:
+    """ARM IDs in free text. Names such as `rg(prod)` may hold parentheses, so only a trailing
+    `)` without its `(`, as in `(<id>)`, is cut off."""
+    found = []
+    for arm_id in ARM_PATH.findall(text):
+        while arm_id.endswith(")") and arm_id.count(")") > arm_id.count("("):
+            arm_id = arm_id[:-1]
+        found.append(arm_id)
     return found
 
 
