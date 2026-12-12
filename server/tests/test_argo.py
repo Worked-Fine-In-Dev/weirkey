@@ -302,9 +302,19 @@ def test_a_controller_instance_id_labels_the_workflow() -> None:
 
 def test_the_example_template() -> None:
     root = Path(__file__).parents[2]
-    doc = yaml.safe_load((root / "examples/argo/workflow-template.yaml").read_text())
+    doc, role, binding = yaml.safe_load_all(
+        (root / "examples/argo/workflow-template.yaml").read_text()
+    )
     assert doc["apiVersion"] == "argoproj.io/v1alpha1" and doc["kind"] == "WorkflowTemplate"
     spec = doc["spec"]
+    assert role["rules"] == [
+        {
+            "apiGroups": ["argoproj.io"],
+            "resources": ["workflowtaskresults"],
+            "verbs": ["create", "patch"],
+        }
+    ]
+    assert binding["subjects"][0]["name"] == spec["serviceAccountName"]
     assert spec["serviceAccountName"] and spec["entrypoint"] == "weirkey"
     assert [p["name"] for p in spec["arguments"]["parameters"]] == [
         "revision",

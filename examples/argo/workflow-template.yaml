@@ -53,3 +53,26 @@ spec:
           cd "$tmp/src/$WEIRKEY_WORKSPACE"
           terraform init -input=false
           WEIRKEY_API_URL=https://weirkey.example.com "$tmp/venv/bin/weirkey" terraform run
+---
+# Argo's executor saves each step's result as a WorkflowTaskResult, so the template's service
+# account needs this besides its cloud identity, or a finished run is reported as failed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: weirkey-executor
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: weirkey-executor
+subjects:
+  - kind: ServiceAccount
+    name: terraform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: weirkey-executor

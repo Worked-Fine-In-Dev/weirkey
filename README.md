@@ -589,7 +589,8 @@ to `service_account` only.
 ```
 
 Weirkey creates a Workflow from the WorkflowTemplate `template`, with the parameters `revision`
-(`ref`), `weirkey-run-id` and `weirkey-workspace`. The template sets the service account, and its
+(`ref`), `weirkey-run-id` and `weirkey-workspace`. The template sets the service account, which the example also lets Argo's executor record step
+results with, and its
 step clones the repository at `revision`, then runs `terraform init` and `weirkey terraform run`,
 which works as on GitHub Actions. Start from
 [`examples/argo/workflow-template.yaml`](examples/argo/workflow-template.yaml): set the image,
