@@ -423,9 +423,7 @@ class AsoExecutor(ControllerExecutor):
                 "an armId could point outside the system"
             )
         scopes = cfg.get("arm_scopes") or []
-        if not isinstance(scopes, list) or not all(
-            isinstance(s, str) and s.lower().startswith("/subscriptions/") for s in scopes
-        ):
+        if not isinstance(scopes, list) or not all(_arm_scope(s) for s in scopes):
             raise InvalidInputError(
                 "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
             )
@@ -445,16 +443,33 @@ class AsoExecutor(ControllerExecutor):
         return None
 
 
-def _arm_ids(node: Any, path: str) -> list[tuple[str, Any]]:
-    """Every `armId` in a spec, with where it is."""
+def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
+    """Every `armId` of a resource reference (ASO names those fields `...Reference`) in a spec,
+    with where it is. Free-form maps such as tags may use `armId` as a key; it means nothing."""
     found: list[tuple[str, Any]] = []
     if isinstance(node, dict):
+        if ref and "armId" in node:
+            found.append((f"{path}.armId", node["armId"]))
         for k, v in node.items():
-            found += [(f"{path}.{k}", v)] if k == "armId" else _arm_ids(v, f"{path}.{k}")
+            is_ref = k.lower().endswith(("reference", "references"))
+            found += _arm_ids(v, f"{path}.{k}", is_ref)
     elif isinstance(node, list):
         for i, v in enumerate(node):
-            found += _arm_ids(v, f"{path}[{i}]")
+            found += _arm_ids(v, f"{path}[{i}]", ref)
     return found
+
+
+def _arm_scope(scope: Any) -> bool:
+    """Whether a configured ARM scope names at least a subscription, with no empty segments."""
+    if not isinstance(scope, str):
+        return False
+    parts = scope.strip("/").split("/")
+    return (
+        scope.startswith("/")
+        and len(parts) >= 2
+        and parts[0].lower() == "subscriptions"
+        and all(p not in ("", ".", "..") for p in parts)
+    )
 
 
 def _arm_within(arm_id: Any, scope: str) -> bool:
