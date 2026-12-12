@@ -44,7 +44,11 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 
 
 def default_executors(settings: Settings) -> dict[str, Executor]:
-    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+    return {
+        "kubernetes": KubernetesExecutor(
+            settings.kubeconfig, access_namespace=settings.kubernetes_access_namespace
+        )
+    }
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:

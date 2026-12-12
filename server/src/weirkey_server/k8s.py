@@ -7,6 +7,10 @@ than was approved.
 Read access (logs) gets one ServiceAccount, Role and RoleBinding per request, plus a bound token.
 The Role grants only the verbs an action needs, on only the named objects. Revoking deletes all
 three objects; Kubernetes then rejects the token even if it has not expired yet.
+
+The ServiceAccount lives in an access namespace when one is set, so Weirkey needs no right to
+create tokens in the target namespaces, where it could mint one for any ServiceAccount there.
+The RoleBinding in the target namespace names it across namespaces.
 """
 
 import base64
@@ -99,14 +103,28 @@ def _api_error(what: str, exc: ApiException) -> ExecutorError:
     return ExecutorError(f"Kubernetes refused to {what}: {exc.status} {exc.reason}")
 
 
+def access_namespace_for(grant: Grant, in_cluster_default: str | None, ns: str) -> str:
+    """Where the request's ServiceAccount goes: the system's `access_namespace`, else the
+    in-cluster default (for systems with `in_cluster`), else the target namespace."""
+    access = grant.system_config.get("access_namespace")
+    if access is None and grant.system_config.get("in_cluster"):
+        access = in_cluster_default
+    access = access or ns
+    if not isinstance(access, str) or not LABEL.match(access):
+        raise InvalidInputError(f"invalid access namespace {access!r}")
+    return access
+
+
 class KubernetesExecutor:
     def __init__(
         self,
         kubeconfig: str | None = None,
         api_client: Callable[[dict[str, Any]], client.ApiClient] | None = None,
+        access_namespace: str | None = None,
     ) -> None:
         self._kubeconfig = kubeconfig
         self._api_client = api_client or self._default_client
+        self._access_namespace = access_namespace
 
     def _default_client(self, system_config: dict[str, Any]) -> client.ApiClient:
         if system_config.get("in_cluster"):
@@ -133,10 +151,12 @@ class KubernetesExecutor:
             if action == "kubernetes.scale":
                 plan["replicas"] = replicas_for(grant)
             return plan
+        ns = namespace_for(grant)
         return {
             "executor": "kubernetes",
-            "namespace": namespace_for(grant),
+            "namespace": ns,
             "service_account": f"weirkey-{grant.request_id}",
+            "service_account_namespace": access_namespace_for(grant, self._access_namespace, ns),
             "system_config": {k: grant.system_config.get(k) for k in ("context", "in_cluster")},
             "rules": rules_for(action, resources),
             "log_deployments": (
@@ -252,16 +272,20 @@ class KubernetesExecutor:
     def _create(
         self, api: client.ApiClient, plan: dict[str, Any], rules: list[dict[str, Any]]
     ) -> None:
-        ns, name = plan["namespace"], plan["service_account"]
+        ns, name, sa_ns = plan["namespace"], plan["service_account"], _sa_namespace(plan)
         if any(not r["resource_names"] for r in rules):
             # An empty resourceNames list means every object of that type.
             raise ExecutorError("refusing to grant access without naming the objects")
         meta = client.V1ObjectMeta(name=name, namespace=ns, labels=MANAGED_BY)
+        sa_meta = client.V1ObjectMeta(name=name, namespace=sa_ns, labels=MANAGED_BY)
         core, rbac = client.CoreV1Api(api), client.RbacAuthorizationV1Api(api)
         try:
-            core.create_namespaced_service_account(
-                ns, client.V1ServiceAccount(metadata=meta), _request_timeout=TIMEOUT
-            )
+            try:
+                core.create_namespaced_service_account(
+                    sa_ns, client.V1ServiceAccount(metadata=sa_meta), _request_timeout=TIMEOUT
+                )
+            except ApiException as exc:
+                raise _api_error(f"create a ServiceAccount in namespace {sa_ns}", exc) from exc
             role_rules = [client.V1PolicyRule(**r) for r in rules]
             rbac.create_namespaced_role(
                 ns, client.V1Role(metadata=meta, rules=role_rules), _request_timeout=TIMEOUT
@@ -271,7 +295,7 @@ class KubernetesExecutor:
                 role_ref=client.V1RoleRef(
                     api_group="rbac.authorization.k8s.io", kind="Role", name=name
                 ),
-                subjects=[client.RbacV1Subject(kind="ServiceAccount", name=name, namespace=ns)],
+                subjects=[client.RbacV1Subject(kind="ServiceAccount", name=name, namespace=sa_ns)],
             )
             rbac.create_namespaced_role_binding(ns, binding, _request_timeout=TIMEOUT)
         except ApiException as exc:
@@ -279,6 +303,7 @@ class KubernetesExecutor:
 
     def _token(self, api: client.ApiClient, grant: Grant, plan: dict[str, Any]) -> Credential:
         ns, name = plan["namespace"], plan["service_account"]
+        sa_ns = _sa_namespace(plan)
         seconds = math.ceil((grant.expires_at - utcnow()).total_seconds())
         if seconds <= 0:
             raise ExecutorError("the approval window has already ended")
@@ -287,7 +312,10 @@ class KubernetesExecutor:
         )
         try:
             resp = client.CoreV1Api(api).create_namespaced_service_account_token(
-                name, ns, client.AuthenticationV1TokenRequest(spec=spec), _request_timeout=TIMEOUT
+                name,
+                sa_ns,
+                client.AuthenticationV1TokenRequest(spec=spec),
+                _request_timeout=TIMEOUT,
             )
         except ApiException as exc:
             raise _api_error("issue a token", exc) from exc
@@ -307,16 +335,22 @@ class KubernetesExecutor:
         ns, name = plan["namespace"], plan["service_account"]
         core, rbac = client.CoreV1Api(api), client.RbacAuthorizationV1Api(api)
         deletes = (
-            rbac.delete_namespaced_role_binding,
-            rbac.delete_namespaced_role,
-            core.delete_namespaced_service_account,
+            (rbac.delete_namespaced_role_binding, ns),
+            (rbac.delete_namespaced_role, ns),
+            (core.delete_namespaced_service_account, _sa_namespace(plan)),
         )
-        for delete in deletes:
+        for delete, where in deletes:
             try:
-                delete(name, ns, _request_timeout=TIMEOUT)
+                delete(name, where, _request_timeout=TIMEOUT)
             except ApiException as exc:
                 if exc.status != 404:
-                    raise _api_error(f"revoke access in namespace {ns}", exc) from exc
+                    raise _api_error(f"revoke access in namespace {where}", exc) from exc
+
+
+def _sa_namespace(plan: dict[str, Any]) -> str:
+    # Plans made before access namespaces existed kept the ServiceAccount in the target namespace.
+    sa_ns: str = plan.get("service_account_namespace") or plan["namespace"]
+    return sa_ns
 
 
 def label_selector(selector: client.V1LabelSelector) -> str:

@@ -56,3 +56,7 @@ Deployment while the Secret's data is unchanged, else the current revision.
 {{- .Release.Revision -}}
 {{- end -}}
 {{- end }}
+
+{{- define "weirkey.accessNamespace" -}}
+{{- .Values.rbac.accessNamespace.name | default (printf "%s-access" .Release.Namespace | trunc 63 | trimSuffix "-") -}}
+{{- end -}}

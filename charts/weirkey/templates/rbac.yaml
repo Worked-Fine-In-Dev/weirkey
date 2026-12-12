@@ -1,20 +1,16 @@
 {{- if .Values.rbac.create }}
 {{- $name := printf "%s-executor" (include "weirkey.fullname" .) }}
+{{- $access := include "weirkey.accessNamespace" . }}
+{{- /* No ServiceAccount or token rights here: with them Weirkey could act as any ServiceAccount
+in these namespaces. Per-request ServiceAccounts live in the access namespace instead. */}}
 {{- $rules := `
-- apiGroups: [""]
-  resources: [serviceaccounts]
-  verbs: [create, delete]
-- apiGroups: [""]
-  resources: [serviceaccounts/token]
-  verbs: [create]
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [roles, rolebindings]
   verbs: [create, delete]
-# Kubernetes only lets Weirkey grant permissions it holds itself; these are the ones its
-# actions hand out, plus what it reads to find a deployment's pods.
+# Weirkey restarts deployments itself; it reads them to find their pods.
 - apiGroups: [apps]
   resources: [deployments]
-  verbs: [get, patch]
+  verbs: [get]
 - apiGroups: [apps]
   resources: [deployments/scale]
   verbs: [get, patch, update]
@@ -28,9 +24,18 @@
   resources: [pods/log]
   verbs: [get]
 ` }}
+{{- /* Patching a pod template can change its image and ServiceAccount, so name the deployments
+when you can. */}}
+{{- $rules = print $rules "- apiGroups: [apps]\n  resources: [deployments]\n  verbs: [patch]\n" }}
+{{- with .Values.rbac.restartableDeployments }}
+{{- $rules = print $rules (printf "  resourceNames: %s\n" (toJson .)) }}
+{{- end }}
 {{- $clusterWide := eq (toString .Values.rbac.clusterWide) "true" }}
 {{- if and .Values.rbac.namespaces $clusterWide }}
 {{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
+{{- end }}
+{{- if or (eq $access .Release.Namespace) (has $access (.Values.rbac.namespaces | default list)) }}
+{{- fail "rbac.accessNamespace.name must be a namespace of its own, not the release namespace or one of rbac.namespaces: Weirkey can issue a token for any ServiceAccount in it" }}
 {{- end }}
 {{- if not (or .Values.rbac.namespaces $clusterWide) }}
 {{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace" }}
@@ -83,4 +88,33 @@ subjects:
     name: {{ include "weirkey.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $access }}
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $access }}
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "weirkey.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
 {{- end }}

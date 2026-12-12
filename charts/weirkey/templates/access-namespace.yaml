@@ -1,0 +1,7 @@
+{{- if .Values.rbac.accessNamespace.create }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "weirkey.accessNamespace" . }}
+  labels: {{- include "weirkey.labels" . | nindent 4 }}
+{{- end }}

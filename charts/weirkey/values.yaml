@@ -67,6 +67,19 @@ rbac:
   namespaces: []
   # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
   clusterWide: false
+  # Names of the deployments Weirkey may restart, in each of those namespaces. Empty allows
+  # every deployment: Weirkey can then change any deployment's pod template, so whoever controls
+  # the Weirkey pod can run any image as any ServiceAccount there. Scaling isn't affected.
+  restartableDeployments: []
+  # Where Weirkey creates the per-request ServiceAccounts that log access gets, bound into the
+  # target namespaces by RoleBindings. It is the only namespace where Weirkey may create
+  # ServiceAccounts and tokens; keep everything else out of it, since Weirkey can issue a token
+  # for any ServiceAccount there.
+  accessNamespace:
+    # Defaults to <release namespace>-access.
+    name: ""
+    # Set false if you create the namespace yourself.
+    create: true
 
 service:
   type: ClusterIP
