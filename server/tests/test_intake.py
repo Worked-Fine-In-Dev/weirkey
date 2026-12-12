@@ -76,6 +76,20 @@ def test_rules_propose_scope(
             ),
         ),
         (
+            "terraform apply module.app in staging",
+            ("sys-infra", "terraform.apply", ["module.app"], 3600, {}),
+        ),
+        (
+            'terraform destroy module.app["eu"].module.db and aws_instance.web in staging',
+            (
+                "sys-infra",
+                "terraform.destroy",
+                ['module.app["eu"].module.db', "aws_instance.web"],
+                3600,
+                {},
+            ),
+        ),
+        (
             "tofu destroy terraform_data.scratch in staging",
             ("sys-infra", "terraform.destroy", ["terraform_data.scratch"], 3600, {}),
         ),
@@ -356,6 +370,7 @@ def test_rules_refuse_ambiguous_actions(text: str) -> None:
         ("restart the deployment payments", "deployment/payments"),
         ("restart deployment payments for 1 hour", "deployment/payments"),
         ("restart the payments deployment in staging", "deployment/payments"),
+        ("restart the terraform deployment in staging", "deployment/terraform"),
     ],
 )
 def test_rules_find_workload_name(text: str, resource: str) -> None:

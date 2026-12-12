@@ -72,9 +72,12 @@ _TF_VERBS = {
 }
 # Resource types always carry their provider prefix (aws_instance, terraform_data), which keeps
 # system names and ordinary dotted words out.
+_TF_KEY = r'(?:\[(?:\d+|"[^"\]]*")\])?'
+_TF_MODULE = rf"module\.[A-Za-z_][\w-]*{_TF_KEY}"
 _TF_ADDRESS = re.compile(
-    r'(?<![\w.\-"\[])((?:module\.[A-Za-z_][\w-]*(?:\[(?:\d+|"[^"\]]*")\])?\.)*'
-    r'[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:\[(?:\d+|"[^"\]]*")\])?)'
+    rf'(?<![\w.\-"\[])((?:{_TF_MODULE}\.)*[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*{_TF_KEY}'
+    # or a whole module
+    rf"|{_TF_MODULE}(?:\.{_TF_MODULE})*)"
     # An address followed by more address characters (an unsupported instance key) is not
     # taken in part: aws_instance.web[x] must not become aws_instance.web.
     r"(?![\w\[-]|\.\w)"
@@ -116,7 +119,10 @@ class RuleBasedProposer:
 
     def propose(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
-        if _TERRAFORM.search(t):
+        # "terraform" alone may be a workload's name; a Terraform ask has a verb or an address.
+        if _TERRAFORM.search(t) and (
+            _TF_ADDRESS.search(text) or any(re.search(v, t) for v in _TF_VERBS.values())
+        ):
             return self._terraform(text, systems)
         explicit = _EXPLICIT_RESOURCE.search(t)
         namespace = _NAMESPACE.search(t)
