@@ -315,14 +315,18 @@ Argo CD applies it.
 ```
 
 After approval, for each resource:
-1. Weirkey checks that the Argo CD application deploys `path` of `repo`, and refuses otherwise.
+1. Weirkey checks that the Argo CD application deploys `path` of `repo`, as a plain directory
+   source with `directory: {recurse: true}` (Weirkey's files are in subdirectories, which Helm,
+   Kustomize and non-recursive directory sources don't read), and refuses otherwise.
 2. It commits `<path>/<namespace>/<plural>.<group>/<name>.json` to `branch`, or removes the
    file for a delete. It changes only files it wrote, labelled as for objects it creates.
 3. It asks Argo CD to sync only that object, at that commit. A delete prunes only that object.
    An application with automated sync is synced to its own target revision instead, and must
    track `branch`.
 4. It waits for the controller's outcome, as without GitOps. A failed Argo CD sync of the
-   commit fails the request with Argo CD's message. The result records the commit.
+   commit fails the request with Argo CD's message. The result records the commit. The file
+   carries a `weirkey.dev/spec-sha256` annotation, so Weirkey only reads the outcome of an object
+   applied from that commit.
 
 `path` must be a directory only Weirkey writes to, inside the application's source path. Keep
 the application's other files out of it. `argocd.app_namespace` names the application's
@@ -336,7 +340,9 @@ What Weirkey needs:
   Weirkey writes to.
 - **Argo CD:** `WEIRKEY_ARGOCD_URL` and `WEIRKEY_ARGOCD_TOKEN`, the token of a local account
   whose RBAC allows only `get` and `sync` on the configured applications, for example
-  `p, role:weirkey, applications, get, prod/prod-cloud, allow` and the same with `sync`.
+  `p, role:weirkey, applications, get, prod/prod-cloud, allow` and the same with `sync`. Use an
+  `https://` URL; a plain `http://` one sends the token unencrypted, so use it only for an Argo
+  CD server reached inside the cluster's network.
 - **Kubernetes:** `get` on the resource types, to read the outcome (the Helm chart's
   `rbac.gitopsCloudResources`). It never needs create, patch or delete.
 

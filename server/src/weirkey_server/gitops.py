@@ -260,19 +260,34 @@ class ArgoCd:
             raise ExecutorError("Argo CD returned something other than an application")
         return doc
 
-    def check(self, doc: dict[str, Any], repo: str, path: str) -> bool:
-        """Whether the application deploys `path` of `repo`; returns whether it auto-syncs."""
+    def check(self, doc: dict[str, Any], repo: str, path: str) -> tuple[bool, int | None]:
+        """Whether the application deploys `path` of `repo`.
+
+        Returns whether it syncs itself, and the matching source's position (from 1) in a
+        multi-source application.
+        """
         spec = doc.get("spec") or {}
+        name = doc.get("metadata", {}).get("name")
+        many = bool(spec.get("sources"))
         sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
-        for source in sources:
+        for position, source in enumerate(sources, 1):
             base = str(source.get("path") or ".").strip("/")
             inside = base in ("", ".") or path.startswith(f"{base}/")
-            if _same_repo(str(source.get("repoURL") or ""), repo) and inside:
-                return bool((spec.get("syncPolicy") or {}).get("automated"))
-        raise ExecutorError(
-            f"Argo CD application {doc.get('metadata', {}).get('name')} doesn't deploy "
-            f"{path} of {repo}"
-        )
+            if not (_same_repo(str(source.get("repoURL") or ""), repo) and inside):
+                continue
+            # Weirkey's files are in subdirectories, which only a recursive directory app reads.
+            directory = source.get("directory")
+            plain = all(source.get(k) is None for k in ("helm", "kustomize", "plugin", "chart"))
+            if not (plain and isinstance(directory, dict) and directory.get("recurse") is True):
+                raise ExecutorError(
+                    f"Argo CD application {name} must read {source.get('path') or '.'} as a "
+                    "plain directory with directory.recurse: true, or it won't deploy "
+                    "Weirkey's files"
+                )
+            automated = (spec.get("syncPolicy") or {}).get("automated")
+            auto = isinstance(automated, dict) and automated.get("enabled") is not False
+            return auto, position if many else None
+        raise ExecutorError(f"Argo CD application {name} doesn't deploy {path} of {repo}")
 
     def sync(
         self,
@@ -280,6 +295,7 @@ class ArgoCd:
         resource: dict[str, str],
         revision: str | None,
         prune: bool,
+        position: int | None = None,
     ) -> bool:
         """Sync only `resource`; False when another operation is still running."""
         body: dict[str, Any] = {
@@ -289,7 +305,9 @@ class ArgoCd:
         }
         if app["app_namespace"]:
             body["appNamespace"] = app["app_namespace"]
-        if revision:
+        if revision and position:
+            body["sourcePositions"], body["revisions"] = [position], [revision]
+        elif revision:
             body["revision"] = revision
         resp = self._send("POST", app, "/sync", body)
         if resp.status_code == 200:
@@ -306,7 +324,8 @@ def sync_failure(doc: dict[str, Any], revision: str, resource: dict[str, str]) -
     """Argo CD's message, if its sync of `revision` failed."""
     op = (doc.get("status") or {}).get("operationState") or {}
     result = op.get("syncResult") or {}
-    if op.get("phase") not in FAILED_PHASES or result.get("revision") != revision:
+    synced = [result.get("revision"), *(result.get("revisions") or [])]
+    if op.get("phase") not in FAILED_PHASES or revision not in synced:
         return None
     for res in result.get("resources") or []:
         if all(res.get(k) == v for k, v in resource.items()) and res.get("message"):
