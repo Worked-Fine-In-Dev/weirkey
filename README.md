@@ -557,7 +557,8 @@ and `WEIRKEY_RUNNER_TOKEN`.
 Anyone who may run builds of the configuration can start a custom build with any branch and
 parameters, and so can use its runner token and cloud credentials. Keep the configuration in a
 project where only Weirkey's user has the Run build permission, and only admins can edit
-settings or push to its versioned-settings branch.
+settings or push to `ref` and the versioned-settings branch: the build runs the step and
+Terraform code from `ref` with those credentials.
 
 ## Policy
 
