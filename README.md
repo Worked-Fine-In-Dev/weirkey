@@ -321,8 +321,9 @@ as is any reference (a `...Ref` or `...Refs` field) whose `external` names
 another project, a folder or an organization, or whose `namespace` is another namespace, as is
 any other string (a KafkaConnect `secretPaths` entry, say) with a `projects/<id>` path for
 another project or a `folders/<number>` or `organizations/<number>` path, outside `labels`,
-`tags` and `annotations` maps (public images, `projects/<any>/global/images/...`, are allowed
-except in IAM `resourceRef`s). Google writes some paths with the project number
+`tags` and `annotations` maps (images, `projects/<id>/global/images/...`, are allowed from
+Google's public image projects such as `debian-cloud` and from those listed in the system's
+`config.image_projects`, except in IAM `resourceRef`s). Google writes some paths with the project number
 (`projects/123456789/...`); those are refused unless the system's config sets
 `"project_number": "123456789"`; so are folder or organization annotations in the system's config. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
