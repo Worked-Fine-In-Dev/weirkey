@@ -491,8 +491,9 @@ Anyone who can push to `ref` can still use the context, so protect `ref`.
 Weirkey starts a build of the CodeBuild `project` on `ref`, with the environment variables
 `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/aws-codebuild/buildspec.yml`](examples/aws-codebuild/buildspec.yml), and set
-`RELEASE_VERSION`, `WEIRKEY_API_URL` and the runner token's secret in it. Weirkey uses AWS's
+[`examples/aws-codebuild/buildspec.yml`](examples/aws-codebuild/buildspec.yml), set
+`WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt` as
+for GitLab CI. Weirkey uses AWS's
 default credentials, such as IRSA on its service account, and needs only `codebuild:StartBuild`
 and `codebuild:StopBuild` on the project; set `WEIRKEY_RUNNER_TOKEN` too. Set the project's build
 timeout long enough for a slow apply.
