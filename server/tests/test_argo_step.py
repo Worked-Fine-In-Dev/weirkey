@@ -16,6 +16,7 @@ from .test_cli import FixedPolicy
 EXAMPLES = Path(__file__).parents[2] / "examples" / "argo-workflows"
 TEMPLATE = yaml.safe_load((EXAMPLES / "weirkey-request-access.yaml").read_text())
 (STEP,) = TEMPLATE["spec"]["templates"]
+GATE_FAILED = "weirkey gate failed; its error is above"
 
 
 @pytest.fixture
@@ -102,7 +103,10 @@ def test_undecided_is_cancelled(step, staging: dict[str, Any]) -> None:  # type:
 
 def test_unscoped_fails(step, client: TestClient) -> None:  # type: ignore[no-untyped-def]
     code, out = step(text="give me something")
-    assert "(not created)" in code and out == {"request-id": "", "status": ""}
+    assert code == GATE_FAILED and out == {
+        "request-id": "",
+        "status": "",
+    }
     (req,) = client.get("/v1/requests").json()
     assert req["status"] == "cancelled"
 
@@ -110,7 +114,7 @@ def test_unscoped_fails(step, client: TestClient) -> None:  # type: ignore[no-un
 def test_execute_must_complete(app, step, staging: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
     app.state.policy = FixedPolicy("allow")
     code, _ = step(**scale(staging, execute="true"))
-    assert "not completed" in code
+    assert code == GATE_FAILED
 
 
 def test_scope_without_an_action_is_refused(step, client: TestClient) -> None:  # type: ignore[no-untyped-def]

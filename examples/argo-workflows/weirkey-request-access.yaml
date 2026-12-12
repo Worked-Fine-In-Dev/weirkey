@@ -113,7 +113,8 @@ spec:
           for name, value in (("request-id", req.get("id", "")), ("status", req.get("status", ""))):
               with open(os.path.join(env("WK_OUT"), name), "w") as f:
                   f.write(str(value))
-          if code or not req:
+          if not req:
+              sys.exit("weirkey gate failed; its error is above")
+          if code:
               want = "completed" if execute else "approved"
-              sys.exit(f"Weirkey request {req.get('id', '(not created)')} is "
-                       f"{req.get('status', 'failed')}, not {want}")
+              sys.exit(f"Weirkey request {req['id']} is {req['status']}, not {want}")
