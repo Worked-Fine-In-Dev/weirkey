@@ -129,6 +129,20 @@ jobs:
           "${prefect[@]}" pytest -q -p no:cacheprovider sdk-python/tests/test_prefect.py
           (cd examples/prefect && "${prefect[@]}" python -c "import flow")
 
+  dagster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # dagster pins watchdog<7, which Google ADK can't use, so it gets its own environment.
+      - name: Assets with the Weirkey asset materialize
+        run: |
+          uv run --isolated --no-project --python 3.12 --with "$PWD/sdk-python" \
+            --with "$PWD/server" --with dagster==1.13.33 --with pytest \
+            pytest -q -p no:cacheprovider server/tests/test_dagster.py
+
   policy:
     runs-on: ubuntu-latest
     steps:
