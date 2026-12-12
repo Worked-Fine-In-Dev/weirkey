@@ -76,6 +76,7 @@ class FakeArgo:
         self.busy = 0
         self.fail: str | None = None
         self.applies = True
+        self.ignored: dict[str, Any] = {}
 
     def handler(self, req: httpx.Request) -> httpx.Response:
         assert req.headers["Authorization"] == "Bearer argo-token"
@@ -106,6 +107,8 @@ class FakeArgo:
             if body["prune"]:
                 self.cluster.objects.pop("logs", None)
         else:
+            live = (self.cluster.objects.get("logs") or {}).get("spec") or {}
+            doc["spec"].update({k: live[k] for k in self.ignored if k in live})
             self.cluster.patch_namespaced_custom_object(
                 "",
                 "",
@@ -249,6 +252,7 @@ def test_multi_source_apps_and_url_spelling(argo: FakeArgo) -> None:
     argo.app["spec"] = {
         "sources": [
             {"repoURL": "https://charts.example.com", "chart": "x"},
+            {"repoURL": URL, "ref": "values"},
             {
                 "repoURL": "https://GIT.example.com/acme/gitops/",
                 "path": ".",
@@ -259,7 +263,7 @@ def test_multi_source_apps_and_url_spelling(argo: FakeArgo) -> None:
     out = run(argo)["resources"][f"{BUCKETS}/logs"]
     assert out["ready"] is True
     sync = argo.syncs[0]
-    assert sync["sourcePositions"] == [2] and sync["revisions"] == [out["commit"]]
+    assert sync["sourcePositions"] == [3] and sync["revisions"] == [out["commit"]]
     assert "revision" not in sync
 
 
@@ -420,3 +424,14 @@ def test_the_plan_records_the_gitops_target() -> None:
     plan = ex.plan(gitops_grant(argocd={"application": "cloud", "app_namespace": "teams"}))
     assert plan["gitops"]["repo"] == URL
     assert plan["gitops"]["argocd"] == {"application": "cloud", "app_namespace": "teams"}
+
+
+def test_a_field_argo_cd_left_unchanged_is_not_ready(argo: FakeArgo) -> None:
+    run(argo)
+    ex = executor(argo)
+    g = gitops_grant(wait=0)
+    plan = ex.plan(g)
+    plan["spec"] = {**SPEC, "name": "acme-logs-2"}
+    argo.ignored = {"name": True}
+    out = ex.run(g, plan)["resources"][f"{BUCKETS}/logs"]
+    assert out["ready"] is False

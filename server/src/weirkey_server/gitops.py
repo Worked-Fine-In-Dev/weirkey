@@ -271,6 +271,8 @@ class ArgoCd:
         many = bool(spec.get("sources"))
         sources = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
         for position, source in enumerate(sources, 1):
+            if source.get("ref") and not source.get("path"):
+                continue  # only lends its files (e.g. Helm values) to other sources
             base = str(source.get("path") or ".").strip("/")
             inside = base in ("", ".") or path.startswith(f"{base}/")
             if not (_same_repo(str(source.get("repoURL") or ""), repo) and inside):
