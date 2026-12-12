@@ -81,6 +81,34 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## Airflow
+
+`weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a
+GPU pool, a bucket or short-lived access once someone approves it. It works on Apache Airflow
+3 and 2.10+, and so on Amazon MWAA, Google Cloud Composer and Astronomer. Install `weirkey` in
+the Airflow environment and add a connection `weirkey_default` whose host is the Weirkey URL
+and whose password is the DAG's agent token. Example: [examples/airflow](examples/airflow).
+
+```python
+from weirkey.airflow import WeirkeyRequestOperator
+
+gpus = WeirkeyRequestOperator(
+    task_id="gpus",
+    system="ml-prod",
+    action="kubernetes.scale",
+    scope_resources=["deployment/gpu-pool"],
+    scope_params={"replicas": 8},
+    justification="nightly training run {{ run_id }}",
+)
+```
+
+Or ask in plain language with `text="..."`. The task waits in the triggerer, not a worker slot
+(`deferrable=False` polls from the worker instead). It fails unless the request is approved,
+and cancels the request if no one decides within `decision_timeout` seconds or the task is
+killed. `execute_change=True` also has Weirkey make the approved change. The task returns only
+the request's id and status, so no credential reaches XCom; a later task can collect one with
+`WeirkeyHook().credentials(request_id)`.
+
 ## MCP server
 
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
