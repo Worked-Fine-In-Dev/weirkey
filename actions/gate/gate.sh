@@ -28,9 +28,18 @@ fi
 if [[ "$INPUT_EXECUTE" == "true" ]]; then args+=(--execute); fi
 
 out="$RUNNER_TEMP/weirkey-gate-$$.json"
-code=0
+# Cancelling a job signals this script, not its children, so pass the signal on: `weirkey gate`
+# then cancels the request. Keep waiting until it has exited.
 uvx --isolated --python '>=3.12' --from "$GITHUB_ACTION_PATH/../../sdk-python" \
-  weirkey "${args[@]}" >"$out" || code=$?
+  weirkey "${args[@]}" >"$out" &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
+code=0
+while true; do
+  wait "$pid" && code=0 || code=$?
+  kill -0 "$pid" 2>/dev/null || break
+done
+trap - INT TERM
 
 if id=$(jq -r '.id // empty' "$out" 2>/dev/null) && [[ -n "$id" ]]; then
   status=$(jq -r '.status' "$out")
