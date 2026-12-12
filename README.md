@@ -698,9 +698,10 @@ What Weirkey needs:
 ```
 
 `repository` is the project slug from Project Settings and `workspace` the directory of the
-configuration. Projects in GitHub App and GitLab organizations have slugs like
+configuration. Projects in GitHub App organizations have slugs like
 `circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
-Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. Set
+Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. CircleCI's
+API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for those. Set
 `WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
 pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
 needs no `definition`.
