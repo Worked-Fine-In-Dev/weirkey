@@ -1,5 +1,6 @@
 """The generic pipeline step (Azure ML, SageMaker), run against a real server."""
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -144,3 +145,21 @@ def test_azureml_pipeline_waits_for_the_approval() -> None:
     assert set(request["environment_variables"]) >= {"WEIRKEY_API_URL", "WEIRKEY_TOKEN_SECRET"}
     train = pipeline["jobs"]["train"]["inputs"]["approval"]
     assert train == "${{parent.jobs.request_gpus.outputs.approval}}"
+
+
+def test_sagemaker_example() -> None:
+    src = (Path(__file__).parents[2] / "examples" / "sagemaker" / "pipeline.py").read_text()
+    steps = {
+        f.name: {k.arg: k.value for k in d.keywords}
+        for f in ast.parse(src).body
+        if isinstance(f, ast.FunctionDef)
+        for d in f.decorator_list
+        if isinstance(d, ast.Call) and getattr(d.func, "id", None) == "step"
+    }
+    assert set(steps) == {"request_gpus", "train"}
+    ask = ast.unparse(
+        next(f for f in ast.parse(src).body if getattr(f, "name", "") == "request_gpus")
+    )
+    timeout = int(re.search(r"timeout=(\d+)", ask)[1])  # type: ignore[index]
+    assert ast.literal_eval(steps["request_gpus"]["max_runtime_in_seconds"]) > timeout
+    assert "train(request_gpus())" in src
