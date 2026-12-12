@@ -62,10 +62,10 @@ class Tekton(CiRunner):
         if not isinstance(sa, str) or not NAME.match(sa):
             raise InvalidInputError(f"{grant.system_name} has an invalid config.service_account")
         context, in_cluster = cfg.get("context"), bool(cfg.get("in_cluster"))
-        # Locks are per repository: the same namespace and Pipeline on two clusters are two.
-        cluster = context if isinstance(context, str) else "in-cluster" if in_cluster else None
         return {
-            "repository": f"{cluster}/{ns}/{pipeline}" if cluster else f"{ns}/{pipeline}",
+            # The lock's key. A context's name doesn't tell which cluster it reaches, so the same
+            # namespace and Pipeline share a lock on every cluster rather than risk two runs.
+            "repository": f"{ns}/{pipeline}",
             "namespace": ns,
             "pipeline": pipeline,
             "ref": ref,

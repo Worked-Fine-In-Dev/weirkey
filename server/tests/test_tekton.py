@@ -265,7 +265,7 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
-def test_the_same_pipeline_on_another_cluster_is_locked_separately() -> None:
+def test_every_cluster_shares_the_lock() -> None:
     scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
     tekton = Tekton(None, None, None)
 
@@ -276,9 +276,8 @@ def test_the_same_pipeline_on_another_cluster_is_locked_separately() -> None:
             ]
         )
 
-    assert repository({}) == "ci/weirkey"
-    assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
-    assert repository({"context": "prod"}) != repository({"context": "staging"})
+    # Contexts can name the same cluster, so their runs must not lock separately.
+    assert repository({}) == repository({"in_cluster": True}) == repository({"context": "prod"})
 
 
 def test_the_example_pipeline() -> None:
