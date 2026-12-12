@@ -15,7 +15,7 @@ from weirkey.airflow import WeirkeyRequestOperator
 def nightly_training() -> None:
     gpus = WeirkeyRequestOperator(
         task_id="gpus",
-        system="ml-prod",
+        system="{{ var.value.weirkey_ml_prod_system_id }}",
         action="kubernetes.scale",
         scope_resources=["deployment/gpu-pool"],
         scope_params={"replicas": 8},

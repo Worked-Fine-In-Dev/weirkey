@@ -8,7 +8,7 @@ host is the Weirkey URL and whose password is the DAG's Weirkey token:
 
     gpus = WeirkeyRequestOperator(
         task_id="gpus",
-        system="ml-prod",
+        system="{{ var.value.weirkey_ml_prod_system_id }}",
         action="kubernetes.scale",
         scope_resources=["deployment/gpu-pool"],
         scope_params={"replicas": 8},

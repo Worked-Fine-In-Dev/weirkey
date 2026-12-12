@@ -94,7 +94,7 @@ from weirkey.airflow import WeirkeyRequestOperator
 
 gpus = WeirkeyRequestOperator(
     task_id="gpus",
-    system="ml-prod",
+    system="{{ var.value.weirkey_ml_prod_system_id }}",
     action="kubernetes.scale",
     scope_resources=["deployment/gpu-pool"],
     scope_params={"replicas": 8},
@@ -102,7 +102,8 @@ gpus = WeirkeyRequestOperator(
 )
 ```
 
-Or ask in plain language with `text="..."`. The task waits in the triggerer, not a worker slot
+`system` takes the system's ID, kept here in an Airflow Variable. Or ask in plain language
+with `text="..."`. The task waits in the triggerer, not a worker slot
 (`deferrable=False` polls from the worker instead). It fails unless the request is approved,
 and cancels the request if no one decides within `decision_timeout` seconds or the task is
 killed. `execute_change=True` also has Weirkey make the approved change. The task returns only
