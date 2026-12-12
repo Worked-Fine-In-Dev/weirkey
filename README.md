@@ -750,8 +750,8 @@ Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substituti
 `_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
-and set `RELEASE_VERSION`, `WEIRKEY_API_URL` and the runner token's secret in it. Turn off the
-trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
 Application Default Credentials, such as Workload Identity on its service account, which need
 `roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
 account; set `WEIRKEY_RUNNER_TOKEN` too.
