@@ -76,7 +76,8 @@ rbac:
   # ServiceAccounts and tokens; keep everything else out of it, since Weirkey can issue a token
   # for any ServiceAccount there.
   accessNamespace:
-    # Defaults to <release namespace>-access.
+    # Defaults to <release namespace>-access. Change it only with no log grants open: Weirkey
+    # loses the right to delete their ServiceAccounts in the old namespace.
     name: ""
     # Set false if you create the namespace yourself.
     create: true
