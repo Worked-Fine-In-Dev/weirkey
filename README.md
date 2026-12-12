@@ -294,9 +294,9 @@ ASO manages, and on delete removes, whatever Azure resource a spec points at, an
 that already exists. So specs can't point anywhere the approver doesn't see: `spec.owner` must
 be `{"name": ...}`, an object in the request's namespace (never an `armId`); `spec.azureName` is
 refused unless the system's config sets `"allow_azure_name": true`, so the Azure name is the
-object's name; and any other `armId` in the spec must lie under one of the ARM IDs in the
-system's `config.arm_scopes`, e.g. `["/subscriptions/<id>/resourceGroups/staging"]` (none are
-allowed without it). Give ASO an identity that reaches only the subscription or resource groups
+object's name; and the `armId` of any other reference (a `...Reference` field) must lie under
+one of the ARM IDs in the system's `config.arm_scopes`, each naming at least a subscription,
+e.g. `["/subscriptions/<id>/resourceGroups/staging"]` (none are allowed without it). Give ASO an identity that reaches only the subscription or resource groups
 the system is for.
 
 ## Google Cloud resources through Kubernetes (Config Connector)
