@@ -39,6 +39,13 @@ runs:
         WEIRKEY_WORKSPACE: ${{ inputs.working-directory }}
         WEIRKEY_TERRAFORM: ${{ inputs.terraform }}
         WEIRKEY_PIPELINE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # This step holds the runner token, so nothing is resolved or built here: the SDK's
+      # dependencies come from the repository's uv.lock (exact versions and hashes, wheels only)
+      # and the SDK itself runs from this checkout of the action.
       run: |
-        uvx --isolated --python '>=3.12' --from "$GITHUB_ACTION_PATH/../../sdk-python" \
-          weirkey terraform run
+        root="$GITHUB_ACTION_PATH/../.."
+        export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/weirkey-venv"
+        uv sync --quiet --frozen --no-dev --no-build --package weirkey --no-install-project \
+          --python '>=3.12' --project "$root"
+        PYTHONPATH="$root/sdk-python/src" uv run --no-sync --frozen --package weirkey --project "$root" \
+          python -P -m weirkey terraform run
