@@ -36,7 +36,7 @@ jobs:
       - run: terraform init -input=false
         working-directory: ${{ inputs.workspace }}
       # This step gets WEIRKEY_RUNNER_TOKEN: pin it to a release's commit SHA, never a branch.
-      - uses: Worked-Fine-In-Dev/weirkey/actions/terraform@v0.2.0
+      - uses: Worked-Fine-In-Dev/weirkey/actions/terraform@RELEASE_COMMIT_SHA
         with:
           api-url: ${{ vars.WEIRKEY_API_URL }}
           runner-token: ${{ secrets.WEIRKEY_RUNNER_TOKEN }}

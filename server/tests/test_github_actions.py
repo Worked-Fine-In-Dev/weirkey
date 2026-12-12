@@ -308,4 +308,8 @@ def test_the_action_and_example_workflow() -> None:
         assert "${{" not in s.get("run", ""), "inputs go through env or with, never into scripts"
         if "uses" in s and not s["uses"].startswith("Worked-Fine-In-Dev/"):
             assert re.search(r"@[0-9a-f]{40}$", s["uses"]), s["uses"]
-    assert job["steps"][-1]["uses"].startswith("Worked-Fine-In-Dev/weirkey/actions/terraform@")
+    # It gets the runner token, so the example names no branch or tag that could move.
+    assert (
+        job["steps"][-1]["uses"]
+        == "Worked-Fine-In-Dev/weirkey/actions/terraform@RELEASE_COMMIT_SHA"
+    )
