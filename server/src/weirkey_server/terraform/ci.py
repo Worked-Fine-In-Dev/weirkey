@@ -4,8 +4,9 @@ Weirkey starts the pipeline with the run's ID and workspace name (the pipeline m
 directory); the job's Weirkey step plans only the approved
 addresses, has Weirkey check the plan and applies it only if Weirkey allows it (see
 `pipeline`). Weirkey waits for the plan within the request's window and for the apply until
-the window plus `RUN_GRACE`; an apply still running then is left to finish and keeps the
-project locked. A pipeline that never planned or never started its apply is cancelled.
+the window plus `RUN_GRACE`; an apply still running then is left to finish. It keeps the
+project locked until a request comes after that grace, and can still report its outcome.
+A pipeline that never planned or never started its apply is cancelled.
 """
 
 import re
