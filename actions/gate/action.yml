@@ -72,4 +72,6 @@ runs:
         INPUT_JUSTIFICATION: ${{ inputs.justification }}
         INPUT_TIMEOUT: ${{ inputs.timeout }}
         INPUT_EXECUTE: ${{ inputs.execute }}
-      run: '"$GITHUB_ACTION_PATH/gate.sh"'
+      # exec: on cancellation the runner signals this shell, so gate.sh must be that process to
+      # trap the signal and cancel the request.
+      run: 'exec "$GITHUB_ACTION_PATH/gate.sh"'
