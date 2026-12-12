@@ -426,8 +426,8 @@ Job/Cancel on the job, and `WEIRKEY_RUNNER_TOKEN`.
 Weirkey builds the job with the parameters `weirkey_run` and `weirkey_workspace`. Its
 Jenkinsfile checks out `ref`, runs `terraform init`, then `weirkey terraform run`, which works as
 on GitHub Actions. Start from [`examples/jenkins/Jenkinsfile`](examples/jenkins/Jenkinsfile) in
-a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` only, and set
-`RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`. Keep the
+a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` only, and commit
+`weirkey-requirements.txt` as for GitLab CI. Keep the
 `weirkey-runner-token` credential and the cloud credentials in a folder that holds only this
 job, and let only administrators configure the job or replay its builds: either lets someone
 run their own script with the credentials.
