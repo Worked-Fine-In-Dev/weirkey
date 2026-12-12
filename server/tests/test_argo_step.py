@@ -1,5 +1,6 @@
 """The Argo Workflows step template, its script run against a real server."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -76,9 +77,11 @@ def env_input_names() -> list[str]:
     return [p["name"] for p in STEP["inputs"]["parameters"]]
 
 
-def test_approved(app, step, staging: dict[str, Any], client: TestClient) -> None:  # type: ignore[no-untyped-def]
+def test_approved(app, step, staging: dict[str, Any], client: TestClient, capsys) -> None:  # type: ignore[no-untyped-def]
     app.state.policy = FixedPolicy("allow")
     code, out = step(**scale(staging))
+    logged = json.loads(capsys.readouterr().out)
+    assert set(logged) == {"id", "status", "system_id", "scope", "policy"}
     assert code == 0 and out["status"] == "approved"
     req = client.get(f"/v1/requests/{out['request-id']}").json()
     assert req["scope"]["resources"] == ["deployment/web", "deployment/api"]

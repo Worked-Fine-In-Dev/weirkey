@@ -99,8 +99,13 @@ spec:
           out = io.StringIO()
           with contextlib.redirect_stdout(out):
               code = app(args, prog_name="weirkey", standalone_mode=False)
-          print(out.getvalue())
           req = json.loads(out.getvalue()) if out.getvalue().strip() else {}
+          # Anyone who can read the logs sees this; print only what the run needs.
+          if req:
+              last = (req.get("decisions") or [None])[-1]
+              shown = {k: req.get(k) for k in ("id", "status", "system_id", "scope")}
+              shown["policy"] = last and {"outcome": last["outcome"], "reasons": last["reasons"]}
+              print(json.dumps(shown, indent=2))
           os.makedirs(env("WK_OUT"), exist_ok=True)
           for name, value in (("request-id", req.get("id", "")), ("status", req.get("status", ""))):
               with open(os.path.join(env("WK_OUT"), name), "w") as f:
