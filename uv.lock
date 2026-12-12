@@ -3054,7 +3054,7 @@ mcp = [
 
 [package.metadata]
 requires-dist = [
-    { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.17" },
+    { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.24" },
     { name = "azure-keyvault-secrets", marker = "extra == 'azure'", specifier = ">=4.8" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.34" },
     { name = "google-cloud-secret-manager", marker = "extra == 'gcp'", specifier = ">=2.20" },
