@@ -1,9 +1,11 @@
 """Spacelift, through its GraphQL API.
 
-Spacelift has no targeted run, so Weirkey starts a tracked run and, once it waits for
-confirmation, replans it with only the approved addresses (a targeted replan, available on
-Spacelift's Business plan and above). Each system's `workspace` is a stack ID. The stack must
-not autodeploy, or Spacelift would apply the full plan before Weirkey could check it.
+Spacelift has no targeted run, so for an apply or destroy Weirkey starts a tracked run and, once
+it waits for confirmation, replans it with only the approved addresses (a targeted replan,
+available on Spacelift's Business plan and above). Each system's `workspace` is a stack ID. The
+stack must not autodeploy, or Spacelift would apply the full plan before Weirkey could check it.
+`terraform.plan` uses a proposed run instead: it can never be applied and never triggers
+dependent stacks, but it plans the whole stack.
 """
 
 import time
@@ -17,7 +19,7 @@ import httpx
 from weirkey_server.errors import ExecutorError
 from weirkey_server.execution import RUN_GRACE, Grant
 from weirkey_server.models import utcnow
-from weirkey_server.terraform import check
+from weirkey_server.terraform import check, in_scope
 
 TIMEOUT = 30.0
 POLL_SECONDS = 5.0
@@ -124,15 +126,14 @@ class _Run:
         found = self._api("query($stack: ID!) { stack(id: $stack) { autodeploy } }", stack=stack)
         if not found["stack"]:
             raise ExecutorError(f"no Spacelift stack {stack!r}, or the API key can't see it")
+        if plan["action"] == "terraform.plan":
+            return self._proposed()
         if found["stack"]["autodeploy"]:
             raise ExecutorError(
                 f"Spacelift stack {stack!r} applies plans automatically; turn off autodeploy "
                 "so Weirkey can check the plan before it is applied"
             )
-        rid = self._api(
-            "mutation($stack: ID!) { runTrigger(stack: $stack, runType: TRACKED) { id } }",
-            stack=stack,
-        )["runTrigger"]["id"]
+        rid = self._trigger("TRACKED")
         result: dict[str, Any] = {"run": rid, "url": self._web + rid, "applied": False}
 
         # The approval allows starting a change only within the window.
@@ -164,9 +165,6 @@ class _Run:
             # An unconfirmed run blocks every later run on the stack.
             self._discard(rid)
             raise
-        if plan["action"] == "terraform.plan":
-            self._discard(rid)
-            return result
         if not run["canConfirm"]:
             self._discard(rid)
             raise ExecutorError(
@@ -183,6 +181,30 @@ class _Run:
         if done["state"] != "FINISHED":
             raise ExecutorError(f"the Spacelift apply ended {done['state']} ({result['url']})")
         return {**result, "applied": True}
+
+    def _trigger(self, run_type: str) -> str:
+        rid: str = self._api(
+            f"mutation($stack: ID!) {{ runTrigger(stack: $stack, runType: {run_type}) {{ id }} }}",
+            stack=self._stack,
+        )["runTrigger"]["id"]
+        return rid
+
+    def _proposed(self) -> dict[str, Any]:
+        """Plan only. A proposed run can't be confirmed, and unlike a tracked run it never
+        triggers the stack's dependents. It can't be targeted, so it plans the whole stack;
+        only the approved addresses' changes are recorded."""
+        rid = self._trigger("PROPOSED")
+        result: dict[str, Any] = {"run": rid, "url": self._web + rid, "applied": False}
+        self._planned(rid, result, plans=1)
+        found = self._changes(rid)
+        targets = self._plan["targets"]
+        result["changes"] = [
+            c
+            for c in found
+            if all(in_scope(a, targets) for a in (c["address"], c.get("previous_address")) if a)
+        ]
+        result["other_changes"] = len(found) - len(result["changes"])
+        return result
 
     def _planned(self, rid: str, result: dict[str, Any], plans: int) -> dict[str, Any]:
         """Wait until the run has waited for confirmation `plans` times, or has ended."""
