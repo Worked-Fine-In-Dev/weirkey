@@ -14,7 +14,7 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 from weirkey_server import controllers
-from weirkey_server.controllers import AckExecutor, AsoExecutor, parse_resource
+from weirkey_server.controllers import AckExecutor, AsoExecutor, KccExecutor, parse_resource
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
@@ -655,3 +655,66 @@ def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
     with pytest.raises(ExecutorError, match="won't apply its spec"):
         aso_run(fake, aso_ready("True", ""))
     assert fake.applied == []
+
+
+GCS = "storagebuckets.storage.cnrm.cloud.google.com"
+
+
+def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
+    fake.group, fake.plural, fake.kind = (
+        "storage.cnrm.cloud.google.com",
+        "storagebuckets",
+        "StorageBucket",
+    )
+    fake.react = react
+    ex = KccExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action=kw.pop("action", "gcp.apply"),
+        resources=[f"{GCS}/logs"],
+        params=kw.pop("params", {"spec": {"location": "EU"}}),
+        system_config={"namespace": "cloud", "kinds": [GCS], **kw.pop("config", {})},
+    )
+    return ex.run(g, ex.plan(g))
+
+
+def kcc_status(status: str, reason: str) -> Any:
+    def react(obj: dict[str, Any]) -> None:
+        cond = {"type": "Ready", "status": status, "reason": reason, "message": f"{reason} here"}
+        obj["status"] = {"conditions": [cond], "observedGeneration": obj["metadata"]["generation"]}
+
+    return react
+
+
+def test_kcc_plan_refuses_other_clouds() -> None:
+    g = grant(action="gcp.apply", resources=[f"{BUCKETS}/logs"], system_config={"kinds": [GCS]})
+    with pytest.raises(InvalidInputError, match="cnrm.cloud.google.com, e.g. storagebuckets"):
+        KccExecutor(api_client=no_cluster).plan(g)
+
+
+def test_kcc_ready_from_status_observed_generation(fake: FakeCluster) -> None:
+    out = kcc_run(fake, kcc_status("True", "UpToDate"))
+    assert out["resources"] == {f"{GCS}/logs": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["apiVersion"] == "storage.cnrm.cloud.google.com/v1alpha1"
+
+
+@pytest.mark.parametrize("reason", ["ManagementConflict", "DependencyInvalid"])
+def test_kcc_conflicts_fail(fake: FakeCluster, reason: str) -> None:
+    with pytest.raises(ExecutorError, match=f"kcc controller could not apply it: {reason} here"):
+        kcc_run(fake, kcc_status("False", reason))
+
+
+def test_kcc_retried_failures_keep_waiting(fake: FakeCluster) -> None:
+    out = kcc_run(fake, kcc_status("False", "UpdateFailed"), config={"wait_seconds": 0})
+    assert out["resources"][f"{GCS}/logs"]["ready"] is False
+
+
+def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {
+        "metadata": {
+            **MINE,
+            "uid": "u1",
+            "annotations": {"cnrm.cloud.google.com/deletion-policy": "abandon"},
+        }
+    }
+    out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
+    assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}

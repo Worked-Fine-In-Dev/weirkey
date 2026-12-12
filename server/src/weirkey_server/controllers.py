@@ -1,4 +1,4 @@
-"""Cloud resources through Kubernetes controllers: ACK (AWS) and ASO (Azure Service Operator).
+"""Cloud resources through Kubernetes controllers: ACK (AWS), ASO (Azure) and Config Connector.
 
 The controller holds the cloud credentials and turns custom resources (a `Bucket` in
 `s3.services.k8s.aws`, say) into real cloud resources. Weirkey creates, updates and deletes those
@@ -370,5 +370,28 @@ class AsoExecutor(ControllerExecutor):
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
         ready = conditions.get("Ready")
         if ready and ready.get("status") == "False" and ready.get("severity") == "Error":
+            return ready
+        return None
+
+
+class KccExecutor(ControllerExecutor):
+    """Google Cloud Config Connector: systems of kind `kcc`, actions `gcp.apply`/`gcp.delete`."""
+
+    kind = "kcc"
+    prefix = "gcp"
+    group_suffix = ".cnrm.cloud.google.com"
+    example = "storagebuckets.storage.cnrm.cloud.google.com/logs"
+    keeps_on_delete = {"cnrm.cloud.google.com/deletion-policy": {"abandon"}}
+    # Config Connector retries most failures (UpdateFailed, DependencyNotReady); these need a
+    # different spec or another resource to give way first.
+    terminal_reasons = frozenset({"ManagementConflict", "DependencyInvalid"})
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        ready = conditions.get("Ready")
+        if (
+            ready
+            and ready.get("status") == "False"
+            and ready.get("reason") in self.terminal_reasons
+        ):
             return ready
         return None

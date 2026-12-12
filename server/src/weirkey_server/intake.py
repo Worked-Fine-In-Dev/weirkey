@@ -159,7 +159,8 @@ kubernetes.rollout_restart, kubernetes.scale or kubernetes.pods.logs; resources 
 deployment/<name>. On "ack" systems (AWS resources through Kubernetes) use aws.apply with one
 resource like buckets.s3.services.k8s.aws/<name> and the resource's spec in params.spec, or
 aws.delete. On "aso" systems (Azure, likewise) use azure.apply or azure.delete with resources
-like resourcegroups.resources.azure.com/<name>.
+like resourcegroups.resources.azure.com/<name>; on "kcc" systems (Google Cloud) use gcp.apply
+or gcp.delete with resources like storagebuckets.storage.cnrm.cloud.google.com/<name>.
 Reply with a single JSON object, either
 {"system_id": "...", "action": "...", "resources": ["..."], "duration_seconds": 3600,
  "params": {}, "rationale": "..."}

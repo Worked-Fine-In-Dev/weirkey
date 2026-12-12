@@ -283,6 +283,25 @@ waiting. Requests can't set annotations, since ASO reads them for credentials an
 policy. A delete with reconcile policy `detach-on-delete` or `skip` records
 `"cloud_resource_kept": true`.
 
+## Google Cloud resources through Kubernetes (Config Connector)
+
+Systems of kind `kcc` do the same for Google Cloud through
+[Config Connector](https://cloud.google.com/config-connector/docs/overview), with actions
+`gcp.apply` and `gcp.delete` and API groups ending in `.cnrm.cloud.google.com`:
+
+```bash
+weirkey request --system gcp-staging --action gcp.apply \
+  --resource storagebuckets.storage.cnrm.cloud.google.com/acme-payments-logs \
+  --param 'spec={"location": "EU"}'
+```
+
+Config, ownership, `wait_seconds` and RBAC work as for `ack`. Set the project with the
+`cnrm.cloud.google.com/project-id` annotation in the system's `annotations` (or on the
+namespace); requests can't set it. A `Ready=False` condition with reason `ManagementConflict` or
+`DependencyInvalid` fails the request; other reasons, such as `UpdateFailed`, mean Config
+Connector is still retrying, so Weirkey keeps waiting. A delete with deletion policy `abandon`
+records `"cloud_resource_kept": true`.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
