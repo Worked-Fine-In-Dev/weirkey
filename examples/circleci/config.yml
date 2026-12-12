@@ -53,7 +53,8 @@ workflows:
   weirkey:
     when:
       and:
-        - equal: [api, << pipeline.trigger_source >>]
+        # On CircleCI Server, which lacks pipeline.trigger.type, use << pipeline.trigger_source >>.
+        - equal: [api, << pipeline.trigger.type >>]
         - not:
             equal: ["", << pipeline.parameters.weirkey_run >>]
     jobs:
