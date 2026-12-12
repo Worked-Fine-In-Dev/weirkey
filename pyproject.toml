@@ -44,5 +44,10 @@ strict = true
 plugins = ["pydantic.mypy"]
 exclude = ["server/migrations/"]
 
+[[tool.mypy.overrides]]
+# Optional extras for WEIRKEY_TOKEN_SECRET; not installed in the dev environment.
+module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["server/tests"]
