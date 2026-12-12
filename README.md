@@ -81,6 +81,19 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## TypeScript SDK
+
+`npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
+(Node.js 22+, Deno, Bun). See [sdk-typescript](sdk-typescript/README.md).
+
+```ts
+import { Client } from "weirkey";
+
+const wk = new Client(); // WEIRKEY_API_URL and WEIRKEY_TOKEN
+const req = await wk.request("restart the payments pods in staging", { wait: true });
+if (req.status === "approved") await wk.execute(req.id);
+```
+
 ## MCP server
 
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
@@ -440,7 +453,7 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
-6. Python SDK, MCP server, Helm chart and release pipeline — *done*
+6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
 8. Terraform executor
 9. Backstage plugin and thin web UI
