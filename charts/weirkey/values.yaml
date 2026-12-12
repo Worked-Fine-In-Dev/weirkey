@@ -28,6 +28,9 @@ existingSecret: ""
 # Other settings as environment variables (see the README's Configuration table), e.g.
 #   WEIRKEY_SLACK_APPROVAL_CHANNEL: C0123ABCD
 #   WEIRKEY_LLM_URL: https://api.openai.com/v1
+#   WEIRKEY_BACKSTAGE_AUTH_URL: https://backstage.example.com/api/auth
+#   WEIRKEY_OIDC_ISSUER: https://acme.okta.com/oauth2/default
+#   WEIRKEY_OIDC_CLIENT_ID: 0oa1abcd
 config: {}
 
 opa:
