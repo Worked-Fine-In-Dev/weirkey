@@ -61,12 +61,17 @@ class Tekton(CiRunner):
             raise InvalidInputError(f"{grant.system_name} has an invalid config.ref")
         if not isinstance(sa, str) or not NAME.match(sa):
             raise InvalidInputError(f"{grant.system_name} has an invalid config.service_account")
+        context, in_cluster = cfg.get("context"), bool(cfg.get("in_cluster"))
+        # Locks are per repository: the same namespace and Pipeline on two clusters are two.
+        cluster = context if isinstance(context, str) else "in-cluster" if in_cluster else None
         return {
-            "repository": f"{ns}/{pipeline}",
+            "repository": f"{cluster}/{ns}/{pipeline}" if cluster else f"{ns}/{pipeline}",
+            "namespace": ns,
+            "pipeline": pipeline,
             "ref": ref,
             "service_account": sa,
-            "in_cluster": bool(cfg.get("in_cluster")),
-            "context": cfg.get("context"),
+            "in_cluster": in_cluster,
+            "context": context,
         }
 
     def _default_api(self, plan: dict[str, Any]) -> client.CustomObjectsApi:
@@ -80,7 +85,7 @@ class Tekton(CiRunner):
         return client.CustomObjectsApi(api)
 
     def _call(self, plan: dict[str, Any], what: str, call: Callable[[Any], Any]) -> Any:
-        ns = plan["repository"].split("/")[0]
+        ns = plan["namespace"]
         try:
             return call(self._api(plan))
         except ApiException as exc:
@@ -97,7 +102,7 @@ class Tekton(CiRunner):
             raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
 
     def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
-        ns, pipeline = plan["repository"].split("/")
+        ns, pipeline = plan["namespace"], plan["pipeline"]
         self._call(
             plan,
             f"reading Tekton Pipeline {pipeline}",
@@ -121,8 +126,9 @@ class Tekton(CiRunner):
                     {"name": "weirkey-workspace", "value": plan["workspace"]},
                 ],
                 "taskRunTemplate": {"serviceAccountName": plan["service_account"]},
-                # Tekton's default stops a run after an hour, which could cut off a slow apply.
-                "timeouts": {"pipeline": "24h0m0s"},
+                # Tekton's default stops a run, and each of its TaskRuns, after an hour, which
+                # could cut off a slow apply.
+                "timeouts": {"pipeline": "24h0m0s", "tasks": "24h0m0s"},
             },
         }
         created = self._call(
@@ -141,7 +147,7 @@ class Tekton(CiRunner):
 
     def _cancel(self, plan: dict[str, Any], pipeline: dict[str, Any]) -> None:
         # Best effort: Weirkey closed the run, so the PipelineRun can no longer apply anyway.
-        ns = plan["repository"].split("/")[0]
+        ns = plan["namespace"]
         with contextlib.suppress(ExecutorError):
             self._call(
                 plan,
@@ -152,8 +158,9 @@ class Tekton(CiRunner):
                     ns,
                     "pipelineruns",
                     pipeline["id"],
+                    # A merge patch: the client's default for custom objects. Clients before 36
+                    # don't accept _content_type.
                     {"spec": {"status": "Cancelled"}},
-                    _content_type="application/merge-patch+json",
                     _request_timeout=TIMEOUT,
                 ),
             )

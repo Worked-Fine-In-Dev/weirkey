@@ -114,7 +114,7 @@ class FakeTekton:
             "weirkey-x7k2p",
             {"spec": {"status": "Cancelled"}},
         )
-        assert kw["_content_type"] == "application/merge-patch+json"
+        assert set(kw) == {"_request_timeout"}, "kubernetes<36 rejects other keywords"
         self.calls.append("cancel")
         return {}
 
@@ -178,7 +178,7 @@ def test_apply_runs_only_the_checked_targeted_plan(client, fake, ask) -> None:  
     assert fake.terraform_calls() == ["plan", "show", "apply"]
     result = r.json()["execution"]["result"]
     assert result["applied"] is True and result["url"] == RESULT_URL
-    assert fake.body["spec"]["timeouts"] == {"pipeline": "24h0m0s"}
+    assert fake.body["spec"]["timeouts"] == {"pipeline": "24h0m0s", "tasks": "24h0m0s"}
     assert fake.body["metadata"]["annotations"] == {"weirkey.dev/run": result["run"]}
     planned = next(e for e in events(client, rid) if e["event_type"] == "terraform.run_planned")
     assert planned["payload"]["commit"] == "abc123"
@@ -265,6 +265,22 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
+def test_the_same_pipeline_on_another_cluster_is_locked_separately() -> None:
+    scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
+    tekton = Tekton(None, None, None)
+
+    def repository(config: dict[str, Any]) -> str:
+        return str(
+            tekton.describe(Grant("r", "infra", {**CONFIG, **config}, scope, utcnow()))[
+                "repository"
+            ]
+        )
+
+    assert repository({}) == "ci/weirkey"
+    assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
+    assert repository({"context": "prod"}) != repository({"context": "staging"})
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/tekton/pipeline.yaml").read_text())
@@ -275,6 +291,7 @@ def test_the_example_pipeline() -> None:
         "weirkey-workspace",
     ]
     (task,) = doc["spec"]["tasks"]
+    assert task["timeout"] == "24h0m0s"
     (step,) = task["taskSpec"]["steps"]
     env = {e["name"]: e for e in step["env"]}
     assert env["WEIRKEY_RUN_ID"]["value"] == "$(params.weirkey-run-id)"
