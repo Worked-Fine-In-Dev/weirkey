@@ -141,6 +141,9 @@ def run(fake: FakeHcp, g: Grant | None = None) -> dict[str, Any]:
         "aws_instance.web[0]",
         "module.app.aws_instance.web",
         'module.app["eu"].module.db.aws_db_instance.main',
+        "module.data.module.app",
+        'module.app["api.data.prod"].aws_instance.web',
+        'aws_instance.web["x.data.y"]',
     ],
 )
 def test_resource_addresses(ref: str) -> None:
@@ -153,6 +156,7 @@ def test_resource_addresses(ref: str) -> None:
         "aws_instance",
         "data.aws_ami.ubuntu",
         "module.app.data.aws_ami.ubuntu",
+        'module.app["a.b"].data.aws_ami.ubuntu',
         "aws_instance.*",
         "-lock=false",
         "aws_instance.web -destroy",

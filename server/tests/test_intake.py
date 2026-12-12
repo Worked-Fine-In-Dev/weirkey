@@ -90,6 +90,10 @@ def test_rules_propose_scope(
             ),
         ),
         (
+            'terraform apply module.data.module.app["api.data.prod"] in staging',
+            ("sys-infra", "terraform.apply", ['module.data.module.app["api.data.prod"]'], 3600, {}),
+        ),
+        (
             "tofu destroy terraform_data.scratch in staging",
             ("sys-infra", "terraform.destroy", ["terraform_data.scratch"], 3600, {}),
         ),
@@ -127,6 +131,8 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform destroy aws_instance.web[x] in staging",
         'terraform destroy aws_instance.web["a]"] in staging',
         "terraform destroy aws_instance.web.extra in staging",
+        "terraform destroy module.app.* in staging",
+        "terraform destroy aws_instance.* in staging",
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:

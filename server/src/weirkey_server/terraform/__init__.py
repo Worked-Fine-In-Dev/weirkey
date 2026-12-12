@@ -27,6 +27,7 @@ ALLOWED_CHANGES = {
 _IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
 _KEY = r'(?:\[(?:[0-9]+|"[^"\\\]]*")\])?'
 ADDRESS = re.compile(rf"^(?:module\.{_IDENT}{_KEY}\.)*{_IDENT}\.{_IDENT}{_KEY}$")
+MODULES = re.compile(rf"^(?:module\.{_IDENT}{_KEY}\.)*")
 WORKSPACE = re.compile(r"^[A-Za-z0-9_-]{1,90}$")
 
 
@@ -43,7 +44,7 @@ class Runner(Protocol):
 
 
 def parse_address(ref: str) -> str:
-    if ref.startswith("data.") or ".data." in ref or not ADDRESS.match(ref):
+    if not ADDRESS.match(ref) or MODULES.sub("", ref).startswith("data."):
         raise InvalidInputError(
             f"unsupported Terraform resource {ref!r}; use a resource address such as "
             'aws_instance.web, aws_instance.web["a"] or module.app.aws_instance.web'

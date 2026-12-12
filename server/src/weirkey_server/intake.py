@@ -80,7 +80,7 @@ _TF_ADDRESS = re.compile(
     rf"|{_TF_MODULE}(?:\.{_TF_MODULE})*)"
     # An address followed by more address characters (an unsupported instance key) is not
     # taken in part: aws_instance.web[x] must not become aws_instance.web.
-    r"(?![\w\[-]|\.\w)"
+    r"(?![\w\[-]|\.[\w*])"
 )
 # Workspace names are case-sensitive and may contain underscores, so read them from the
 # original text.
