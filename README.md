@@ -292,6 +292,43 @@ the targeted plan is recorded. Spacelift has no targeted destroy either: on Spac
 and fails if the targeted plan does anything else. A run that an approval policy keeps from
 being confirmed is discarded.
 
+### Atlantis
+
+```json
+{"runner": "atlantis", "repository": "acme/infra", "ref": "main", "vcs": "Github", "workspace": "payments"}
+```
+
+`workspace` is an Atlantis project name and `vcs` is Atlantis's name for the host (`Github`,
+`Gitlab`, `BitbucketCloud`, `BitbucketServer`, `AzureDevops` or `Gitea`). Set
+`WEIRKEY_ATLANTIS_URL`, `WEIRKEY_ATLANTIS_TOKEN` (Atlantis's `--api-secret`) and
+`WEIRKEY_RUNNER_TOKEN` (a random string of 32 or more characters).
+
+Atlantis's API can't target resources or show a plan before applying, so the project runs
+Weirkey's step instead of Terraform's. Install `weirkey` on the Atlantis server, give it
+`WEIRKEY_API_URL` and `WEIRKEY_RUNNER_TOKEN`, and set the workflow in the server-side repo
+config, without letting repos override it:
+
+```yaml
+repos:
+  - id: github.com/acme/infra
+    workflow: weirkey
+workflows:
+  weirkey:
+    plan:
+      steps: [init, {run: weirkey terraform plan}]
+    apply:
+      steps: [{run: weirkey terraform apply}]
+```
+
+`weirkey terraform plan` plans only the approved addresses and sends the planned actions (not
+their values) to Weirkey, which checks them. `weirkey terraform apply` applies that saved plan
+only if Weirkey accepted it, the window is still open, and the commit hasn't changed, then
+reports the outcome. Weirkey asks Atlantis to plan first and asks it to apply only after its
+step accepted a plan, so a project on another workflow never applies. Only the branch in `ref`
+can claim a Weirkey run, so a pull request's plan can't take it over; plans and applies that
+Weirkey didn't start fail at the Weirkey step, so change these projects through Weirkey only.
+One request runs per project at a time. Atlantis marks its API experimental.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -453,9 +490,13 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SPACELIFT_ENDPOINT`      | unset (Spacelift runs refused) |
 | `WEIRKEY_SPACELIFT_API_KEY_ID`    | unset                    |
 | `WEIRKEY_SPACELIFT_API_KEY_SECRET`| unset                    |
+| `WEIRKEY_ATLANTIS_URL`            | unset (Atlantis runs refused) |
+| `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
+| `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
-Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
+`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY` and `WEIRKEY_RUNNER_TOKEN` must be at
+least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack later, set `external_id` on
