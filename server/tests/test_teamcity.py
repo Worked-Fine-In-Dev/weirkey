@@ -235,7 +235,9 @@ def test_the_example_build() -> None:
     assert "%" not in script.replace("'%s'", ""), "TeamCity would substitute %parameters%"
     assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"
     last = script.rstrip().splitlines()[-1]
-    assert re.fullmatch(r'WEIRKEY_API_URL=https://\S+ "\$venv/bin/weirkey" terraform run', last)
+    assert re.fullmatch(r'WEIRKEY_API_URL=https://\S+ "\$tmp/venv/bin/weirkey" terraform run', last)
+    assert """trap 'rm -rf "$tmp"' EXIT""" in script
+    assert 'export PLANFILE="$tmp/weirkey.tfplan"' in script
     ws = re.search(r"grep -Eqx '(\\\.\|[^']+)'", script)
     assert ws is not None
     pattern = re.compile(ws.group(1))
