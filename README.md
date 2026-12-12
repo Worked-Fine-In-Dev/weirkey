@@ -148,7 +148,8 @@ with `execute=True`). A request still undecided after `timeout` is cancelled.
 
 - **Dagster:** call it at the start of the asset or op that needs the access, so materializing
   that asset alone still asks. It raises `dagster.Failure` without retries, and cancels the
-  request if the run is terminated. Install `weirkey[dagster]`.
+  request if the run is terminated. Install `dagster` beside `weirkey`; Dagster needs
+  watchdog<7, so it can't share an environment with Google ADK.
   [examples/dagster](examples/dagster/definitions.py)
 - **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
   Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
