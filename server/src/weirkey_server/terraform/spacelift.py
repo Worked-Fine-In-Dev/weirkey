@@ -143,14 +143,25 @@ class _Run:
             "mutation($stack: ID!, $run: ID!, $targets: [String!]!) "
             f"{{ runTargetedReplan(stack: $stack, run: $run, targets: $targets) {{ {RUN} }} }}"
         )
-        self._api(replan, stack=stack, run=rid, targets=plan["targets"])
+        try:
+            self._api(replan, stack=stack, run=rid, targets=plan["targets"])
+        except (ExecutorError, httpx.HTTPError):
+            # The full plan would otherwise wait for confirmation and block the stack.
+            self._discard(rid)
+            raise
         run = self._planned(rid, result, plans=_plans(run) + 1)
         if run["state"] == "FINISHED":
             return {**result, "changes": []}
-        result["changes"] = changes = self._changes(rid)
         try:
+            result["changes"] = changes = self._changes(rid)
             check(changes, plan["targets"], plan["action"])
-        except ExecutorError:
+            if utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    f"applied ({result['url']})"
+                )
+        except (ExecutorError, httpx.HTTPError):
+            # An unconfirmed run blocks every later run on the stack.
             self._discard(rid)
             raise
         if plan["action"] == "terraform.plan":

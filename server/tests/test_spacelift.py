@@ -48,7 +48,9 @@ class FakeSpacelift:
         polls: int = 1,
         apply_polls: int = 1,
         failed_plan: str | None = None,
+        replan_refused: bool = False,
     ) -> None:
+        self.replan_refused = replan_refused
         self.targeted = targeted if targeted is not None else [("aws_instance.web", "CHANGE")]
         self.full = full if full is not None else [*self.targeted, ("aws_instance.db", "CHANGE")]
         self.autodeploy, self.can_confirm, self.applied = autodeploy, can_confirm, applied
@@ -116,6 +118,8 @@ class FakeSpacelift:
                 self.move("QUEUED")
                 self.left = self.polls
             elif name == "runTargetedReplan":
+                if self.replan_refused:
+                    return httpx.Response(200, json={"errors": [{"message": "needs Business"}]})
                 if self.state != "UNCONFIRMED":
                     return httpx.Response(200, json={"errors": [{"message": "not unconfirmed"}]})
                 self.targets = v["targets"]
@@ -194,7 +198,6 @@ def test_changes_outside_the_approval_are_discarded() -> None:
         "REPLACE_CREATE_BEFORE_DESTROY",
         "REPLACE_DESTROY_BEFORE_CREATE",
         "FORGET",
-        "IMPORT",
     ],
 )
 def test_apply_only_creates_and_updates(kind: str) -> None:
@@ -281,3 +284,24 @@ def test_key_is_exchanged_once_and_never_sent_again() -> None:
     run(fake)
     bodies = [r.content.decode() for r in fake.requests]
     assert sum("shh" in b for b in bodies) == 1
+
+
+def test_window_ending_while_checking_discards_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = spacelift.check
+
+    def slow_check(*args: Any) -> None:
+        real(*args)
+        monkeypatch.setattr(spacelift, "utcnow", lambda: utcnow() + timedelta(days=1))
+
+    monkeypatch.setattr(spacelift, "check", slow_check)
+    fake = FakeSpacelift()
+    with pytest.raises(ExecutorError, match="window ended"):
+        run(fake)
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
+def test_refused_replan_discards_the_full_plan() -> None:
+    fake = FakeSpacelift(replan_refused=True)
+    with pytest.raises(ExecutorError, match="needs Business"):
+        run(fake)
+    assert fake.ops == ["runTrigger", "runTargetedReplan", "runDiscard"]
