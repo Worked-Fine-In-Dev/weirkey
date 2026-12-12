@@ -709,8 +709,8 @@ needs no `definition`.
 Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
 `workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/circleci/config.yml`](examples/circleci/config.yml), and set `RELEASE_VERSION` and
-`WEIRKEY_API_URL` in it. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
+[`examples/circleci/config.yml`](examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
+commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
 `weirkey` context, never in project environment variables, which every job gets. Restrict the
 context to this project and give it an expression restriction that allows only `ref`, such as
 `pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
