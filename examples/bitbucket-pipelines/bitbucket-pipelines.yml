@@ -18,9 +18,6 @@ pipelines:
           script:
             # Set here, not as a variable, so a run can't send the runner token elsewhere.
             - export WEIRKEY_API_URL=https://weirkey.example.com
-            # This step gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
-            # Replace RELEASE_VERSION with a release that has `weirkey terraform run` before use.
-            - export WEIRKEY_SDK=weirkey==RELEASE_VERSION
             - export WEIRKEY_PIPELINE_URL="https://bitbucket.org/$BITBUCKET_REPO_FULL_NAME/pipelines/results/$BITBUCKET_BUILD_NUMBER"
             - |
               if [ -z "$WEIRKEY_RUN_ID" ]; then echo "only Weirkey runs this pipeline"; exit 1; fi
@@ -30,7 +27,10 @@ pipelines:
                 echo "invalid WEIRKEY_RUN_ID or WEIRKEY_WORKSPACE"; exit 1
               fi
             - apk add --no-cache python3 >/dev/null
-            - python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
+            # This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed versions in the
+            # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+            - python3 -m venv /tmp/weirkey
+            - /tmp/weirkey/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt
             - cd "$WEIRKEY_WORKSPACE"
             - terraform init -input=false
             - /tmp/weirkey/bin/weirkey terraform run
