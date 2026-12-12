@@ -48,5 +48,9 @@ strict = true
 plugins = ["pydantic.mypy"]
 exclude = ["server/migrations/"]
 
+[[tool.mypy.overrides]]
+module = ["botocore.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["server/tests"]
