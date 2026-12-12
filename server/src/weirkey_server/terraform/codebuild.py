@@ -95,6 +95,8 @@ class CodeBuild(CiRunner):
             "start_build",
             projectName=project,
             sourceVersion=plan["ref"],
+            # botocore retries a timed-out request; this keeps it from starting a second build.
+            idempotencyToken=run_id,
             environmentVariablesOverride=[
                 {"name": "WEIRKEY_RUN_ID", "value": run_id, "type": "PLAINTEXT"},
                 {"name": "WEIRKEY_WORKSPACE", "value": plan["workspace"], "type": "PLAINTEXT"},
