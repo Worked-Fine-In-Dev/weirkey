@@ -295,7 +295,7 @@ that already exists. So specs can't point anywhere the approver doesn't see: `sp
 be `{"name": ...}`, an object in the request's namespace (never an `armId`); `spec.azureName` is
 refused unless the system's config sets `"allow_azure_name": true`, so the Azure name is the
 object's name; and the `armId` of any other reference (a `...Reference` field, or a list or
-map in a `...References` field), and any `/subscriptions/...` path in any string outside
+map in a `...References` field), and any ARM ID (`/subscriptions/<GUID>/...`) in any string outside
 `tags`, `labels` and `annotations`, must lie under one of the ARM IDs in the system's
 `config.arm_scopes`, each naming at least a subscription, e.g.
 `["/subscriptions/<id>/resourceGroups/staging"]` (none are allowed without it). Give ASO an identity that reaches only the subscription or resource groups
@@ -320,8 +320,11 @@ organization anywhere in the spec: `folderRef` and `organizationRef` are refused
 as is any reference (a `...Ref` or `...Refs` field) whose `external` names
 another project, a folder or an organization, or whose `namespace` is another namespace, as is
 any other string (a KafkaConnect `secretPaths` entry, say) with a `projects/<id>` path for
-another project or any `folders/` or `organizations/` path, outside `labels`, `tags` and
-`annotations` maps; so are folder or organization annotations in the system's config. A `projectRef`, or a
+another project or a `folders/<number>` or `organizations/<number>` path, outside `labels`,
+`tags` and `annotations` maps (public images, `projects/<any>/global/images/...`, are allowed
+except in IAM `resourceRef`s). Google writes some paths with the project number
+(`projects/123456789/...`); those are refused unless the system's config sets
+`"project_number": "123456789"`; so are folder or organization annotations in the system's config. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
 `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. `resourceID`

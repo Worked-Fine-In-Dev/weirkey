@@ -197,7 +197,7 @@ def test_aso_plan_refuses(g: Grant, match: str) -> None:
 
 
 ACCOUNTS = "storageaccounts.storage.azure.com"
-STAGING = "/subscriptions/0000/resourceGroups/staging"
+STAGING = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/staging"
 
 
 def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
@@ -253,7 +253,13 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
         ),
         (
             aso_spec(
-                {"identity": {"ids": ["/SUBSCRIPTIONS/1111/resourceGroups/prod/id"]}},
+                {
+                    "identity": {
+                        "ids": [
+                            "/SUBSCRIPTIONS/11111111-1111-1111-1111-111111111111/resourceGroups/prod/id"
+                        ]
+                    }
+                },
                 arm_scopes=[STAGING],
             ),
             r"spec.identity.ids\[0\] .* outside",
@@ -261,6 +267,17 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
         (
             aso_spec({"properties": {"source": f"see {STAGING}/x"}}),
             r"spec.properties.source .* outside",
+        ),
+        (
+            aso_spec(
+                {
+                    "properties": {
+                        "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/x"
+                    }
+                },
+                arm_scopes=[STAGING],
+            ),
+            r"spec.properties.url .* outside",
         ),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
@@ -297,6 +314,12 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
         aso_spec({"xReference": {"name": "vnet"}}),
         aso_spec({"Tags": {"source": "/subscriptions/1111/resourceGroups/prod"}}),
+        aso_spec(
+            {"properties": {"route": "billing/subscriptions/v1", "path": "/subscriptions/v1"}}
+        ),
+        aso_spec(
+            {"properties": {"note": f"in ({STAGING}/x), see '{STAGING}'"}}, arm_scopes=[STAGING]
+        ),
         aso_spec(
             {
                 "controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}/id"}},
@@ -998,6 +1021,18 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             r"can't set secretPaths\[0\]:",
         ),
         ({"x": {"source": "//pubsub.googleapis.com/folders/1"}}, "can't set x.source:"),
+        (
+            {"resourceRef": {"external": "projects/debian-cloud/global/images/family/debian-12"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {"x": {"image": "projects/debian-cloud/global/images/x/../../../projects/acme-prod/s"}},
+            "can't set x.image:",
+        ),
+        (
+            {"x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"}},
+            "can't set x.pool:",
+        ),
     ],
 )
 def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
@@ -1039,6 +1074,25 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
             },
             {},
         ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "bootDisk": {
+                    "sourceImageRef": {"external": "projects/debian-cloud/global/images/family/d"},
+                    "image": "https://www.googleapis.com/compute/v1/projects/cos-cloud/global/images/c",
+                },
+                "website": {"notFoundPage": "folders/404.html", "x": "site/organizations/a1"},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"external": "projects/123456789/locations/global/p"},
+                "x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"},
+                "projectRef": {"external": "projects/123456789"},
+            },
+            {"project_number": "123456789"},
+        ),
     ],
 )
 def test_kcc_plan_allows_refs_within_the_project(
@@ -1074,3 +1128,9 @@ def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
     }
     out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
     assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+@pytest.mark.parametrize("number", ["12a", "", True, ["1"]])
+def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.project_number"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, project_number=number)
