@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
     kubeconfig: str | None = None
+    gitops_token: SecretStr | None = None
+    gitops_username: str = "x-access-token"
+    gitops_author_name: str = "Weirkey"
+    gitops_author_email: str = "weirkey@weirkey.invalid"
+    argocd_url: str | None = None
+    argocd_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
     @field_validator("bootstrap_admin_token", "evidence_key")

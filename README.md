@@ -302,6 +302,44 @@ namespace); requests can't set it. A `Ready=False` condition with reason `Manage
 Connector is still retrying, so Weirkey keeps waiting. A delete with deletion policy `abandon`
 records `"cloud_resource_kept": true`.
 
+## Cloud resources through GitOps (Argo CD)
+
+If Argo CD manages the cluster, give an `ack`, `aso` or `kcc` system a `gitops` config. Weirkey
+then never writes to the cluster: it commits the approved object to the GitOps repository, and
+Argo CD applies it.
+
+```json
+{"namespace": "cloud", "kinds": ["buckets.s3.services.k8s.aws"],
+ "gitops": {"repo": "https://github.com/acme/gitops.git", "branch": "main",
+            "path": "clusters/prod/weirkey", "argocd": {"application": "prod-cloud"}}}
+```
+
+After approval, for each resource:
+1. Weirkey checks that the Argo CD application deploys `path` of `repo`, and refuses otherwise.
+2. It commits `<path>/<namespace>/<plural>.<group>/<name>.json` to `branch`, or removes the
+   file for a delete. It changes only files it wrote, labelled as for objects it creates.
+3. It asks Argo CD to sync only that object, at that commit. A delete prunes only that object.
+   An application with automated sync is synced to its own target revision instead, and must
+   track `branch`.
+4. It waits for the controller's outcome, as without GitOps. A failed Argo CD sync of the
+   commit fails the request with Argo CD's message. The result records the commit.
+
+`path` must be a directory only Weirkey writes to, inside the application's source path. Keep
+the application's other files out of it. `argocd.app_namespace` names the application's
+namespace when Argo CD has [applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/)
+turned on.
+
+What Weirkey needs:
+- **Git:** `WEIRKEY_GITOPS_TOKEN`, a token that may push to `branch` of that one repository. A
+  protected branch that requires pull requests would block it. Weirkey's commits are the
+  approved change, so allow only this token to push without one, or use a repository only
+  Weirkey writes to.
+- **Argo CD:** `WEIRKEY_ARGOCD_URL` and `WEIRKEY_ARGOCD_TOKEN`, the token of a local account
+  whose RBAC allows only `get` and `sync` on the configured applications, for example
+  `p, role:weirkey, applications, get, prod/prod-cloud, allow` and the same with `sync`.
+- **Kubernetes:** `get` on the resource types, to read the outcome (the Helm chart's
+  `rbac.gitopsCloudResources`). It never needs create, patch or delete.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -458,6 +496,12 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
+| `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
+| `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
+| `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
+| `WEIRKEY_GITOPS_AUTHOR_EMAIL`     | `weirkey@weirkey.invalid` |
+| `WEIRKEY_ARGOCD_URL`              | unset (GitOps changes off) |
+| `WEIRKEY_ARGOCD_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it

@@ -8,8 +8,9 @@ them could create anything the controller's cloud identity can.
 A request names one resource type the system allows and an object name. `apply` sends the
 approved spec with server-side apply; `delete` deletes the object, and the controller then deletes
 the cloud resource. Weirkey only touches objects it created, so it can't take over resources
-managed some other way (by GitOps, say). Annotations, which select regions, accounts or adoption
-of existing cloud resources, come only from the system's config, never from a request.
+managed some other way. With `config.gitops`, Weirkey commits the object to a GitOps repository
+instead and Argo CD applies it; see `gitops`. Annotations, which select regions, accounts or
+adoption of existing cloud resources, come only from the system's config, never from a request.
 """
 
 import json
@@ -22,8 +23,10 @@ from typing import Any, cast
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
+from weirkey_server import gitops
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Credential, Grant
+from weirkey_server.gitops import ArgoCd, GitRepo
 from weirkey_server.k8s import MANAGED_BY, NAME, TIMEOUT, KubernetesExecutor, namespace_for
 from weirkey_server.models import utcnow
 
@@ -101,9 +104,13 @@ class ControllerExecutor:
         kubeconfig: str | None = None,
         api_client: Callable[[dict[str, Any]], client.ApiClient] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        git: GitRepo | None = None,
+        argocd: ArgoCd | None = None,
     ) -> None:
         self._k8s = KubernetesExecutor(kubeconfig, api_client)
         self._sleep = sleep
+        self._git = git
+        self._argocd = argocd
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         """The condition that says the controller gave up on the current spec, if any."""
@@ -149,6 +156,9 @@ class ControllerExecutor:
             "annotations": annotations,
             "wait_seconds": wait,
         }
+        if "gitops" in cfg:
+            plan["gitops"] = gitops.parse_config(grant.system_name, cfg["gitops"])
+            plan["request_id"] = grant.request_id
         if verb == "apply":
             spec = params.get("spec")
             # An empty spec is allowed: CRD defaults can fill in every field.
@@ -164,6 +174,13 @@ class ControllerExecutor:
         return  # nothing was handed out
 
     def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        if plan.get("gitops") and not (
+            self._git and self._git.ready and self._argocd and self._argocd.ready
+        ):
+            raise ExecutorError(
+                "GitOps changes are not set up here; set WEIRKEY_GITOPS_TOKEN, WEIRKEY_ARGOCD_URL "
+                "and WEIRKEY_ARGOCD_TOKEN"
+            )
         api = self._k8s._client(plan)
         objects = client.CustomObjectsApi(api)
         apis = client.ApisApi(api)
@@ -181,25 +198,11 @@ class ControllerExecutor:
                     raise ExecutorError(
                         f"{ref} exists and was not created by Weirkey; refusing to change it"
                     )
-                if plan["action"].endswith(".apply"):
-                    found = ((current or {}).get("metadata") or {}).get("annotations") or {}
-                    effective = {**found, **plan["annotations"]}
-                    if any(effective.get(k) in v for k, v in self.skips_apply.items()):
-                        raise ExecutorError(
-                            f"{ref} is annotated so the {self.kind} controller won't apply its "
-                            "spec; refusing to report a change that won't happen"
-                        )
-                    body: dict[str, Any] = {
-                        "apiVersion": f"{group}/{version}",
-                        "kind": kind,
-                        "metadata": {
-                            "name": name,
-                            "namespace": ns,
-                            "labels": MANAGED_BY,
-                            "annotations": plan["annotations"],
-                        },
-                        "spec": plan["spec"],
-                    }
+                if plan.get("gitops"):
+                    done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
+                elif plan["action"].endswith(".apply"):
+                    self._check_apply(ref, current, plan)
+                    body = self._manifest(plan, group, version, kind, name)
                     if current is not None:
                         # Fails if the object changed since it was checked, so a replacement
                         # Weirkey didn't create is never written.
@@ -217,6 +220,94 @@ class ControllerExecutor:
                     ) from exc
                 raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
         return {"namespace": ns, "resources": done}
+
+    def _check_apply(self, ref: str, current: dict[str, Any] | None, plan: dict[str, Any]) -> None:
+        found = ((current or {}).get("metadata") or {}).get("annotations") or {}
+        effective = {**found, **plan["annotations"]}
+        if any(effective.get(k) in v for k, v in self.skips_apply.items()):
+            raise ExecutorError(
+                f"{ref} is annotated so the {self.kind} controller won't apply its "
+                "spec; refusing to report a change that won't happen"
+            )
+
+    def _manifest(
+        self, plan: dict[str, Any], group: str, version: str, kind: str, name: str
+    ) -> dict[str, Any]:
+        return {
+            "apiVersion": f"{group}/{version}",
+            "kind": kind,
+            "metadata": {
+                "name": name,
+                "namespace": plan["namespace"],
+                "labels": MANAGED_BY,
+                "annotations": plan["annotations"],
+            },
+            "spec": plan["spec"],
+        }
+
+    def _run_gitops(
+        self,
+        plan: dict[str, Any],
+        obj: "_Object",
+        current: dict[str, Any] | None,
+        group: str,
+        version: str,
+        kind: str,
+        deadline: float,
+    ) -> dict[str, Any]:
+        if not (self._git and self._argocd):
+            raise ExecutorError("GitOps changes are not set up here")
+        cfg, ns, name = plan["gitops"], plan["namespace"], obj.name
+        ref = f"{obj.plural}.{group}/{name}"
+        app = cfg["argocd"]
+        path = f"{cfg['path']}/{ns}/{obj.plural}.{group}/{name}.json"
+        apply = plan["action"].endswith(".apply")
+        # Checked before anything is committed: a change Argo CD won't deploy never lands.
+        auto = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
+        content = None
+        if apply:
+            self._check_apply(ref, current, plan)
+            manifest = self._manifest(plan, group, version, kind, name)
+            content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        verb = "apply" if apply else "delete"
+        commit, existed = self._git.change(
+            cfg["repo"],
+            cfg["branch"],
+            path,
+            content,
+            f"weirkey: {verb} {ref} in {ns}\n\nWeirkey request {plan['request_id']}",
+            lambda found: gitops.ours(found, MANAGED_BY),
+        )
+        result: dict[str, Any] = {"commit": commit, "path": path}
+        if not apply and current is None and not existed:
+            return {**result, "deleted": True, "already_gone": True}
+        resource = {"group": group, "kind": kind, "name": name, "namespace": ns}
+        # A refresh makes Argo CD see the commit. An app that syncs itself takes no revision.
+        self._argocd.get(app, refresh=True)
+        synced = False
+        while True:
+            if not synced:
+                synced = self._argocd.sync(app, resource, None if auto else commit, not apply)
+            found = obj.get()
+            if apply and found is not None and _within(plan["spec"], found.get("spec")):
+                if not _ours(found):
+                    raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
+                return {**result, **self._wait_ready(obj, found, deadline)}
+            if not apply and found is None:
+                kept = current is not None and self._kept(current)
+                done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
+                return {**result, **done}
+            failed = gitops.sync_failure(self._argocd.get(app), commit, resource)
+            if failed:
+                raise ExecutorError(f"Argo CD couldn't sync {ref}: {failed}")
+            if time.monotonic() >= deadline:
+                # The change is committed; Argo CD or the controller is still working on it.
+                return {**result, "ready": False} if apply else {**result, "deleted": False}
+            self._sleep(POLL_SECONDS)
+
+    def _kept(self, current: dict[str, Any]) -> bool:
+        annotations = current["metadata"].get("annotations") or {}
+        return any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
 
     def _discover(
         self, apis: client.ApisApi, objects: client.CustomObjectsApi, group: str, plural: str
@@ -274,8 +365,7 @@ class ControllerExecutor:
         if current is None:
             return {"deleted": True, "already_gone": True}
         meta = current["metadata"]
-        annotations = meta.get("annotations") or {}
-        kept = any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
+        kept = self._kept(current)
         # Only the object that was checked is deleted, never a replacement.
         obj.delete(meta["uid"])
         # Finalizers keep the object until the controller has deleted the cloud resource.
@@ -303,6 +393,7 @@ class _Object:
         name: str,
     ) -> None:
         self._api, self._args = api, (group, version, ns, plural, name)
+        self.plural, self.name = plural, name
 
     def get(self) -> dict[str, Any] | None:
         try:
