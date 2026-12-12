@@ -441,6 +441,30 @@ deployments to that environment only from `ref` and only by admins, and give Wei
 admin rights; otherwise anyone who can push to `ref` or run its pipelines can use them, so keep
 the configuration in a repository used only by Weirkey.
 
+### CircleCI
+
+```json
+{"runner": "circleci", "repository": "gh/acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project slug from Project Settings and `workspace` the directory of the
+configuration. Projects in GitHub App and GitLab organizations have slugs like
+`circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
+Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. Set
+`WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
+pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
+needs no `definition`.
+
+Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
+`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/circleci/config.yml`](examples/circleci/config.yml), and set `RELEASE_VERSION` and
+`WEIRKEY_API_URL` in it. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
+`weirkey` context, never in project environment variables, which every job gets. Restrict the
+context to this project and give it an expression restriction that allows only `ref`, such as
+`pipeline.git.branch == "main"`; anyone who can push to `ref` can still use it, so protect
+`ref`.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -616,6 +640,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_BITBUCKET_TOKEN`         | unset (Bitbucket Pipelines runs refused) |
 | `WEIRKEY_BITBUCKET_USER`          | unset (access token)     |
 | `WEIRKEY_BITBUCKET_API_URL`       | `https://api.bitbucket.org/2.0` |
+| `WEIRKEY_CIRCLECI_TOKEN`          | unset (CircleCI runs refused) |
+| `WEIRKEY_CIRCLECI_URL`            | `https://circleci.com`   |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
