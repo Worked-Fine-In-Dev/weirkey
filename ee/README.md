@@ -4,8 +4,27 @@ Features in this directory are licensed under [ee/LICENSE](LICENSE), not the Apa
 that covers the rest of the repository. They need a Weirkey Enterprise subscription for
 production use.
 
-Planned here: SSO and SCIM, fine-grained RBAC, audit export to SIEMs, approval chains and
-delegation, and signed evidence. The open source core keeps the full request, policy,
-approval, credential and evidence flow.
+## What is free and what is paid
 
-Nothing outside `ee/` may import from `ee/`.
+The rule: everything one team needs to use Weirkey safely is free. Features an organization
+needs to run it at scale and pass audits are in Enterprise.
+
+| Area | Community (Apache-2.0) | Enterprise (this directory) |
+|---|---|---|
+| Requests | Plain-language intake, scoping, API, CLI, SDKs, MCP server | |
+| Policy | OPA policy engine and starter policy packs | Compliance policy packs, such as finance |
+| Approvals | Slack, CLI, API and Backstage approvals; requesters and agents can never approve their own requests | Multi-step approval chains, approver groups, delegation |
+| Access | Short-lived scoped credentials, revocation, all executors and runners | |
+| Integrations | CI/CD, GitOps, cloud controllers, ML pipelines, agent frameworks and platforms | Ticketing (ServiceNow, Jira) |
+| Identity | API tokens, Slack and Backstage sign-in, OIDC sign-in (planned) | SAML sign-in, SCIM provisioning |
+| Roles | Admin, approver, requester, agent tokens | Fine-grained RBAC: roles per team and per system |
+| Evidence | Evidence log for every request, `weirkey verify` | Signed evidence, retention and write-once storage, export to SIEMs, compliance reports |
+| Operations | Helm chart, container images | Central management of several Weirkey deployments |
+
+Everything in the Enterprise column is planned; none of it is built yet.
+
+## Rules for this directory
+
+- Nothing outside `ee/` may import from `ee/`. The Python package here will be `weirkey_ee`,
+  and CI fails if code outside `ee/` imports it (ruff rule `TID251`).
+- Moving a feature from the Community column to Enterprise needs a public issue first.
