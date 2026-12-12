@@ -238,7 +238,9 @@ def apply(
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
     terraform = _binary(terraform)
     with make_http() as http:
-        _apply(http, _claim(http, run, project, branch, directory)["id"], planfile, commit, terraform)
+        _apply(
+            http, _claim(http, run, project, branch, directory)["id"], planfile, commit, terraform
+        )
 
 
 @app.command("run")
