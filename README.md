@@ -157,6 +157,22 @@ Weirkey API errors, such as a denied request, come back to the model as `{"error
 errors stop the run, as ADK does for any tool. `get_credentials` returns only the kubeconfig's
 path. The tools wait in a thread, so a long wait doesn't block other agents on the event loop.
 
+## CrewAI tools
+
+`pip install weirkey crewai` gives CrewAI agents the same tools as the MCP server. Example:
+[examples/crewai](examples/crewai/crew.py).
+
+```python
+from crewai import Agent
+from weirkey.crewai import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(role="ops", goal=..., backstory=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as CrewAI handles any tool error. `get_credentials` returns only the
+kubeconfig's path. CrewAI requires `mcp<2`, so install it apart from `weirkey[mcp]`.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
