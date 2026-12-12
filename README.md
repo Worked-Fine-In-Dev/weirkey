@@ -280,8 +280,11 @@ Config, ownership, `wait_seconds` and RBAC work as for `ack`, e.g.
 `"kinds": ["resourcegroups.resources.azure.com"]`. A `Ready` condition with severity `Error`
 fails the request with ASO's message; `Warning` means ASO is still retrying, so Weirkey keeps
 waiting. Requests can't set annotations, since ASO reads them for credentials and the reconcile
-policy. A delete with reconcile policy `detach-on-delete` or `skip` records
-`"cloud_resource_kept": true`.
+policy. Weirkey sets `serviceoperator.azure.com/reconcile-policy: manage` on every object, so
+ASO's cluster-wide default reconcile policy can't make "deleted" in the evidence untrue. To keep
+Azure resources when their object is deleted, set the annotation to `detach-on-delete` in the
+system's `config.annotations`; deletes then record `"cloud_resource_kept": true`. Weirkey never
+applies to an object annotated `skip`, and refuses to delete one without a reconcile policy.
 
 ## Policy
 

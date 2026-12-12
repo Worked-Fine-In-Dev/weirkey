@@ -153,6 +153,7 @@ def test_no_credentials_are_issued() -> None:
 
 
 RGS = "resourcegroups.resources.azure.com"
+POLICY = "serviceoperator.azure.com/reconcile-policy"
 
 
 def aso_grant(**kw: Any) -> Grant:
@@ -172,6 +173,13 @@ def test_aso_plan() -> None:
         "azure.apply",
         [f"{RGS}/payments"],
     )
+    assert plan["annotations"] == {POLICY: "manage"}
+
+
+def test_aso_config_can_choose_the_reconcile_policy() -> None:
+    cfg = {"annotations": {POLICY: "detach-on-delete", "serviceoperator.azure.com/x": "y"}}
+    plan = AsoExecutor(api_client=no_cluster).plan(aso_grant(config=cfg))
+    assert plan["annotations"] == cfg["annotations"]
 
 
 @pytest.mark.parametrize(
@@ -620,6 +628,7 @@ def aso_ready(status: str, severity: str) -> Any:
 def test_aso_ready(fake: FakeCluster) -> None:
     out = aso_run(fake, aso_ready("True", ""))
     assert out["resources"] == {f"{RGS}/payments": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}
     assert fake.applied[0]["apiVersion"] == "resources.azure.com/v1alpha1"
     assert fake.applied[0]["kind"] == "ResourceGroup"
 
@@ -655,3 +664,23 @@ def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
     with pytest.raises(ExecutorError, match="won't apply its spec"):
         aso_run(fake, aso_ready("True", ""))
     assert fake.applied == []
+
+
+def test_aso_delete_records_azure_deletion(fake: FakeCluster) -> None:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    manage = {POLICY: "manage"}
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1", "annotations": manage}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    assert ex.run(g, ex.plan(g))["resources"] == {f"{RGS}/payments": {"deleted": True}}
+
+
+def test_aso_delete_refuses_objects_without_a_policy(fake: FakeCluster) -> None:
+    # ASO's cluster-wide default decides, so "deleted" might not be true in Azure.
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1"}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    with pytest.raises(ExecutorError, match="no serviceoperator.azure.com/reconcile-policy"):
+        ex.run(g, ex.plan(g))
+    assert "payments" in fake.objects
