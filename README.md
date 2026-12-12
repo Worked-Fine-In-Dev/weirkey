@@ -280,13 +280,12 @@ root resolve. `.terraform` directories and `*.tfstate` files aren't copied. `ini
 on each run unless you set `TF_PLUGIN_CACHE_DIR` to a writable path. Only one run per
 `working_dir` happens at a time; a second one fails at once instead of waiting.
 
-If Terraform applies changes but can't save the new state to the backend, it writes
-`errored.tfstate`. Weirkey moves that file to `WEIRKEY_TERRAFORM_RECOVERY_DIR` as
-`<request id>-errored.tfstate` (mode 0600, since state can hold secrets), fails the run with the
-file's path and logs it. Push it with `terraform state push <file>` before anything else runs
-against that state. The default directory is under the system temp directory, which the Helm
-chart keeps only for the pod's lifetime; to keep it on the chart's volume, set
-`WEIRKEY_TERRAFORM_RECOVERY_DIR=/app/data/terraform-recovery`.
+Weirkey never stores state, since it often holds secrets. If Terraform applies changes but
+can't save the new state to the backend, it writes `errored.tfstate` in the temporary copy.
+Weirkey retries `terraform state push` with backoff (5 attempts, about 75 seconds), then deletes
+the copy either way. The run fails in both cases: if a retry worked, the error says the state is
+up to date; if not, it lists the resources the backend may be missing, to import before anything
+else runs against that state.
 
 ## Policy
 
@@ -446,7 +445,6 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_TERRAFORM_ROOT`          | unset (Terraform systems refused) |
 | `WEIRKEY_TERRAFORM_BIN`           | `terraform` (or `tofu`)  |
-| `WEIRKEY_TERRAFORM_RECOVERY_DIR` | `<temp dir>/weirkey-terraform-recovery` |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it

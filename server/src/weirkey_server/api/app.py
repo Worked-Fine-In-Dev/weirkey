@@ -47,11 +47,7 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 def default_executors(settings: Settings) -> dict[str, Executor]:
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
-        "terraform": TerraformExecutor(
-            settings.terraform_bin,
-            settings.terraform_root,
-            recovery_dir=settings.terraform_recovery_dir,
-        ),
+        "terraform": TerraformExecutor(settings.terraform_bin, settings.terraform_root),
     }
 
 

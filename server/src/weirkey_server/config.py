@@ -29,7 +29,6 @@ class Settings(BaseSettings):
     kubeconfig: str | None = None
     terraform_root: str | None = None
     terraform_bin: str = "terraform"
-    terraform_recovery_dir: str | None = None
     sweep_interval_seconds: float = 30.0
 
     @field_validator("bootstrap_admin_token", "evidence_key")

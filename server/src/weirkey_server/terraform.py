@@ -9,11 +9,10 @@ each, reads the saved plan, and refuses it if any change falls outside those add
 kind of change the action doesn't allow (terraform.apply never deletes or replaces;
 terraform.destroy only deletes). Only then does it apply that exact saved plan.
 
-State must live in a remote backend; configurations that keep it locally are refused. Each run
-works on a temporary copy of the configuration root, so Terraform can write `errored.tfstate`
-when it applied changes but couldn't save the new state to the backend. Weirkey keeps that file
-in its recovery directory and says where, since without it Terraform loses track of what it
-just created.
+State lives only in a remote backend; configurations that keep it locally are refused, and
+Weirkey never stores a copy. Each run works on a temporary copy of the configuration root. If
+Terraform applied changes but couldn't save the new state, it writes `errored.tfstate` there;
+Weirkey retries pushing it to the backend, and the file is deleted with the copy either way.
 """
 
 import contextlib
@@ -26,6 +25,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -51,6 +51,8 @@ LOCK_TIMEOUT = "-lock-timeout=60s"
 STOP_SECONDS = 30  # after an interrupt, how long Terraform gets to release its state lock
 MAX_ERROR = 2000
 ERRORED_STATE = "errored.tfstate"
+PUSH_ATTEMPTS = 5
+PUSH_BACKOFF = 5.0  # seconds before the first retry; doubles after each
 # Left out of the per-run copy: Terraform's working data and any stray local state files.
 NOT_COPIED = shutil.ignore_patterns(".terraform", "*.tfstate", "*.tfstate.backup")
 
@@ -127,14 +129,10 @@ class TerraformExecutor:
         binary: str = "terraform",
         root: str | None = None,
         runner: Runner = run_command,
-        recovery_dir: str | None = None,
     ) -> None:
         self._binary = binary
         self._root = Path(root).resolve() if root else None
         self._runner = runner
-        self._recovery_dir = Path(
-            recovery_dir or Path(tempfile.gettempdir()) / "weirkey-terraform-recovery"
-        )
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -225,25 +223,11 @@ class TerraformExecutor:
             if applied:
                 try:
                     tf("apply", "-input=false", "-no-color", LOCK_TIMEOUT, planfile)
-                finally:
-                    self._keep_errored_state(grant, workdir)
+                except ExecutorError as exc:
+                    if (workdir / ERRORED_STATE).exists():
+                        _push_errored_state(tf, grant, changes, exc)
+                    raise
         return {"workspace": plan["workspace"], "changes": changes, "applied": applied}
-
-    def _keep_errored_state(self, grant: Grant, workdir: Path) -> None:
-        errored = workdir / ERRORED_STATE
-        if not errored.exists():
-            return
-        self._recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        kept = self._recovery_dir / f"{grant.request_id}-{ERRORED_STATE}"
-        shutil.move(errored, kept)
-        kept.chmod(0o600)  # state can hold secrets
-        log.error("Terraform could not save state for %s; kept it at %s", grant.request_id, kept)
-        raise ExecutorError(
-            "Terraform applied changes but could not save the new state to the backend. "
-            f"Weirkey kept it at {kept} on the Weirkey server; push it with "
-            f"`terraform state push {kept}` from the configuration before anything else runs "
-            "against this state"
-        )
 
     def _lock(self, cwd: Path) -> threading.Lock:
         # One run per working directory at a time.
@@ -256,6 +240,34 @@ def _seconds_left(expires_at: datetime) -> float:
     if left <= 0:
         raise ExecutorError("the approval window has ended")
     return left
+
+
+def _push_errored_state(
+    tf: Callable[..., str], grant: Grant, changes: list[dict[str, Any]], failure: ExecutorError
+) -> None:
+    """Terraform applied changes but couldn't save the state; push it to the backend."""
+    delay = PUSH_BACKOFF
+    for attempt in range(PUSH_ATTEMPTS):
+        if attempt:
+            time.sleep(delay)
+            delay *= 2
+        try:
+            tf("state", "push", LOCK_TIMEOUT, ERRORED_STATE)
+        except ExecutorError:
+            continue
+        log.warning("pushed Terraform state for %s after a failed save", grant.request_id)
+        raise ExecutorError(
+            "Terraform could not save the state after applying; Weirkey pushed it to the "
+            f"backend on retry, so the state is up to date. Check the changes: {failure}"
+        ) from failure
+    log.error("Terraform state for %s could not be saved to the backend", grant.request_id)
+    addresses = ", ".join(c["address"] for c in changes)
+    raise ExecutorError(
+        "Terraform applied changes but could not save the new state to the backend, and "
+        "Weirkey's retries failed too. Weirkey keeps no copy of state, so the backend may be "
+        f"missing changes to: {addresses}. Import or reconcile them (terraform import) before "
+        "anything else runs against this state"
+    ) from failure
 
 
 def _writable_copy(src: Path, dst: Path) -> None:

@@ -54,6 +54,7 @@ class FakeTerraform:
         changes: list[tuple[str, list[str]]] | None = None,
         backend: str | None = "s3",
         state_save_fails: bool = False,
+        push_failures: int = 0,
     ) -> None:
         self.calls: list[list[str]] = []
         self.env: dict[str, str] = {}
@@ -61,6 +62,7 @@ class FakeTerraform:
         self.changes = changes or []
         self.backend = backend
         self.state_save_fails = state_save_fails
+        self.push_failures = push_failures
 
     def __call__(self, args: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:
         assert timeout > 0
@@ -74,6 +76,11 @@ class FakeTerraform:
         if args[1] == "apply" and self.state_save_fails:
             (cwd / "errored.tfstate").write_text('{"secret": "state"}')
             raise ExecutorError("terraform apply failed: Error: Failed to save state")
+        if args[1:3] == ["state", "push"]:
+            assert (cwd / args[-1]).exists()
+            if self.push_failures:
+                self.push_failures -= 1
+                raise ExecutorError("terraform state failed: backend unavailable")
         if args[1] == "show":
             rcs = [{"address": a, "change": {"actions": acts}} for a, acts in self.changes]
             return json.dumps({"resource_changes": rcs})
@@ -90,9 +97,7 @@ def root(tmp_path: Path) -> Path:
 
 
 def executor(root: Path, fake: FakeTerraform) -> TerraformExecutor:
-    return TerraformExecutor(
-        "terraform", str(root), runner=fake, recovery_dir=str(root.parent / "recovery")
-    )
+    return TerraformExecutor("terraform", str(root), runner=fake)
 
 
 @pytest.mark.parametrize(
@@ -360,17 +365,32 @@ def test_local_state_is_refused(root: Path, backend: str | None) -> None:
     assert fake.commands() == ["init"]
 
 
-def test_state_that_could_not_be_saved_is_kept(root: Path) -> None:
-    fake = FakeTerraform([("aws_instance.web", ["create"])], state_save_fails=True)
+@pytest.fixture
+def no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(terraform, "PUSH_BACKOFF", 0)
+
+
+@pytest.mark.usefixtures("no_backoff")
+def test_state_that_could_not_be_saved_is_pushed(root: Path) -> None:
+    fake = FakeTerraform([("aws_instance.web", ["create"])], state_save_fails=True, push_failures=2)
     tf = executor(root, fake)
     g = grant()
-    with pytest.raises(ExecutorError, match="could not save the new state") as exc:
+    with pytest.raises(ExecutorError, match="pushed it to the backend on retry"):
         tf.run(g, tf.plan(g))
-    kept = root.parent / "recovery" / f"{g.request_id}-errored.tfstate"
-    assert str(kept) in str(exc.value)
-    assert kept.read_text() == '{"secret": "state"}'
-    assert kept.stat().st_mode & 0o777 == 0o600
-    assert (root.parent / "recovery").stat().st_mode & 0o777 == 0o700
+    assert fake.commands() == ["init", "plan", "show", "apply", "state", "state", "state"]
+    assert not fake.cwd.exists()
+
+
+@pytest.mark.usefixtures("no_backoff")
+def test_no_copy_of_state_is_kept(root: Path) -> None:
+    fake = FakeTerraform([("aws_instance.web", ["create"])], state_save_fails=True, push_failures=9)
+    tf = executor(root, fake)
+    g = grant()
+    with pytest.raises(ExecutorError, match="missing changes to: aws_instance.web"):
+        tf.run(g, tf.plan(g))
+    assert fake.commands().count("state") == terraform.PUSH_ATTEMPTS
+    assert not fake.cwd.exists()
+    assert not list(root.rglob("*.tfstate"))
 
 
 def test_execute_through_the_api(client: TestClient, app, make_actor, root: Path) -> None:  # type: ignore[no-untyped-def]
@@ -436,7 +456,7 @@ class StateBackend(http.server.BaseHTTPRequestHandler):
     """Terraform's http backend: GET returns the state, POST saves it."""
 
     state: bytes | None = None
-    saves_fail = False
+    failing_saves = 0
 
     def do_GET(self) -> None:  # noqa: N802
         body = type(self).state
@@ -447,7 +467,8 @@ class StateBackend(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        if type(self).saves_fail:
+        if type(self).failing_saves:
+            type(self).failing_saves -= 1
             self.send_response(500)
         else:
             type(self).state = body
@@ -519,15 +540,28 @@ def test_real_terraform_refuses_local_state(root: Path) -> None:
 
 
 @pytest.mark.skipif(BINARY is None, reason="needs terraform or tofu")
-def test_real_terraform_keeps_state_it_could_not_save(
-    root: Path, backend: type[StateBackend], tmp_path_factory: pytest.TempPathFactory
+@pytest.mark.usefixtures("no_backoff")
+def test_real_terraform_pushes_state_it_could_not_save(
+    root: Path, backend: type[StateBackend]
 ) -> None:
     write_config(root, backend, MODULE)
-    recovery = tmp_path_factory.mktemp("recovery")
-    tf = TerraformExecutor(str(BINARY), str(root), recovery_dir=str(recovery))
-    backend.saves_fail = True
+    tf = TerraformExecutor(str(BINARY), str(root))
+    backend.failing_saves = 3  # every attempt the apply makes
     g = grant(resources=["terraform_data.a"])
-    with pytest.raises(ExecutorError, match="could not save the new state"):
+    with pytest.raises(ExecutorError, match="pushed it to the backend on retry"):
         tf.run(g, tf.plan(g))
-    kept = json.loads((recovery / f"{g.request_id}-errored.tfstate").read_text())
-    assert [r["name"] for r in kept["resources"]] == ["a"]
+    assert [r["name"] for r in json.loads(backend.state or b"{}")["resources"]] == ["a"]
+
+
+@pytest.mark.skipif(BINARY is None, reason="needs terraform or tofu")
+@pytest.mark.usefixtures("no_backoff")
+def test_real_terraform_reports_state_it_could_not_save(
+    root: Path, backend: type[StateBackend]
+) -> None:
+    write_config(root, backend, MODULE)
+    tf = TerraformExecutor(str(BINARY), str(root))
+    backend.failing_saves = 1000
+    g = grant(resources=["terraform_data.a"])
+    with pytest.raises(ExecutorError, match="missing changes to: terraform_data.a"):
+        tf.run(g, tf.plan(g))
+    assert backend.state is None
