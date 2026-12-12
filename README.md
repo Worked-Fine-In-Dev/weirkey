@@ -84,7 +84,7 @@ stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 ## TypeScript SDK
 
 `npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
-(Node.js 22+, Deno, Bun, browsers). See [sdk-typescript](sdk-typescript/README.md).
+(Node.js 22+, Deno, Bun). See [sdk-typescript](sdk-typescript/README.md).
 
 ```ts
 import { Client } from "weirkey";

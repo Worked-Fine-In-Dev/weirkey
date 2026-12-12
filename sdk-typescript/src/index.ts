@@ -1,5 +1,6 @@
 /**
- * TypeScript client for the Weirkey API. Works in Node.js 22+, Deno, Bun and browsers.
+ * TypeScript client for the Weirkey API. Works in Node.js 22+, Deno and Bun; in a browser,
+ * only from the API's own origin (the API sends no CORS headers).
  *
  * ```ts
  * import { Client } from "weirkey";

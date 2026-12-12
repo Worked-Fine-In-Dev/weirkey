@@ -2,7 +2,8 @@
 
 TypeScript client for [Weirkey](https://github.com/Worked-Fine-In-Dev/weirkey): ask for
 infrastructure access in plain language; policy-checked, human-approved, short-lived. It has
-no dependencies and runs on Node.js 22+, Deno, Bun and in browsers.
+no dependencies and runs on Node.js 22+, Deno and Bun. The Weirkey API sends no CORS headers,
+so in a browser it works only from a page served on the same origin as the API.
 
 ```ts
 import { Client, WeirkeyError, scope } from "weirkey";
