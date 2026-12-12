@@ -355,7 +355,7 @@ def test_runs_on_a_copy_of_the_configuration(root: Path) -> None:
     ]
 
 
-@pytest.mark.parametrize("backend", [None, "local"])
+@pytest.mark.parametrize("backend", [None, "local", "inmem"])
 def test_local_state_is_refused(root: Path, backend: str | None) -> None:
     fake = FakeTerraform([("aws_instance.web", ["update"])], backend=backend)
     tf = executor(root, fake)

@@ -283,7 +283,8 @@ def _require_remote_backend(data_dir: Path) -> None:
         backend = json.loads((data_dir / "terraform.tfstate").read_text()).get("backend") or {}
     except (OSError, ValueError, AttributeError):
         backend = {}
-    if backend.get("type") in (None, "local"):
+    # inmem keeps state inside the Terraform process, so it is gone when the run ends.
+    if backend.get("type") in (None, "local", "inmem"):
         raise ExecutorError(
             "this configuration keeps Terraform state locally; Weirkey needs a remote backend "
             "(a backend or cloud block), so nothing was planned"
