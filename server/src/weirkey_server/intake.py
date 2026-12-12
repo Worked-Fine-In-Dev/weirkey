@@ -75,7 +75,7 @@ _TF_VERBS = {
 _TF_KEY = r'(?:\[(?:\d+|"[^"\]]*")\])?'
 _TF_MODULE = rf"module\.[A-Za-z_][\w-]*{_TF_KEY}"
 _TF_ADDRESS = re.compile(
-    rf'(?<![\w./\-"\[])((?:{_TF_MODULE}\.)*[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*{_TF_KEY}'
+    rf'(?<![\w.\-"\[])((?:{_TF_MODULE}\.)*[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*{_TF_KEY}'
     # or a whole module
     rf"|{_TF_MODULE}(?:\.{_TF_MODULE})*)"
     # An address followed by more address characters (an unsupported instance key) is not

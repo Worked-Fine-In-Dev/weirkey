@@ -112,6 +112,10 @@ def test_rules_propose_scope(
             ),
         ),
         (
+            "terraform apply aws_instance.a/aws_instance.b in staging",
+            ("sys-infra", "terraform.apply", ["aws_instance.a", "aws_instance.b"], 3600, {}),
+        ),
+        (
             "terraform destroy aws_instance.web[2] and aws_instance.db in staging.",
             (
                 "sys-infra",
