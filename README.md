@@ -169,6 +169,16 @@ request still goes through and approvers can use the CLI or API. A card isn't up
 someone decides through the CLI or API instead; clicking it afterwards says the request is no
 longer pending.
 
+## Backstage
+
+The [Backstage plugin](backstage-plugin/README.md) lets people ask and approve from Backstage,
+each as themselves. Set `WEIRKEY_BACKSTAGE_AUTH_URL` to your Backstage auth backend (for example
+`https://backstage.example.com/api/auth`), proxy `/weirkey` to Weirkey with
+`credentials: forward`, and link each person:
+`weirkey actors update <id> --external-id backstage:user:default/jane`. Weirkey verifies every
+Backstage user token against Backstage's published signing keys, and only linked, enabled human
+actors can sign in this way. The same approval rules apply as for API tokens.
+
 ## Kubernetes executor
 
 Once a request on a `kubernetes` system is `approved`, the requester (or the agent, or the human
@@ -379,14 +389,15 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SLACK_BOT_TOKEN`         | unset (no cards posted)  |
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
+| `WEIRKEY_BACKSTAGE_AUTH_URL`      | unset (Backstage sign-in off) |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification.
 
-**Identities.** Give each person one human actor; to link Slack later, set `external_id` on
-that actor instead of creating another. A token never approves a request whose requester
+**Identities.** Give each person one human actor; to link Slack or Backstage later, set
+`external_id` on that actor instead of creating another. A token never approves a request whose requester
 issued it, even after rotation: whoever minted a token could also have rotated it. So an
 admin's own request needs an approver whose token another admin issued, or a Slack approval.
 

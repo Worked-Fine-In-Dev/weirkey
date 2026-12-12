@@ -1,11 +1,13 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from weirkey_server.auth import token_for
+from weirkey_server.auth import TOKEN_PREFIX, token_for
+from weirkey_server.backstage import BackstageAuth
 from weirkey_server.config import Settings
 from weirkey_server.execution import Executor
 from weirkey_server.intake import Proposer
@@ -77,8 +79,38 @@ def current_token(
 TokenDep = Annotated[ApiToken, Depends(current_token)]
 
 
-def current_actor(token: TokenDep) -> Actor:
-    return token.actor
+@dataclass(frozen=True)
+class Caller:
+    actor: Actor
+    token: ApiToken | None  # None when signed in with a Backstage user token
+
+
+def current_caller(
+    request: Request,
+    session: SessionDep,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Caller:
+    if creds:
+        token = token_for(session, creds.credentials)
+        if token is not None:
+            return Caller(token.actor, token)
+        backstage: BackstageAuth | None = request.app.state.backstage
+        if backstage is not None and not creds.credentials.startswith(TOKEN_PREFIX):
+            actor = backstage.actor_for(session, creds.credentials)
+            if actor is not None:
+                return Caller(actor, None)
+    raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "missing or invalid token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+CallerDep = Annotated[Caller, Depends(current_caller)]
+
+
+def current_actor(caller: CallerDep) -> Actor:
+    return caller.actor
 
 
 ActorDep = Annotated[Actor, Depends(current_actor)]

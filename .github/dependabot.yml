@@ -32,3 +32,9 @@ updates:
     cooldown: {default-days: 7}
     groups:
       pre-commit: {patterns: ["*"]}
+  - package-ecosystem: npm
+    directory: /backstage-plugin
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      npm: {patterns: ["*"]}

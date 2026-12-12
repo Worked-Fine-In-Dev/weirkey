@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from weirkey_server import __version__
 from weirkey_server.api.routes import actors, evidence, requests, slack, systems
+from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
@@ -68,6 +69,7 @@ def create_app(
     proposer: Proposer | None = None,
     slack_client: SlackClient | None = None,
     executors: dict[str, Executor] | None = None,
+    backstage: BackstageAuth | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
@@ -106,6 +108,9 @@ def create_app(
     )
     app.state.notifier = default_notifier(settings, app.state.slack)
     app.state.executors = default_executors(settings) if executors is None else executors
+    if backstage is None and settings.backstage_auth_url:
+        backstage = BackstageAuth(settings.backstage_auth_url)
+    app.state.backstage = backstage
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
