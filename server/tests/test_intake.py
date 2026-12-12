@@ -102,6 +102,16 @@ def test_rules_propose_scope(
             ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "EU_west"}),
         ),
         (
+            "terraform apply aws_instance.web in staging workspace teams/aws_net.v2.",
+            (
+                "sys-infra",
+                "terraform.apply",
+                ["aws_instance.web"],
+                3600,
+                {"workspace": "teams/aws_net.v2"},
+            ),
+        ),
+        (
             "terraform destroy aws_instance.web[2] and aws_instance.db in staging.",
             (
                 "sys-infra",

@@ -75,7 +75,7 @@ _TF_VERBS = {
 _TF_KEY = r'(?:\[(?:\d+|"[^"\]]*")\])?'
 _TF_MODULE = rf"module\.[A-Za-z_][\w-]*{_TF_KEY}"
 _TF_ADDRESS = re.compile(
-    rf'(?<![\w.\-"\[])((?:{_TF_MODULE}\.)*[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*{_TF_KEY}'
+    rf'(?<![\w./\-"\[])((?:{_TF_MODULE}\.)*[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*{_TF_KEY}'
     # or a whole module
     rf"|{_TF_MODULE}(?:\.{_TF_MODULE})*)"
     # An address followed by more address characters (an unsupported instance key) is not
@@ -84,7 +84,11 @@ _TF_ADDRESS = re.compile(
 )
 # Workspace names are case-sensitive and may contain underscores, so read them from the
 # original text.
-_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([A-Za-z0-9_-]{1,90})(?![\w/-]|\.\w)")
+# Atlantis project names may hold "/" and "."; a sentence's final "." is not part of the name.
+_TF_WORKSPACE = re.compile(
+    r"(?i)(?<![\w./-])workspace\s+([A-Za-z0-9_](?:[A-Za-z0-9_/-]|\.(?=[A-Za-z0-9_/-])){0,89})"
+    r"(?![\w/-]|\.\w)"
+)
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
