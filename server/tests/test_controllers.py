@@ -226,20 +226,29 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
         ),
         (
             aso_spec(
-                {"x": {"armId": "/subscriptions/0000/resourceGroups/prod"}}, arm_scopes=[STAGING]
+                {"xReference": {"armId": "/subscriptions/0000/resourceGroups/prod"}},
+                arm_scopes=[STAGING],
             ),
             "outside the ARM scopes",
         ),
         (
-            aso_spec({"x": {"armId": f"{STAGING}-old"}}, arm_scopes=[STAGING]),
+            aso_spec({"xReference": {"armId": f"{STAGING}-old"}}, arm_scopes=[STAGING]),
             "outside the ARM scopes",
         ),
         (
-            aso_spec({"x": {"armId": f"{STAGING}/../prod"}}, arm_scopes=[STAGING]),
+            aso_spec({"xReference": {"armId": f"{STAGING}/../prod"}}, arm_scopes=[STAGING]),
             "outside the ARM scopes",
         ),
-        (aso_spec({"x": {"armId": 1}}, arm_scopes=[STAGING]), "outside the ARM scopes"),
+        (aso_spec({"xReference": {"armId": 1}}, arm_scopes=[STAGING]), "outside the ARM scopes"),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
+        (
+            aso_spec({}, arm_scopes=["/subscriptions//resourceGroups/staging"]),
+            "config.arm_scopes must list ARM IDs",
+        ),
+        (aso_spec({}, arm_scopes=["subscriptions/0000"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=[f"{STAGING}/.."]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=STAGING), "config.arm_scopes must list ARM IDs"),
     ],
 )
@@ -255,10 +264,16 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_spec({"owner": {"name": "payments", "group": "resources.azure.com", "kind": "X"}}),
         aso_grant(params={"spec": {"azureName": "payments"}}, config={"allow_azure_name": True}),
         aso_spec(
-            {"x": [{"armId": STAGING.upper() + "/providers/Microsoft.Network/virtualNetworks/v"}]},
+            {
+                "xReferences": [
+                    {"armId": STAGING.upper() + "/providers/Microsoft.Network/virtualNetworks/v"}
+                ]
+            },
             arm_scopes=[STAGING],
         ),
         aso_grant(action="azure.delete", params={}),
+        aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
+        aso_spec({"xReference": {"name": "vnet"}}),
     ],
 )
 def test_aso_plan_allows_specs_within_the_system(g: Grant) -> None:
@@ -945,7 +960,7 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             r"can't set network.subnetworkRefs\[0\]:",
         ),
         ({"parent": {"folderRef": {"external": "folders/1"}}}, "can't set parent.folderRef:"),
-        ({"x": {"external": "organizations/2"}}, "can't set x:"),
+        ({"x": {"sourceRef": {"external": "organizations/2"}}}, "can't set x.sourceRef:"),
         ({"resourceRef": {"kind": "Project", "external": 1}}, "can't set resourceRef:"),
         ({"resourceID": "acme-prod-data"}, "can't set resourceID"),
     ],
@@ -972,6 +987,14 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
         ),
         ({"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}}, {}),
         ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "labels": {"external": "organizations/2", "namespace": "prod", "folderRef": "x"},
+                "nodeConfig": {"labels": {"external": "projects/acme-prod", "kind": "Folder"}},
+            },
+            {},
+        ),
     ],
 )
 def test_kcc_plan_allows_refs_within_the_project(

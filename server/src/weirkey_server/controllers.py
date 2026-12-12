@@ -547,9 +547,7 @@ class AsoExecutor(ControllerExecutor):
                 "an armId could point outside the system"
             )
         scopes = cfg.get("arm_scopes") or []
-        if not isinstance(scopes, list) or not all(
-            isinstance(s, str) and s.lower().startswith("/subscriptions/") for s in scopes
-        ):
+        if not isinstance(scopes, list) or not all(_arm_scope(s) for s in scopes):
             raise InvalidInputError(
                 "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
             )
@@ -569,16 +567,33 @@ class AsoExecutor(ControllerExecutor):
         return None
 
 
-def _arm_ids(node: Any, path: str) -> list[tuple[str, Any]]:
-    """Every `armId` in a spec, with where it is."""
+def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
+    """Every `armId` of a resource reference (ASO names those fields `...Reference`) in a spec,
+    with where it is. Free-form maps such as tags may use `armId` as a key; it means nothing."""
     found: list[tuple[str, Any]] = []
     if isinstance(node, dict):
+        if ref and "armId" in node:
+            found.append((f"{path}.armId", node["armId"]))
         for k, v in node.items():
-            found += [(f"{path}.{k}", v)] if k == "armId" else _arm_ids(v, f"{path}.{k}")
+            is_ref = k.lower().endswith(("reference", "references"))
+            found += _arm_ids(v, f"{path}.{k}", is_ref)
     elif isinstance(node, list):
         for i, v in enumerate(node):
-            found += _arm_ids(v, f"{path}[{i}]")
+            found += _arm_ids(v, f"{path}[{i}]", ref)
     return found
+
+
+def _arm_scope(scope: Any) -> bool:
+    """Whether a configured ARM scope names at least a subscription, with no empty segments."""
+    if not isinstance(scope, str):
+        return False
+    parts = scope.strip("/").split("/")
+    return (
+        scope.startswith("/")
+        and len(parts) >= 2
+        and parts[0].lower() == "subscriptions"
+        and all(p not in ("", ".", "..") for p in parts)
+    )
 
 
 def _arm_within(arm_id: Any, scope: str) -> bool:
@@ -655,7 +670,9 @@ class KccExecutor(ControllerExecutor):
 def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -> list[str]:
     """Where a spec points outside the system's project, namespace or into a folder or org.
 
-    `ref` is the field holding `node` when that is a reference (`resourceRef`, `networkRefs`).
+    `ref` is the field holding `node` when that is a reference: Config Connector names every
+    reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
+    labels, are free-form, so their keys mean nothing.
     """
     found: list[str] = []
     if isinstance(node, list):
@@ -664,12 +681,11 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
         return found
     if not isinstance(node, dict):
         return found
-    is_ref = ref is not None or isinstance(node.get("external"), str)
-    if is_ref and _kcc_ref_escapes(node, ref or "", project, ns):
-        return [path or "spec"]
+    if ref is not None and _kcc_ref_escapes(node, ref, project, ns):
+        return [path]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
-        if k in KCC_SCOPE_FIELDS:
+        if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
             found.append(here)
         else:
             found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
