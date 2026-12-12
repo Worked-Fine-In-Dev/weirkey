@@ -203,6 +203,9 @@ def test_rejected_login_keeps_the_previous_sign_in(
 
 def test_expired_without_refresh_token(login_file: Path) -> None:
     login_file.parent.mkdir(parents=True)
+    ending = fake_jwt(sub="00u-jane", exp=int(time.time()) + 30)
+    login_file.write_text(json.dumps({"api_url": API, "id_token": ending}))
+    assert login.saved_token(API) == ending  # in its last minute, but still valid
     login_file.write_text(json.dumps({"api_url": API, "id_token": STALE}))
     with pytest.raises(WeirkeyError, match="expired"):
         login.saved_token(API)

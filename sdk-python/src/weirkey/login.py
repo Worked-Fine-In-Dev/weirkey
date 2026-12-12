@@ -161,9 +161,12 @@ def saved_token(api_url: str, *, http: httpx.Client | None = None) -> str | None
         return None  # never send this server's sign-in to another one
     _check_url(api_url)
     token = str(login["id_token"])
-    if claims(token).get("exp", 0) - EXPIRY_MARGIN > time.time():
+    exp = claims(token).get("exp", 0)
+    if exp - EXPIRY_MARGIN > time.time():
         return token
     if not login.get("refresh_token"):
+        if exp > time.time():
+            return token  # nothing to refresh it with, so use it until it actually expires
         raise WeirkeyError("your sign-in has expired; run `weirkey login` again")
     form = {
         "grant_type": "refresh_token",
