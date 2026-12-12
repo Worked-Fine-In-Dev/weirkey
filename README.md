@@ -224,6 +224,51 @@ Weirkey's own identity needs to get and patch
 deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
 create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
+## Terraform executor
+
+Approved requests on a `terraform` system are carried out by Weirkey, which runs Terraform (or
+OpenTofu) on the server with the provider credentials it already holds. No credential is handed
+out, so `weirkey credentials` is refused; use `weirkey execute`:
+
+```bash
+weirkey ask "terraform apply aws_s3_bucket.logs in staging-infra"   # then a human approves
+weirkey execute $REQ
+```
+
+| Action              | Resources                   | Weirkey does                                                  |
+|---------------------|-----------------------------|---------------------------------------------------------------|
+| `terraform.plan`    | resource addresses          | plans and records the changes; never applies                  |
+| `terraform.apply`   | resource addresses          | applies creates and updates; any delete or replace is refused |
+| `terraform.destroy` | resource addresses          | destroys only those resources                                 |
+
+Resources are Terraform resource addresses such as `aws_instance.web`,
+`aws_instance.web["a"]` or `module.app.aws_s3_bucket.logs`; a module address covers the
+resources inside it. Data sources and wildcards are refused.
+
+Weirkey runs `init`, then `plan -out` with one `-target` per approved address, reads the saved
+plan with `show -json`, and applies that exact plan only if every change is to an approved
+address and of an allowed kind. Targeting also plans the dependencies of a target, so a request
+that would change something it didn't name fails before anything is applied, and the error
+lists the extra addresses. Every run takes the state lock (60s timeout) and is stopped if it
+runs past the request's window. The evidence log records `action.executed` with the planned
+changes.
+
+Each system's `config` picks the configuration and workspace:
+
+```json
+{"working_dir": "infra/staging", "workspace": "default", "workspaces": ["default", "eu"]}
+```
+
+`working_dir` is relative to `WEIRKEY_TERRAFORM_ROOT` and may not leave it. Requests use
+`workspace` (default `default`); a request may pick another with `params.workspace` only if it
+is listed in `workspaces`. Policy judges a request by its system, so give production state its
+own production system. The starter policy lets `terraform.plan` through on non-production
+systems and sends apply and destroy for approval.
+
+The published image doesn't include Terraform. Build one on top of it that adds the
+`terraform` or `tofu` binary and your configurations, and set `WEIRKEY_TERRAFORM_ROOT` (and
+`WEIRKEY_TERRAFORM_BIN=tofu` for OpenTofu). With Helm, set both under `config`.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -380,6 +425,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
+| `WEIRKEY_TERRAFORM_ROOT`          | unset (Terraform systems refused) |
+| `WEIRKEY_TERRAFORM_BIN`           | `terraform` (or `tofu`)  |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
@@ -405,6 +452,8 @@ opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run p
 # The Kubernetes executor against a real cluster (kind):
 kind create cluster --name weirkey
 WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py
+# The Terraform executor against a real binary (found on PATH, or set this):
+WEIRKEY_TEST_TERRAFORM_BIN=tofu uv run pytest server/tests/test_terraform.py
 # New migration after changing models:
 uv run alembic -c server/alembic.ini revision --autogenerate -m "describe change"
 ```
@@ -421,7 +470,7 @@ Layout:
 Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
 machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
 proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
-`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
+`k8s.py` (Kubernetes executor), `terraform.py` (Terraform executor), `api/` (FastAPI routes). The CLI is
 `sdk-python/src/weirkey/cli.py`.
 
 ## Roadmap
@@ -433,7 +482,7 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
 6. Python SDK, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
-8. Terraform executor
+8. Terraform executor that runs only the approved, plan-checked changes — *done*
 9. Backstage plugin and thin web UI
 
 ## License

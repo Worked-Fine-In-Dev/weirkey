@@ -23,6 +23,8 @@ from weirkey_server.schemas import Scope
 
 STAGING = Candidate("sys-staging", "staging-cluster", "kubernetes", "staging")
 PROD = Candidate("sys-prod", "prod-cluster", "kubernetes", "production")
+INFRA = Candidate("sys-infra", "staging-infra", "terraform", "staging")
+PROD_INFRA = Candidate("sys-prod-infra", "prod-infra", "terraform", "production")
 
 
 @pytest.mark.parametrize(
@@ -53,6 +55,50 @@ def test_rules_propose_scope(
     s = out.scope
     assert (out.system_id, s.action, s.resources[0], s.duration_seconds, s.params) == expected
     assert out.model == "builtin.rules"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "terraform plan aws_instance.web in staging",
+            ("sys-infra", "terraform.plan", ["aws_instance.web"], 3600, {}),
+        ),
+        (
+            'terraform apply module.app.aws_s3_bucket.logs and aws_instance.web["a"] on prod-infra'
+            " workspace eu for 30 minutes",
+            (
+                "sys-prod-infra",
+                "terraform.apply",
+                ["module.app.aws_s3_bucket.logs", 'aws_instance.web["a"]'],
+                1800,
+                {"workspace": "eu"},
+            ),
+        ),
+        (
+            "tofu destroy terraform_data.scratch in staging",
+            ("sys-infra", "terraform.destroy", ["terraform_data.scratch"], 3600, {}),
+        ),
+    ],
+)
+def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING, INFRA, PROD_INFRA])
+    assert isinstance(out, Proposal), out
+    s = out.scope
+    assert (out.system_id, s.action, s.resources, s.duration_seconds, s.params) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "terraform apply aws_instance.web",
+        "terraform apply everything in staging",
+        "terraform plan and apply aws_instance.web in staging",
+        "terraform fix aws_instance.web in staging",
+    ],
+)
+def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:
+    assert isinstance(RuleBasedProposer().propose(text, [INFRA, PROD_INFRA]), NoProposal)
 
 
 @pytest.mark.parametrize(

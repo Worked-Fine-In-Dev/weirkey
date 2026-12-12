@@ -205,6 +205,33 @@ jobs:
           WEIRKEY_TEST_KUBECONFIG: /home/runner/.kube/config
         run: uv run pytest -q server/tests/test_k8s.py
 
+  terraform:
+    name: terraform (${{ matrix.tool }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        tool: [terraform, tofu]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.tool == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.x
+          terraform_wrapper: false
+      - if: matrix.tool == 'tofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.x
+          tofu_wrapper: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - name: Executor against a real binary
+        env:
+          WEIRKEY_TEST_TERRAFORM_BIN: ${{ matrix.tool }}
+        run: uv run pytest -q server/tests/test_terraform.py
+
   helm:
     name: helm (${{ matrix.k8s }})
     runs-on: ubuntu-latest
