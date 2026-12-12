@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{ name = "Worked Fine In Dev LLC" }]
-keywords = ["ai-agents", "access-control", "approval", "policy", "opa", "kubernetes", "mcp", "langchain", "openai-agents", "agent-framework", "google-adk"]
+keywords = ["ai-agents", "access-control", "approval", "policy", "opa", "kubernetes", "mcp", "langchain", "openai-agents", "agent-framework", "google-adk", "crewai", "llama-index"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -31,6 +31,7 @@ langchain = ["langchain-core>=1.2.5,<2"]
 openai-agents = ["openai-agents>=0.27,<1"]
 agent-framework = ["agent-framework-core>=1.27,<2"]
 google-adk = ["google-adk>=2.16,<3"]
+llama-index = ["llama-index-core>=0.14.25,<0.15"]
 
 [project.scripts]
 weirkey = "weirkey.cli:main"

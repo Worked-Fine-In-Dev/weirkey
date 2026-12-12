@@ -173,6 +173,23 @@ Weirkey API errors, such as a denied request, come back to the model as the tool
 errors are handled as CrewAI handles any tool error. `get_credentials` returns only the
 kubeconfig's path. CrewAI requires `mcp<2`, so install it apart from `weirkey[mcp]`.
 
+## LlamaIndex tools
+
+`pip install 'weirkey[llama-index]'` gives LlamaIndex agents the same tools as the MCP server.
+Example: [examples/llama-index](examples/llama-index/agent.py).
+
+```python
+from llama_index.core.agent.workflow import FunctionAgent
+from weirkey.llama_index import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = FunctionAgent(tools=weirkey_tools(), llm=..., system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as LlamaIndex handles any tool error. `get_credentials` returns only the
+kubeconfig's path. Async agents run each call in a worker thread, so a long wait doesn't block
+the event loop.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default

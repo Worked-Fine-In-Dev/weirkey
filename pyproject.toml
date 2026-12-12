@@ -3,7 +3,7 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp,langchain,openai-agents,agent-framework,google-adk]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain,openai-agents,agent-framework,google-adk,llama-index]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
