@@ -306,7 +306,14 @@ class ControllerExecutor:
                 revision = None if auto else commit
                 synced = self._argocd.sync(app, resource, revision, not apply, position)
             found = obj.get()
-            if apply and found is not None and _applied(found, digest):
+            # The digest rules out a stale object; the fields rule out ones Argo CD left as
+            # they were (ignoreDifferences with RespectIgnoreDifferences).
+            if (
+                apply
+                and found is not None
+                and _applied(found, digest)
+                and _within(plan["spec"], found.get("spec"))
+            ):
                 if not _ours(found):
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
                 return {**result, **self._wait_ready(obj, found, deadline)}
