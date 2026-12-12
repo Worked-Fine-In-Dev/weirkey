@@ -64,6 +64,7 @@ class FakeJenkins:
             "FAKE_TF_LOG": str(self.log),
             "PLANFILE": str(tmp / "plan.tfplan"),
             "GIT_COMMIT": "abc123",
+            "WEIRKEY_WORKSPACE": "live/pay",
             "BUILD_URL": BUILD_URL,
         }
         monkeypatch.setattr(
