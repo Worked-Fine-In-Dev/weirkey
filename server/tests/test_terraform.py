@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import uuid
 from datetime import timedelta
@@ -382,6 +383,14 @@ def test_window_ending_while_checking_discards_the_run() -> None:
     fake = FakeHcp()
     with pytest.raises(ExecutorError, match="window ended"):
         run(fake, grant(minutes=0))
+    assert fake.actions == ["discard"]
+
+
+def test_cancel_before_confirm_discards_the_run() -> None:
+    fake = FakeHcp()
+    g = dataclasses.replace(grant(), cancelled=lambda: True)
+    with pytest.raises(ExecutorError, match="cancelled before Weirkey confirmed"):
+        run(fake, g)
     assert fake.actions == ["discard"]
 
 
