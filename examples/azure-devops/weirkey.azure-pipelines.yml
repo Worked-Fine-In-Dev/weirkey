@@ -56,3 +56,8 @@ jobs:
           WEIRKEY_WORKSPACE: ${{ parameters.workspace }}
           WEIRKEY_RUNNER_TOKEN: $(WEIRKEY_RUNNER_TOKEN)
           WEIRKEY_PIPELINE_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+          # Azure DevOps gives a step a secret variable only when it is mapped here: map each
+          # secret cloud credential in the weirkey group that Terraform reads, for example:
+          # AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+          # AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+          # ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)

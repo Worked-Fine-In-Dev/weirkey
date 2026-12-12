@@ -395,7 +395,9 @@ Start from
 and set `RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`.
 Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the `weirkey` variable group and
 service connections, and give each a Branch control check that allows only `ref`: anyone who
-can edit a pipeline on another branch could otherwise use them.
+can edit a pipeline on another branch could otherwise use them. Azure DevOps passes secret
+variables to a step only when they are mapped, so map each secret cloud credential in the
+step's `env` too, as the template's comments show.
 
 ## Policy
 
