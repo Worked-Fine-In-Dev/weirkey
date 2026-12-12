@@ -1,8 +1,11 @@
+import http.server
 import json
 import os
 import shutil
+import threading
 import time
 import uuid
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -46,15 +49,31 @@ def grant(
 
 
 class FakeTerraform:
-    def __init__(self, changes: list[tuple[str, list[str]]] | None = None) -> None:
+    def __init__(
+        self,
+        changes: list[tuple[str, list[str]]] | None = None,
+        backend: str | None = "s3",
+        state_save_fails: bool = False,
+    ) -> None:
         self.calls: list[list[str]] = []
         self.env: dict[str, str] = {}
+        self.cwd = Path()
         self.changes = changes or []
+        self.backend = backend
+        self.state_save_fails = state_save_fails
 
     def __call__(self, args: list[str], cwd: Path, env: dict[str, str], timeout: float) -> str:
         assert timeout > 0
         self.calls.append(args[1:])
         self.env = env
+        self.cwd = cwd
+        if args[1] == "init" and self.backend:
+            data = Path(env["TF_DATA_DIR"])
+            data.mkdir()
+            (data / "terraform.tfstate").write_text(json.dumps({"backend": {"type": self.backend}}))
+        if args[1] == "apply" and self.state_save_fails:
+            (cwd / "errored.tfstate").write_text('{"secret": "state"}')
+            raise ExecutorError("terraform apply failed: Error: Failed to save state")
         if args[1] == "show":
             rcs = [{"address": a, "change": {"actions": acts}} for a, acts in self.changes]
             return json.dumps({"resource_changes": rcs})
@@ -71,7 +90,9 @@ def root(tmp_path: Path) -> Path:
 
 
 def executor(root: Path, fake: FakeTerraform) -> TerraformExecutor:
-    return TerraformExecutor("terraform", str(root), runner=fake)
+    return TerraformExecutor(
+        "terraform", str(root), runner=fake, recovery_dir=str(root.parent / "recovery")
+    )
 
 
 @pytest.mark.parametrize(
@@ -296,13 +317,60 @@ def test_busy_working_dir_fails_instead_of_waiting(root: Path) -> None:
     assert fake.commands() == ["init", "plan", "show", "apply"]
 
 
-def test_init_leaves_the_configuration_alone(root: Path) -> None:
-    fake = FakeTerraform()
+def test_runs_on_a_copy_of_the_configuration(root: Path) -> None:
+    (root / "app" / "main.tf").write_text("# app")
+    (root / "modules" / "net").mkdir(parents=True)
+    (root / "modules" / "net" / "main.tf").write_text("# net")
+    (root / "app" / ".terraform").mkdir()
+    (root / "app" / "terraform.tfstate").write_text("{}")
+    seen: dict[str, bool] = {}
+
+    class Inspect(FakeTerraform):
+        def __call__(self, args: list[str], cwd: Path, env: dict[str, str], t: float) -> str:
+            if args[1] == "init":
+                seen["main"] = (cwd / "main.tf").read_text() == "# app"
+                seen["module"] = (cwd / ".." / "modules" / "net" / "main.tf").exists()
+                seen["skipped"] = not (cwd / ".terraform").exists()
+                seen["no_state"] = not (cwd / "terraform.tfstate").exists()
+            return super().__call__(args, cwd, env, t)
+
+    fake = Inspect()
     tf = executor(root, fake)
     g = grant()
     tf.run(g, tf.plan(g))
+    assert seen == {"main": True, "module": True, "skipped": True, "no_state": True}
     assert "-lockfile=readonly" in fake.calls[0]
+    assert not fake.cwd.is_relative_to(root)
     assert not Path(fake.env["TF_DATA_DIR"]).is_relative_to(root)
+    assert not fake.cwd.exists()  # removed after the run
+    assert sorted(p.name for p in (root / "app").iterdir()) == [
+        ".terraform",
+        "main.tf",
+        "terraform.tfstate",
+    ]
+
+
+@pytest.mark.parametrize("backend", [None, "local"])
+def test_local_state_is_refused(root: Path, backend: str | None) -> None:
+    fake = FakeTerraform([("aws_instance.web", ["update"])], backend=backend)
+    tf = executor(root, fake)
+    g = grant()
+    with pytest.raises(ExecutorError, match="keeps Terraform state locally"):
+        tf.run(g, tf.plan(g))
+    assert fake.commands() == ["init"]
+
+
+def test_state_that_could_not_be_saved_is_kept(root: Path) -> None:
+    fake = FakeTerraform([("aws_instance.web", ["create"])], state_save_fails=True)
+    tf = executor(root, fake)
+    g = grant()
+    with pytest.raises(ExecutorError, match="could not save the new state") as exc:
+        tf.run(g, tf.plan(g))
+    kept = root.parent / "recovery" / f"{g.request_id}-errored.tfstate"
+    assert str(kept) in str(exc.value)
+    assert kept.read_text() == '{"secret": "state"}'
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert (root.parent / "recovery").stat().st_mode & 0o777 == 0o700
 
 
 def test_execute_through_the_api(client: TestClient, app, make_actor, root: Path) -> None:  # type: ignore[no-untyped-def]
@@ -364,9 +432,53 @@ resource "terraform_data" "c" {
 """
 
 
+class StateBackend(http.server.BaseHTTPRequestHandler):
+    """Terraform's http backend: GET returns the state, POST saves it."""
+
+    state: bytes | None = None
+    saves_fail = False
+
+    def do_GET(self) -> None:  # noqa: N802
+        body = type(self).state
+        self.send_response(404 if body is None else 200)
+        self.end_headers()
+        if body is not None:
+            self.wfile.write(body)
+
+    def do_POST(self) -> None:  # noqa: N802
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if type(self).saves_fail:
+            self.send_response(500)
+        else:
+            type(self).state = body
+            self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args: Any) -> None:
+        return
+
+
+@pytest.fixture
+def backend() -> Iterator[type[StateBackend]]:
+    handler = type("Backend", (StateBackend,), {})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    handler.address = f"http://127.0.0.1:{server.server_port}/state"  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield handler
+    server.shutdown()
+
+
+def write_config(root: Path, backend: type[StateBackend], body: str) -> None:
+    address = backend.address  # type: ignore[attr-defined]
+    block = f'terraform {{\n  backend "http" {{ address = "{address}" }}\n}}\n'
+    (root / "app" / "main.tf").write_text(block + body)
+    # Read-only, as when baked into the image or mounted by Helm.
+    (root / "app").chmod(0o555)
+
+
 @pytest.mark.skipif(BINARY is None, reason="needs terraform or tofu")
-def test_real_terraform(root: Path) -> None:
-    (root / "app" / "main.tf").write_text(MODULE)
+def test_real_terraform(root: Path, backend: type[StateBackend]) -> None:
+    write_config(root, backend, MODULE)
     tf = TerraformExecutor(str(BINARY), str(root))
 
     def run(action: str, resources: list[str]) -> dict[str, Any]:
@@ -374,13 +486,13 @@ def test_real_terraform(root: Path) -> None:
         return tf.run(g, tf.plan(g))
 
     def state() -> set[str]:
-        doc = json.loads((root / "app" / "terraform.tfstate").read_text())
+        doc = json.loads(backend.state or b'{"resources": []}')
         return {f"{r['type']}.{r['name']}" for r in doc["resources"]}
 
     assert run("terraform.plan", ["terraform_data.a"])["changes"] == [
         {"address": "terraform_data.a", "actions": ["create"]}
     ]
-    assert not (root / "app" / "terraform.tfstate").exists()
+    assert backend.state is None
 
     assert run("terraform.apply", ["terraform_data.a"])["applied"] is True
     assert state() == {"terraform_data.a"}
@@ -393,3 +505,29 @@ def test_real_terraform(root: Path) -> None:
     assert run("terraform.apply", ["terraform_data.a"])["applied"] is False
     assert run("terraform.destroy", ["terraform_data.a"])["applied"] is True
     assert state() == set()
+    assert sorted(p.name for p in (root / "app").iterdir()) == ["main.tf"]
+
+
+@pytest.mark.skipif(BINARY is None, reason="needs terraform or tofu")
+def test_real_terraform_refuses_local_state(root: Path) -> None:
+    (root / "app" / "main.tf").write_text(MODULE)
+    tf = TerraformExecutor(str(BINARY), str(root))
+    g = grant(resources=["terraform_data.a"])
+    with pytest.raises(ExecutorError, match="keeps Terraform state locally"):
+        tf.run(g, tf.plan(g))
+    assert not (root / "app" / "terraform.tfstate").exists()
+
+
+@pytest.mark.skipif(BINARY is None, reason="needs terraform or tofu")
+def test_real_terraform_keeps_state_it_could_not_save(
+    root: Path, backend: type[StateBackend], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    write_config(root, backend, MODULE)
+    recovery = tmp_path_factory.mktemp("recovery")
+    tf = TerraformExecutor(str(BINARY), str(root), recovery_dir=str(recovery))
+    backend.saves_fail = True
+    g = grant(resources=["terraform_data.a"])
+    with pytest.raises(ExecutorError, match="could not save the new state"):
+        tf.run(g, tf.plan(g))
+    kept = json.loads((recovery / f"{g.request_id}-errored.tfstate").read_text())
+    assert [r["name"] for r in kept["resources"]] == ["a"]

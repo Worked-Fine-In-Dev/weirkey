@@ -269,13 +269,24 @@ The published image doesn't include Terraform. Build one on top of it that adds 
 `terraform` or `tofu` binary and your configurations, and set `WEIRKEY_TERRAFORM_ROOT` (and
 `WEIRKEY_TERRAFORM_BIN=tofu` for OpenTofu). With Helm, set both under `config`.
 
-Weirkey never writes into the configuration: `init` runs with `-lockfile=readonly` and keeps
-its `.terraform` data in a temporary directory, so configurations baked into a read-only image
-work (the Helm chart's root filesystem is read-only). Commit `.terraform.lock.hcl` to pin
-providers, and use a remote backend for state, since local `terraform.tfstate` needs a writable
-directory. Providers are downloaded on each run unless you set `TF_PLUGIN_CACHE_DIR` to a
-writable path. Only one run per `working_dir` happens at a time; a second one fails at once
-instead of waiting.
+State must live in a remote backend (a `backend` or `cloud` block). Weirkey refuses
+configurations that keep state in a local `terraform.tfstate` before planning anything.
+
+Weirkey never writes into the configuration. Each run copies `WEIRKEY_TERRAFORM_ROOT` to a
+temporary directory and runs there, so configurations baked into a read-only image work (the
+Helm chart's root filesystem is read-only) and modules referenced by relative paths inside the
+root resolve. `.terraform` directories and `*.tfstate` files aren't copied. `init` runs with
+`-lockfile=readonly`, so commit `.terraform.lock.hcl` to pin providers. Providers are downloaded
+on each run unless you set `TF_PLUGIN_CACHE_DIR` to a writable path. Only one run per
+`working_dir` happens at a time; a second one fails at once instead of waiting.
+
+If Terraform applies changes but can't save the new state to the backend, it writes
+`errored.tfstate`. Weirkey moves that file to `WEIRKEY_TERRAFORM_RECOVERY_DIR` as
+`<request id>-errored.tfstate` (mode 0600, since state can hold secrets), fails the run with the
+file's path and logs it. Push it with `terraform state push <file>` before anything else runs
+against that state. The default directory is under the system temp directory, which the Helm
+chart keeps only for the pod's lifetime; to keep it on the chart's volume, set
+`WEIRKEY_TERRAFORM_RECOVERY_DIR=/app/data/terraform-recovery`.
 
 ## Policy
 
@@ -435,6 +446,7 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_TERRAFORM_ROOT`          | unset (Terraform systems refused) |
 | `WEIRKEY_TERRAFORM_BIN`           | `terraform` (or `tofu`)  |
+| `WEIRKEY_TERRAFORM_RECOVERY_DIR` | `<temp dir>/weirkey-terraform-recovery` |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it

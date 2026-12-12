@@ -8,12 +8,20 @@ Each approved request names Terraform resource addresses. Weirkey plans with `-t
 each, reads the saved plan, and refuses it if any change falls outside those addresses or is a
 kind of change the action doesn't allow (terraform.apply never deletes or replaces;
 terraform.destroy only deletes). Only then does it apply that exact saved plan.
+
+State must live in a remote backend; configurations that keep it locally are refused. Each run
+works on a temporary copy of the configuration root, so Terraform can write `errored.tfstate`
+when it applied changes but couldn't save the new state to the backend. Weirkey keeps that file
+in its recovery directory and says where, since without it Terraform loses track of what it
+just created.
 """
 
 import contextlib
 import json
+import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -26,6 +34,8 @@ from typing import Any
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import RUN_GRACE, Credential, Grant
 from weirkey_server.models import utcnow
+
+log = logging.getLogger(__name__)
 
 ACTIONS = {"terraform.plan", "terraform.apply", "terraform.destroy"}
 ALLOWED_CHANGES = {
@@ -40,6 +50,9 @@ WORKSPACE = re.compile(r"^[A-Za-z0-9_-]{1,90}$")
 LOCK_TIMEOUT = "-lock-timeout=60s"
 STOP_SECONDS = 30  # after an interrupt, how long Terraform gets to release its state lock
 MAX_ERROR = 2000
+ERRORED_STATE = "errored.tfstate"
+# Left out of the per-run copy: Terraform's working data and any stray local state files.
+NOT_COPIED = shutil.ignore_patterns(".terraform", "*.tfstate", "*.tfstate.backup")
 
 Runner = Callable[[list[str], Path, dict[str, str], float], str]
 
@@ -110,11 +123,18 @@ def _signal_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
 
 class TerraformExecutor:
     def __init__(
-        self, binary: str = "terraform", root: str | None = None, runner: Runner = run_command
+        self,
+        binary: str = "terraform",
+        root: str | None = None,
+        runner: Runner = run_command,
+        recovery_dir: str | None = None,
     ) -> None:
         self._binary = binary
         self._root = Path(root).resolve() if root else None
         self._runner = runner
+        self._recovery_dir = Path(
+            recovery_dir or Path(tempfile.gettempdir()) / "weirkey-terraform-recovery"
+        )
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
@@ -164,8 +184,14 @@ class TerraformExecutor:
             lock.release()
 
     def _run(self, grant: Grant, plan: dict[str, Any], cwd: Path) -> dict[str, Any]:
+        if self._root is None or not cwd.is_relative_to(self._root):
+            raise ExecutorError(f"working directory {cwd} is outside WEIRKEY_TERRAFORM_ROOT")
         with tempfile.TemporaryDirectory(prefix="weirkey-tf-") as tmp:
             planfile = str(Path(tmp) / "plan")
+            data_dir = Path(tmp) / "data"
+            # The whole root, so modules referenced by relative paths come along.
+            _writable_copy(self._root, Path(tmp) / "config")
+            workdir = Path(tmp) / "config" / cwd.relative_to(self._root)
             # Providers and external programs in the configuration see this environment, so
             # Weirkey's own secrets (evidence key, tokens, database URL) are left out.
             env = {k: v for k, v in os.environ.items() if not k.startswith("WEIRKEY_")}
@@ -173,15 +199,15 @@ class TerraformExecutor:
                 "TF_IN_AUTOMATION": "1",
                 "TF_INPUT": "0",
                 "TF_WORKSPACE": plan["workspace"],
-                # init writes here, not into the configuration, which may be read-only.
-                "TF_DATA_DIR": str(Path(tmp) / "data"),
+                "TF_DATA_DIR": str(data_dir),
             }
 
             def tf(*args: str) -> str:
                 timeout = _seconds_left(grant.expires_at)
-                return self._runner([self._binary, *args], cwd, env, timeout)
+                return self._runner([self._binary, *args], workdir, env, timeout)
 
             tf("init", "-input=false", "-no-color", "-lockfile=readonly")
+            _require_remote_backend(data_dir)
             destroy = ["-destroy"] if plan["action"] == "terraform.destroy" else []
             targets = [f"-target={t}" for t in plan["targets"]]
             tf(
@@ -197,11 +223,30 @@ class TerraformExecutor:
             _check(changes, plan["targets"], plan["action"])
             applied = plan["action"] != "terraform.plan" and bool(changes)
             if applied:
-                tf("apply", "-input=false", "-no-color", LOCK_TIMEOUT, planfile)
+                try:
+                    tf("apply", "-input=false", "-no-color", LOCK_TIMEOUT, planfile)
+                finally:
+                    self._keep_errored_state(grant, workdir)
         return {"workspace": plan["workspace"], "changes": changes, "applied": applied}
 
+    def _keep_errored_state(self, grant: Grant, workdir: Path) -> None:
+        errored = workdir / ERRORED_STATE
+        if not errored.exists():
+            return
+        self._recovery_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        kept = self._recovery_dir / f"{grant.request_id}-{ERRORED_STATE}"
+        shutil.move(errored, kept)
+        kept.chmod(0o600)  # state can hold secrets
+        log.error("Terraform could not save state for %s; kept it at %s", grant.request_id, kept)
+        raise ExecutorError(
+            "Terraform applied changes but could not save the new state to the backend. "
+            f"Weirkey kept it at {kept} on the Weirkey server; push it with "
+            f"`terraform state push {kept}` from the configuration before anything else runs "
+            "against this state"
+        )
+
     def _lock(self, cwd: Path) -> threading.Lock:
-        # One run per working directory at a time: runs share its local state, if any.
+        # One run per working directory at a time.
         with self._locks_guard:
             return self._locks.setdefault(str(cwd), threading.Lock())
 
@@ -211,6 +256,26 @@ def _seconds_left(expires_at: datetime) -> float:
     if left <= 0:
         raise ExecutorError("the approval window has ended")
     return left
+
+
+def _writable_copy(src: Path, dst: Path) -> None:
+    # Copies keep the source's modes, and a read-only mount would make the copy read-only too.
+    shutil.copytree(src, dst, ignore=NOT_COPIED)
+    for d, _, _ in os.walk(dst):
+        Path(d).chmod(0o700)
+
+
+def _require_remote_backend(data_dir: Path) -> None:
+    # init records the configured backend here; there is none when state is kept locally.
+    try:
+        backend = json.loads((data_dir / "terraform.tfstate").read_text()).get("backend") or {}
+    except (OSError, ValueError, AttributeError):
+        backend = {}
+    if backend.get("type") in (None, "local"):
+        raise ExecutorError(
+            "this configuration keeps Terraform state locally; Weirkey needs a remote backend "
+            "(a backend or cloud block), so nothing was planned"
+        )
 
 
 def _changes(show_json: str) -> list[dict[str, Any]]:
