@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 
 import pytest
+from airflow.sdk import BaseHook
 from fastapi.testclient import TestClient
 
 pytest.importorskip("airflow.sdk")
@@ -238,6 +239,11 @@ def test_the_hook_reads_an_airflow_connection(monkeypatch: pytest.MonkeyPatch) -
     hook = WeirkeyHook("weirkey_test")
     with hook.get_conn() as client:
         assert str(client._http.base_url).startswith("https://wk.example.com")
+    client = asyncio.run(hook.aget_conn())
+    assert client._http.headers["Authorization"] == "Bearer secret-token"
+    client.close()
+    # Airflow before 3.1 has no async lookup.
+    monkeypatch.delattr(BaseHook, "aget_connection")
     client = asyncio.run(hook.aget_conn())
     assert client._http.headers["Authorization"] == "Bearer secret-token"
     client.close()

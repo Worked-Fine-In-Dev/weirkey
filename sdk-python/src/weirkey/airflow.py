@@ -74,7 +74,10 @@ class WeirkeyHook(BaseHook):
         lookup = getattr(BaseHook, "aget_connection", None)
         if lookup is not None:
             return _client(await lookup(self.weirkey_conn_id))
-        return _client(await asyncio.to_thread(self.get_connection, self.weirkey_conn_id))
+        # Airflow 3.0's supervisor bridge only answers asgiref's thread, not asyncio.to_thread's.
+        from asgiref.sync import sync_to_async
+
+        return _client(await sync_to_async(self.get_connection)(self.weirkey_conn_id))
 
     def credentials(self, request_id: str) -> dict[str, Any]:
         """Collect the approved request's short-lived credential. Works only once."""
