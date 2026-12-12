@@ -34,20 +34,29 @@ BranchOpt = Annotated[
     str | None,
     typer.Option(
         "--branch",
-        envvar=["HEAD_BRANCH_NAME", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME", "BUILD_SOURCEBRANCH"],
+        envvar=[
+            "HEAD_BRANCH_NAME",
+            "GITHUB_REF_NAME",
+            "CI_COMMIT_REF_NAME",
+            "BUILD_SOURCEBRANCH",
+            "BRANCH_NAME",
+        ],
     ),
 ]
 CommitOpt = Annotated[
     str | None,
     typer.Option(
-        "--commit", envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION"]
+        "--commit",
+        envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION", "GIT_COMMIT"],
     ),
 ]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
 UrlOpt = Annotated[
     str | None,
     typer.Option(
-        "--url", envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL"], help="This job's URL, for evidence."
+        "--url",
+        envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL", "BUILD_URL"],
+        help="This job's URL, for evidence.",
     ),
 ]
 TerraformOpt = Annotated[
@@ -131,6 +140,11 @@ def _binary(terraform: str | None) -> str:
     return f"{os.environ.get('ATLANTIS_TERRAFORM_DISTRIBUTION') or 'terraform'}{version}"
 
 
+def _atlantis_workspace() -> str | None:
+    """Atlantis's Terraform workspace. Jenkins also sets WORKSPACE, to its checkout path."""
+    return os.environ.get("WORKSPACE") if os.environ.get("BASE_REPO_OWNER") else None
+
+
 def _env() -> dict[str, str]:
     """Atlantis's project workspace, whatever workspace the checkout was left in.
 
@@ -140,8 +154,9 @@ def _env() -> dict[str, str]:
     own workspace rejects TF_WORKSPACE=default.
     """
     env = {k: v for k, v in os.environ.items() if k not in SECRETS}
-    if env.get("WORKSPACE") not in (None, "", "default") and "TF_WORKSPACE" not in env:
-        env["TF_WORKSPACE"] = env["WORKSPACE"]
+    workspace = _atlantis_workspace()
+    if workspace not in (None, "", "default") and "TF_WORKSPACE" not in env:
+        env["TF_WORKSPACE"] = workspace
     return env
 
 
@@ -183,7 +198,7 @@ def _plan(
     args = [terraform, "plan", "-input=false", f"-out={planfile}"]
     args += ["-destroy"] if action == "terraform.destroy" else []
     args += [f"-target={t}" for t in claimed["targets"]]
-    workspace = os.environ.get("WORKSPACE")
+    workspace = _atlantis_workspace()
     if workspace and os.path.isfile(f"env/{workspace}.tfvars"):
         # Atlantis's own plan step uses this file too.
         args += ["-var-file", f"env/{workspace}.tfvars"]

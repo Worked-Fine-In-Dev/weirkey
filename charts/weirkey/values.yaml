@@ -34,6 +34,9 @@ secrets:
   WEIRKEY_GITLAB_TOKEN: ""
   # An Azure DevOps token with Build (Read & execute) that may run the configured pipelines.
   WEIRKEY_AZURE_DEVOPS_TOKEN: ""
+  # The API token of the Jenkins user in WEIRKEY_JENKINS_USER (set in config), which may build and
+  # cancel the configured jobs.
+  WEIRKEY_JENKINS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

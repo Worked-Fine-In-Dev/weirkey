@@ -28,6 +28,7 @@ from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.hcp import HcpTerraform
+from weirkey_server.terraform.jenkins import Jenkins
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
 
@@ -84,7 +85,14 @@ def default_executors(
     azure_devops = AzureDevOps(
         ado_token.get_secret_value() if ado_token else None, settings.azure_devops_url, runs
     )
-    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab, azure_devops]
+    jenkins_token = settings.jenkins_token
+    jenkins = Jenkins(
+        settings.jenkins_url,
+        settings.jenkins_user,
+        jenkins_token.get_secret_value() if jenkins_token else None,
+        runs,
+    )
+    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab, azure_devops, jenkins]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,

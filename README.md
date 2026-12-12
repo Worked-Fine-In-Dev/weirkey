@@ -487,6 +487,26 @@ can edit a pipeline on another branch could otherwise use them. Azure DevOps pas
 variables to a step only when they are mapped, so map each secret cloud credential in the
 step's `env` too, as the template's comments show.
 
+### Jenkins
+
+```json
+{"runner": "jenkins", "job": "infra/weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`job` is the job's full name, with its folders, and `workspace` the directory of the
+configuration. Set `WEIRKEY_JENKINS_URL`, and `WEIRKEY_JENKINS_USER` and
+`WEIRKEY_JENKINS_TOKEN` to a Jenkins user and its API token with Job/Read, Job/Build and
+Job/Cancel on the job, and `WEIRKEY_RUNNER_TOKEN`.
+
+Weirkey builds the job with the parameters `weirkey_run` and `weirkey_workspace`. Its
+Jenkinsfile checks out `ref`, runs `terraform init`, then `weirkey terraform run`, which works as
+on GitHub Actions. Start from [`examples/jenkins/Jenkinsfile`](examples/jenkins/Jenkinsfile) in
+a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` only, and commit
+`weirkey-requirements.txt` as for GitLab CI. Keep the
+`weirkey-runner-token` credential and the cloud credentials in a folder that holds only this
+job, and let only administrators configure the job or replay its builds: either lets someone
+run their own script with the credentials.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -820,6 +840,9 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
 | `WEIRKEY_AZURE_DEVOPS_TOKEN`      | unset (Azure DevOps runs refused) |
 | `WEIRKEY_AZURE_DEVOPS_URL`        | `https://dev.azure.com`  |
+| `WEIRKEY_JENKINS_URL`             | unset (Jenkins runs refused) |
+| `WEIRKEY_JENKINS_USER`            | unset                    |
+| `WEIRKEY_JENKINS_TOKEN`           | unset                    |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
