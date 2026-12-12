@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -84,7 +85,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     p.add_argument("--system")
     p.add_argument("--action")
     p.add_argument("--resources", help="Comma-separated, e.g. deployment/gpu-pool.")
-    p.add_argument("--params", help="Comma-separated key=value; values are JSON or text.")
+    p.add_argument(
+        "--params", help="Comma-separated key=value; values are JSON (e.g. [1,2]) or text."
+    )
     p.add_argument("--justification")
     p.add_argument("--duration", type=int)
     p.add_argument("--timeout", type=float, default=3600)
@@ -92,7 +95,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     p.add_argument("--output", type=Path, help="Folder to write request.json to, once approved.")
     a = p.parse_args(argv)
     params: dict[str, Any] = {}
-    for item in _split(a.params):
+    # Split only before `key=`, so a JSON value like [1,2] keeps its commas.
+    for item in filter(None, (i.strip() for i in re.split(r",(?=\s*[\w.-]+=)", a.params or ""))):
         key, sep, value = item.partition("=")
         if not sep or not key:
             p.error(f"--params entries must look like key=value, got {item!r}")

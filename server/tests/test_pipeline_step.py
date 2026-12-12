@@ -86,7 +86,7 @@ def test_command_line_writes_the_approval_for_the_next_step(  # type: ignore[no-
             f"--system={staging['id']}",
             "--action=kubernetes.scale",
             "--resources=deployment/web, deployment/api",
-            "--params=replicas=3,note=nightly",
+            '--params=replicas=3,note=nightly,zones=["a","b"]',
             "--execute=False",
             f"--output={tmp_path / 'approval'}",
         ]
@@ -94,7 +94,7 @@ def test_command_line_writes_the_approval_for_the_next_step(  # type: ignore[no-
     written = json.loads((tmp_path / "approval" / "request.json").read_text())
     req = client.get(f"/v1/requests/{written['id']}").json()
     assert req["scope"]["resources"] == ["deployment/web", "deployment/api"]
-    assert req["scope"]["params"] == {"replicas": 3, "note": "nightly"}
+    assert req["scope"]["params"] == {"replicas": 3, "note": "nightly", "zones": ["a", "b"]}
 
 
 def test_command_line_failure_writes_nothing(  # type: ignore[no-untyped-def]
