@@ -82,6 +82,22 @@ jobs:
           WEIRKEY_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && env.PG_URL || '' }}
         run: uv run pytest -q
 
+  kubeflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # kfp pins an older Kubernetes client than the server, so it gets its own environment.
+      - name: Pipelines with the component compile
+        run: |
+          kfp=(uv run --isolated --no-project --python 3.12 --with "$PWD/sdk-python"
+            --with kfp==2.18.3 --with kfp-kubernetes==2.18.3 --with pytest)
+          "${kfp[@]}" pytest -q -p no:cacheprovider sdk-python/tests/test_kubeflow.py
+          cd examples/kubeflow && "${kfp[@]}" python training_pipeline.py
+          test -s training_pipeline.yaml
+
   policy:
     runs-on: ubuntu-latest
     steps:
