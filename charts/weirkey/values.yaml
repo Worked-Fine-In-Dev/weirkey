@@ -42,6 +42,8 @@ secrets:
   WEIRKEY_BITBUCKET_TOKEN: ""
   # A CircleCI personal API token of a user who may trigger the configured projects' pipelines.
   WEIRKEY_CIRCLECI_TOKEN: ""
+  # A Buildkite API access token with write_builds for the configured pipelines' organization.
+  WEIRKEY_BUILDKITE_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     bitbucket_api_url: str = "https://api.bitbucket.org/2.0"
     circleci_token: SecretStr | None = None
     circleci_url: str = "https://circleci.com"
+    buildkite_token: SecretStr | None = None
+    buildkite_api_url: str = "https://api.buildkite.com"
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"

@@ -762,6 +762,32 @@ branch and substitutions, and so use both. Keep the trigger in a project where o
 create builds, give nobody else permission to act as the trigger's service account, use a manual
 trigger rather than one that runs on pushes, and protect `ref`.
 
+### Buildkite
+
+```json
+{"runner": "buildkite", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
+`ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
+runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), and set `RELEASE_VERSION`
+and `WEIRKEY_API_URL` in it. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
+
+Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
+access policy allows only this pipeline, `ref`, and builds Weirkey's user created:
+
+```yaml
+- pipeline_slug: "infra"
+  build_branch: "main"
+  build_creator: "weirkey@acme.example"
+```
+
+Anyone who can create builds of the pipeline can set its environment, so the policy, not the
+build's variables, is what keeps the credentials to Weirkey's builds. If agents hold cloud
+credentials themselves instead, run them in a cluster only this pipeline uses.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -943,6 +969,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_BITBUCKET_API_URL`       | `https://api.bitbucket.org/2.0` |
 | `WEIRKEY_CIRCLECI_TOKEN`          | unset (CircleCI runs refused) |
 | `WEIRKEY_CIRCLECI_URL`            | `https://circleci.com`   |
+| `WEIRKEY_BUILDKITE_TOKEN`         | unset (Buildkite runs refused) |
+| `WEIRKEY_BUILDKITE_API_URL`       | `https://api.buildkite.com` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
