@@ -179,38 +179,59 @@ class _Run:
                     continue  # the controller moved on; check the plan it has now
                 if (exc.status or 500) < 500:  # refused, so nothing was approved
                     raise self._refused("approving the plan of", exc) from None
-                self._withdraw_approval()  # the patch may have been applied anyway
-                return _unknown(result, self._ref, f"approving its plan failed ({exc.status})")
+                withdrawn = self._withdraw_approval()  # the patch may have been applied anyway
+                why = f"approving its plan failed ({exc.status})"
+                raise self._unknown(why, withdrawn) from None
             except Exception as exc:  # connection failures
-                self._withdraw_approval()
-                why = f"approving its plan failed ({type(exc).__name__})"
-                return _unknown(result, self._ref, why)
+                withdrawn = self._withdraw_approval()
+                raise self._unknown(
+                    f"approving its plan failed ({type(exc).__name__})", withdrawn
+                ) from None
             break
 
         # From here the apply is the controller's; Weirkey reports it but never cancels it.
         # An earlier apply of this revision leaves the same plan ID; this run's apply moves the
         # Apply condition (to Progressing and back), which gives it a new transition time.
         before = _condition(tf, "Apply").get("lastTransitionTime")
-        why = "before the apply ended"
+        why, withdrawn = "Weirkey stopped watching before the apply ended", False
         try:
             left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
             done: dict[str, Any] | None = self._wait(
                 lambda t: _applied(t, pending, before) is not None, left
             )
         except ExecutorError as exc:
-            done, why = None, f"after a failed read: {exc.detail}"
+            done, why = None, f"Weirkey stopped watching after a failed read: {exc.detail}"
         finally:
             # On every exit, even a timeout or a failed read: the approval is never left for a
             # later plan at this revision. An apply the controller already started goes on.
-            self._withdraw_approval()
+            withdrawn = self._withdraw_approval()
         if done is None:
-            return _unknown(result, self._ref, f"Weirkey stopped watching {why}")
+            raise self._unknown(why, withdrawn)
         failed = _applied(done, pending, before)
         if failed:
-            raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
+            raise ExecutorError(
+                f"the Tofu Controller's apply of {self._ref} failed: {failed}"
+                + ("" if withdrawn else f". {self._still_approved()}")
+            )
+        if not withdrawn:
+            return {**result, "applied": True, "warning": self._still_approved()}
         return {**result, "applied": True}
 
-    def _withdraw_approval(self) -> None:
+    def _unknown(self, why: str, withdrawn: bool) -> ExecutorError:
+        """The controller may or may not apply the approved plan; only its status can tell."""
+        if withdrawn:
+            left = "The approval was withdrawn, but the Tofu Controller may have taken it up first"
+        else:
+            left = self._still_approved()
+        return ExecutorError(f"outcome unknown: {why}. {left}: check {self._ref}")
+
+    def _still_approved(self) -> str:
+        return (
+            "Weirkey couldn't withdraw the approval, so it may still be live: remove "
+            f"spec.approvePlan from {self._ref} by hand"
+        )
+
+    def _withdraw_approval(self) -> bool:
         """Clear spec.approvePlan once Weirkey stops watching, so no later plan can reuse it."""
         try:
             self._objects.patch_namespaced_custom_object(
@@ -224,10 +245,12 @@ class _Run:
             )
         except Exception as exc:  # the apply's outcome stands either way
             log.warning(
-                "couldn't clear spec.approvePlan of %s (%s); the next run clears it",
+                "couldn't clear spec.approvePlan of %s (%s); remove it by hand",
                 self._ref,
                 type(exc).__name__,
             )
+            return False
+        return True
 
     def _get(self) -> dict[str, Any]:
         try:
@@ -316,17 +339,6 @@ class _Run:
 
 def _handled(tf: dict[str, Any], requested: str) -> bool:
     return (tf.get("status") or {}).get("lastHandledReconcileAt") == requested
-
-
-def _unknown(result: dict[str, Any], ref: str, why: str) -> dict[str, Any]:
-    """The controller may or may not apply the approved plan; only its status can tell."""
-    return {
-        **result,
-        "applied": False,
-        "status": "unknown",
-        "detail": f"{why}; the approval was withdrawn, but the Tofu Controller may have taken "
-        f"it up: check the status of {ref}",
-    }
 
 
 def _applied(tf: dict[str, Any], pending: str, before: Any) -> str | None:

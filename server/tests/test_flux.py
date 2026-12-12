@@ -1,6 +1,7 @@
 import base64
 import gzip
 import json
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -286,17 +287,25 @@ def short_watch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
 
 
-def assert_unknown(result: dict[str, Any], tofu: FakeTofu, why: str) -> None:
-    assert result["status"] == "unknown" and result["applied"] is False
-    assert why in result["detail"] and "check the status of" in result["detail"]
+def assert_unknown(tofu: FakeTofu, why: str) -> str:
+    with pytest.raises(ExecutorError) as err:
+        run(tofu)
+    detail = str(err.value.detail)
+    assert detail.startswith(f"outcome unknown: {why}") and "secret-ish" not in detail
+    assert "approval was withdrawn" in detail
+    assert detail.endswith("check Terraform flux-system/pay")
     assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
     assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
+    return detail
+
+
+STOPPED = "Weirkey stopped watching before the apply ended"
 
 
 @pytest.mark.usefixtures("short_watch")
 def test_still_applying(tofu: FakeTofu) -> None:
     tofu.applies = False
-    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+    assert_unknown(tofu, STOPPED)
 
 
 @pytest.mark.usefixtures("short_watch")
@@ -304,7 +313,7 @@ def test_earlier_apply_of_the_revision_is_not_this_one(tofu: FakeTofu) -> None:
     tofu.status["plan"]["lastApplied"] = PLAN
     tofu._condition("Apply", "True", "TerraformAppliedSucceed")
     tofu.applies = False
-    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+    assert_unknown(tofu, STOPPED)
 
 
 @pytest.mark.usefixtures("short_watch")
@@ -312,7 +321,7 @@ def test_dropped_plan_is_not_an_earlier_apply(tofu: FakeTofu) -> None:
     tofu.status["plan"]["lastApplied"] = PLAN
     tofu._condition("Apply", "True", "TerraformAppliedSucceed")
     tofu.applies, tofu.drops_pending = False, True
-    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+    assert_unknown(tofu, STOPPED)
 
 
 def test_applies_a_revision_applied_before(tofu: FakeTofu) -> None:
@@ -331,9 +340,7 @@ def test_applies_a_revision_applied_before(tofu: FakeTofu) -> None:
 def test_failed_read_after_approval_is_unknown(tofu: FakeTofu, error: Exception, why: str) -> None:
     tofu.applies = False
     tofu.fail_after_approval = error
-    result = run(tofu)
-    assert_unknown(result, tofu, "stopped watching after a failed read: ")
-    assert why in result["detail"] and "secret-ish" not in result["detail"]
+    assert why in assert_unknown(tofu, "Weirkey stopped watching after a failed read: ")
 
 
 @pytest.mark.parametrize(
@@ -346,7 +353,7 @@ def test_failed_read_after_approval_is_unknown(tofu: FakeTofu, error: Exception,
 def test_failed_approval_is_unknown(tofu: FakeTofu, error: Exception, why: str) -> None:
     tofu.applies = False
     tofu.approval_error = error
-    assert_unknown(run(tofu), tofu, why)
+    assert_unknown(tofu, why)
 
 
 def test_refused_approval_approves_nothing(tofu: FakeTofu) -> None:
@@ -354,6 +361,48 @@ def test_refused_approval_approves_nothing(tofu: FakeTofu) -> None:
     with pytest.raises(ExecutorError, match=r"refused Weirkey approving the plan of .*\(403\)"):
         run(tofu)
     assert "approvePlan" not in tofu.spec
+
+
+def stuck_approval(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Withdrawing the approval fails once it was set."""
+    real = tofu.patch_namespaced_custom_object
+
+    def patch(*args: Any, **kw: Any) -> Any:
+        if args[5] == {"spec": {"approvePlan": None}} and tofu.spec.get("approvePlan"):
+            raise TimeoutError
+        return real(*args, **kw)
+
+    monkeypatch.setattr(tofu, "patch_namespaced_custom_object", patch)
+
+
+STUCK = (
+    "Weirkey couldn't withdraw the approval, so it may still be live: remove spec.approvePlan "
+    "from Terraform flux-system/pay by hand"
+)
+
+
+@pytest.mark.usefixtures("short_watch")
+def test_unwithdrawn_approval_when_unknown(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
+    tofu.applies = False
+    stuck_approval(tofu, monkeypatch)
+    with pytest.raises(ExecutorError) as err:
+        run(tofu)
+    assert str(err.value.detail) == (
+        f"outcome unknown: {STOPPED}. {STUCK}: check Terraform flux-system/pay"
+    )
+
+
+def test_unwithdrawn_approval_when_failed(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
+    tofu.apply_fails = True
+    stuck_approval(tofu, monkeypatch)
+    with pytest.raises(ExecutorError, match=f"AccessDenied: s3. {re.escape(STUCK)}$"):
+        run(tofu)
+
+
+def test_unwithdrawn_approval_when_applied(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
+    stuck_approval(tofu, monkeypatch)
+    result = run(tofu)
+    assert result["applied"] is True and result["warning"] == STUCK
 
 
 def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:

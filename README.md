@@ -653,9 +653,10 @@ be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approveP
 4. Reports the controller's apply, which it never cancels, and clears `spec.approvePlan` once
    the apply ends, so no later plan at the same revision can reuse the approval. It also clears
    it when it stops watching first or a request fails, but an apply the controller already
-   started goes on, so Weirkey then records `"status": "unknown"` and a `detail` saying to
-   check the object's status. If the Weirkey server stops while watching, the approval stays
-   until the next request for that system clears it.
+   started goes on, so the request then fails with "outcome unknown" and says to check the
+   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand. If
+   the Weirkey server stops while watching, the approval stays until the next request for that
+   system clears it.
 
 The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
 and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).
