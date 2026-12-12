@@ -130,19 +130,18 @@ class _Run:
                     "the window ended before Weirkey finished checking the plan; nothing was "
                     f"applied ({result['url']})"
                 )
-        except (ExecutorError, httpx.HTTPError):
+            if _confirmable(run) and grant.cancelled():
+                raise ExecutorError(
+                    "the request was cancelled before Weirkey confirmed the run; Weirkey "
+                    f"discarded it and nothing was applied ({result['url']})"
+                )
+        except Exception:
             # A run left waiting for confirmation blocks every later run in the workspace.
             if _confirmable(run):
                 self._discard(rid)
             raise
         if not _confirmable(run):
             return result  # plan-only, or nothing to change
-        if grant.cancelled():
-            self._discard(rid)
-            raise ExecutorError(
-                "the request was cancelled before Weirkey confirmed the run; Weirkey discarded "
-                f"it and nothing was applied ({result['url']})"
-            )
         comment = f"Approved in Weirkey request {grant.request_id}"
         self._call("POST", f"/runs/{rid}/actions/apply", json={"comment": comment})
 
