@@ -34,20 +34,29 @@ BranchOpt = Annotated[
     str | None,
     typer.Option(
         "--branch",
-        envvar=["HEAD_BRANCH_NAME", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME", "BUILD_SOURCEBRANCH"],
+        envvar=[
+            "HEAD_BRANCH_NAME",
+            "GITHUB_REF_NAME",
+            "CI_COMMIT_REF_NAME",
+            "BUILD_SOURCEBRANCH",
+            "BRANCH_NAME",
+        ],
     ),
 ]
 CommitOpt = Annotated[
     str | None,
     typer.Option(
-        "--commit", envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION"]
+        "--commit",
+        envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION", "GIT_COMMIT"],
     ),
 ]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
 UrlOpt = Annotated[
     str | None,
     typer.Option(
-        "--url", envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL"], help="This job's URL, for evidence."
+        "--url",
+        envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL", "BUILD_URL"],
+        help="This job's URL, for evidence.",
     ),
 ]
 TerraformOpt = Annotated[

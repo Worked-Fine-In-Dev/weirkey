@@ -1,4 +1,4 @@
-"""CI pipelines (GitHub Actions, GitLab CI, Azure DevOps) whose job runs `weirkey terraform run`.
+"""CI pipelines (GitHub Actions, GitLab CI, Azure DevOps, Jenkins) whose job runs Weirkey's step.
 
 Weirkey starts the pipeline with the run's ID and workspace name (the pipeline maps it to a
 directory); the job's Weirkey step plans only the approved

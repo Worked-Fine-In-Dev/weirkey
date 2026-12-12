@@ -34,6 +34,9 @@ secrets:
   WEIRKEY_GITLAB_TOKEN: ""
   # An Azure DevOps token with Build (Read & execute) that may run the configured pipelines.
   WEIRKEY_AZURE_DEVOPS_TOKEN: ""
+  # The API token of the Jenkins user in WEIRKEY_JENKINS_USER (set in config), which may build and
+  # cancel the configured jobs.
+  WEIRKEY_JENKINS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
