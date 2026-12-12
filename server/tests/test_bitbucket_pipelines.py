@@ -218,6 +218,22 @@ def test_pipeline_errors_free_the_workspace(client, fake, ask, status, error) ->
     assert ask.execute(ask()).json()["status"] == "completed"
 
 
+def test_one_run_per_repository(app, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    # A run in another directory of the repository holds it.
+    bitbucket = app.state.executors["terraform"]._runners["bitbucket-pipelines"]
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    other = Grant(
+        ask(), "infra", {**CONFIG, "workspace": "live/b"}, scope, utcnow() + timedelta(hours=1)
+    )
+    plan = app.state.executors["terraform"].plan(other)
+    bitbucket._runs.open(
+        other, plan, "bitbucket-pipelines", "bitbucket-pipelines:acme/infra", "main"
+    )
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "another Weirkey request is running" in r.json()["detail"]
+    assert fake.calls == []
+
+
 def test_needs_a_token() -> None:
     scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
     g = Grant("r", "infra", CONFIG, scope, utcnow())

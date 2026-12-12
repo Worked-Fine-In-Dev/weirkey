@@ -33,6 +33,10 @@ class CiRunner:
     def _ready(self) -> bool:
         raise NotImplementedError
 
+    def _locks(self, plan: dict[str, Any]) -> tuple[str, ...]:
+        """What one run holds: by default its directory, so other directories run alongside."""
+        return (plan["repository"], plan["workspace"])
+
     def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
         """Start the pipeline; returns what identifies it (`id`, `url`), as far as known."""
         raise NotImplementedError
@@ -53,7 +57,7 @@ class CiRunner:
         if not (self._ready() and self._runs):
             raise ExecutorError(f"{self.name} is not set up here; set {self.setup}")
         runs = self._runs
-        key = lock_key(self.name, plan["repository"], plan["workspace"])
+        key = lock_key(self.name, *self._locks(plan))
         rid = runs.open(grant, plan, self.name, key, plan["ref"])
         result: dict[str, Any] = {
             "runner": self.name,

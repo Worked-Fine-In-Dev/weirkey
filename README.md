@@ -439,7 +439,9 @@ credentials as secured variables of the step's `weirkey` deployment environment,
 repository or workspace variables, which every pipeline gets. On Bitbucket Premium, allow
 deployments to that environment only from `ref` and only by admins, and give Weirkey's token
 admin rights; otherwise anyone who can push to `ref` or run its pipelines can use them, so keep
-the configuration in a repository used only by Weirkey.
+the configuration in a repository used only by Weirkey. Bitbucket pauses a second deployment
+to an environment until someone resumes it, so Weirkey runs one request per repository at a time
+and refuses others until it finishes.
 
 ## Policy
 
