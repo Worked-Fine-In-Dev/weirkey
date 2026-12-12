@@ -309,6 +309,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/terraform/runs/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim */
+        post: operations["claim_v1_terraform_runs_claim_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/terraform/runs/{run_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Apply */
+        post: operations["start_apply_v1_terraform_runs__run_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/terraform/runs/{run_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report Plan */
+        post: operations["report_plan_v1_terraform_runs__run_id__plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/terraform/runs/{run_id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report Result */
+        post: operations["report_result_v1_terraform_runs__run_id__result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -418,6 +486,33 @@ export interface components {
             /** Token */
             token: string;
         };
+        /**
+         * ApplyStarted
+         * @description The apply may start; report its outcome with `apply_token`.
+         */
+        ApplyStarted: {
+            /** Action */
+            action: string;
+            /** Apply Token */
+            apply_token: string;
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
+            /** Targets */
+            targets: string[];
+        };
         /** ApprovalCreate */
         ApprovalCreate: {
             /** Comment */
@@ -510,6 +605,57 @@ export interface components {
             /** User Claim */
             user_claim: string;
         };
+        /**
+         * PlanReport
+         * @description `resource_changes` from `terraform show -json`, without values.
+         */
+        PlanReport: {
+            /** Commit */
+            commit?: string | null;
+            /** Resource Changes */
+            resource_changes?: components["schemas"]["PlannedResource"][];
+        };
+        /** PlanVerdict */
+        PlanVerdict: {
+            /** Action */
+            action: string;
+            /** Apply */
+            apply: boolean;
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
+            /** Targets */
+            targets: string[];
+        };
+        /** PlannedResource */
+        PlannedResource: {
+            /** Address */
+            address: string;
+            change: components["schemas"]["PlannedResourceChange"];
+            /** Previous Address */
+            previous_address?: string | null;
+        };
+        /** PlannedResourceChange */
+        PlannedResourceChange: {
+            /** Actions */
+            actions: string[];
+            /** Importing */
+            importing?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** PolicyDecisionOut */
         PolicyDecisionOut: {
             /**
@@ -592,6 +738,52 @@ export interface components {
             revoked: number;
         };
         /**
+         * RunClaim
+         * @description Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.
+         */
+        RunClaim: {
+            /** Branch */
+            branch?: string | null;
+            /** Commit */
+            commit?: string | null;
+            /** Head Repository */
+            head_repository?: string | null;
+            /** Project */
+            project?: string | null;
+            /** Pull Num */
+            pull_num?: string | null;
+            /** Repository */
+            repository?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Runner */
+            runner?: string | null;
+            /** Workspace */
+            workspace?: string | null;
+        };
+        /** RunOut */
+        RunOut: {
+            /** Action */
+            action: string;
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** State */
+            state: string;
+            /** Targets */
+            targets: string[];
+        };
+        /**
          * Scope
          * @description A precise, least-privilege description of what is being asked for.
          */
@@ -620,6 +812,22 @@ export interface components {
             scope: components["schemas"]["Scope"];
             /** System Id */
             system_id: string;
+        };
+        /** StepReport */
+        StepReport: {
+            /** Commit */
+            commit?: string | null;
+        };
+        /** StepResult */
+        StepResult: {
+            /** Apply Token */
+            apply_token?: string | null;
+            /** Commit */
+            commit?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Ok */
+            ok: boolean;
         };
         /** SystemCreate */
         SystemCreate: {
@@ -1288,6 +1496,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    claim_v1_terraform_runs_claim_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunClaim"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_apply_v1_terraform_runs__run_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_plan_v1_terraform_runs__run_id__plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanVerdict"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_result_v1_terraform_runs__run_id__result_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepResult"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
                 };
             };
             /** @description Validation Error */

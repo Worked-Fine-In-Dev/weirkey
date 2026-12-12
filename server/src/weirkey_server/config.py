@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     spacelift_endpoint: str | None = None
     spacelift_api_key_id: str | None = None
     spacelift_api_key_secret: SecretStr | None = None
+    atlantis_url: str | None = None
+    atlantis_token: SecretStr | None = None
+    runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
     gitops_author_name: str = "Weirkey"
@@ -44,7 +47,7 @@ class Settings(BaseSettings):
     argocd_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
-    @field_validator("bootstrap_admin_token", "evidence_key")
+    @field_validator("bootstrap_admin_token", "evidence_key", "runner_token")
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:

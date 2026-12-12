@@ -82,9 +82,14 @@ _TF_ADDRESS = re.compile(
     # taken in part: aws_instance.web[x] must not become aws_instance.web.
     r"(?![\w\[-]|\.[\w*])"
 )
-# Workspace names are case-sensitive and may contain underscores, so read them from the
-# original text.
-_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([A-Za-z0-9_-]{1,90})(?![\w/-]|\.\w)")
+# Workspace names are case-sensitive, so read them from the original text: the whole word after
+# "workspace", checked once a sentence's final "." is dropped.
+# A quoted name is read up to its closing quote, so "eu west" is refused, not cut to eu.
+_TF_WORKSPACE = re.compile(
+    r"(?i)(?<![\w./-])workspace\s+"
+    r"(?:([\"'`])(?P<quoted>[^\"'`]*)\1?|(?P<bare>[^\s,;:!?()\"'`]+))"
+)
+_QUOTED_KEY = re.compile(r'\["[^"\]]*"\]')
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
@@ -159,9 +164,17 @@ class RuleBasedProposer:
 
     def _terraform(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
-        addresses = list(dict.fromkeys(_TF_ADDRESS.findall(text)))
-        workspace = _TF_WORKSPACE.search(text)
-        prose = _TF_WORKSPACE.sub(" ", _TF_ADDRESS.sub(" ", text)).lower()
+        # "workspace" inside a quoted instance key (aws_instance.web["workspace blue"]) is not one.
+        masked = _QUOTED_KEY.sub(lambda m: "_" * len(m.group()), text)
+        found = list(_TF_WORKSPACE.finditer(masked))
+        if len(found) > 1:
+            return NoProposal("more than one workspace mentioned", self.model)
+        workspace = found[0] if found else None
+        rest = text
+        for m in reversed(found):
+            rest = rest[: m.start()] + " " + rest[m.end() :]
+        addresses = list(dict.fromkeys(_TF_ADDRESS.findall(rest)))
+        prose = _TF_ADDRESS.sub(" ", rest).lower()
         system = self._pick_system(prose, [s for s in systems if s.kind == "terraform"])
         if system is None:
             return NoProposal("could not tell which Terraform system is meant", self.model)
@@ -171,7 +184,18 @@ class RuleBasedProposer:
             return NoProposal(reason, self.model)
         if not addresses:
             return NoProposal("no Terraform resource address such as aws_instance.web", self.model)
-        params = {"workspace": workspace.group(1)} if workspace else {}
+        if "[" in prose or "]" in prose:
+            # Part of an address went unread; an address found inside it was not what was meant.
+            return NoProposal("an instance key could not be read", self.model)
+        from weirkey_server.terraform import WORKSPACE  # noqa: PLC0415 (a module-level import is circular)
+
+        params = {}
+        if workspace:
+            part = "bare" if workspace.group("bare") is not None else "quoted"
+            name = text[workspace.start(part) : workspace.end(part)].rstrip(".")
+            if not WORKSPACE.match(name):
+                return NoProposal(f"invalid workspace {name!r}", self.model)
+            params["workspace"] = name
         scope = Scope(
             action=actions[0], resources=addresses, duration_seconds=_duration(t), params=params
         )

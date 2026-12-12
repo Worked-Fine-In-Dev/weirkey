@@ -102,6 +102,38 @@ def test_rules_propose_scope(
             ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "EU_west"}),
         ),
         (
+            "terraform apply aws_instance.web in staging workspace teams/aws_net.v2.",
+            (
+                "sys-infra",
+                "terraform.apply",
+                ["aws_instance.web"],
+                3600,
+                {"workspace": "teams/aws_net.v2"},
+            ),
+        ),
+        (
+            'terraform apply aws_instance.web["workspace blue"] in staging workspace eu',
+            (
+                "sys-infra",
+                "terraform.apply",
+                ['aws_instance.web["workspace blue"]'],
+                3600,
+                {"workspace": "eu"},
+            ),
+        ),
+        (
+            'terraform apply aws_instance.web in staging workspace "eu"',
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "eu"}),
+        ),
+        (
+            'terraform apply aws_instance.web in staging "workspace eu"',
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "eu"}),
+        ),
+        (
+            "terraform apply aws_instance.a/aws_instance.b in staging",
+            ("sys-infra", "terraform.apply", ["aws_instance.a", "aws_instance.b"], 3600, {}),
+        ),
+        (
             "terraform destroy aws_instance.web[2] and aws_instance.db in staging.",
             (
                 "sys-infra",
@@ -133,6 +165,15 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform destroy aws_instance.web.extra in staging",
         "terraform destroy module.app.* in staging",
         "terraform destroy aws_instance.* in staging",
+        "terraform destroy aws_instance.web[team/aws_instance.db] in staging",
+        "terraform destroy aws_instance.web[x aws_instance.db] in staging",
+        # A mistyped project name must not be read as a shorter, other project.
+        "terraform apply aws_instance.web in staging workspace teams/payments..v2",
+        "terraform apply aws_instance.web in staging workspace /teams",
+        'terraform apply aws_instance.web in staging workspace "eu west"',
+        'terraform apply aws_instance.web in staging workspace "eu aws_instance.db',
+        'terraform apply aws_instance.web in staging workspace eu, workspace "x destroy it',
+        "terraform apply aws_instance.web in staging workspace eu or workspace us",
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:

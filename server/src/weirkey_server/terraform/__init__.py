@@ -29,7 +29,8 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
 _KEY = r'(?:\[(?:[0-9]+|"[^"\\\]]*")\])?'
 ADDRESS = re.compile(rf"^(?:module\.{_IDENT}{_KEY}\.)*{_IDENT}\.{_IDENT}{_KEY}$")
 MODULES = re.compile(rf"^(?:module\.{_IDENT}{_KEY}\.)*")
-WORKSPACE = re.compile(r"^[A-Za-z0-9_-]{1,90}$")
+# Atlantis project names may hold "/" and "."; no ".." so none reads as a path upward.
+WORKSPACE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}$")
 
 
 class Runner(Protocol):

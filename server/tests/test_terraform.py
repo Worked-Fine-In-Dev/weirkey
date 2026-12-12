@@ -184,8 +184,11 @@ def test_workspace_must_be_set_and_allowed() -> None:
     assert workspace_for(grant(params={"workspace": "qa"}, system_config=cfg)) == "qa"
     with pytest.raises(InvalidInputError, match="not allowed"):
         workspace_for(grant(params={"workspace": "prod"}, system_config=cfg))
-    with pytest.raises(InvalidInputError, match="invalid"):
-        workspace_for(grant(params={"workspace": "../x"}))
+    for bad in ("../x", "a/../b", "/abs", "a:b"):
+        with pytest.raises(InvalidInputError, match="invalid"):
+            workspace_for(grant(params={"workspace": bad}))
+    live = {**CONFIG, "workspace": "live/payments.v2"}
+    assert workspace_for(grant(system_config=live)) == "live/payments.v2"
     with pytest.raises(InvalidInputError, match="no workspace set"):
         workspace_for(grant(system_config={"runner": "hcp-terraform", "organization": "acme"}))
 

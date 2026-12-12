@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import __version__
-from weirkey_server.api.routes import actors, auth, evidence, requests, slack, systems
+from weirkey_server.api.routes import actors, auth, evidence, requests, slack, systems, terraform
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
@@ -22,7 +23,9 @@ from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
+from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.hcp import HcpTerraform
+from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
 
 log = logging.getLogger(__name__)
@@ -50,7 +53,9 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
     return None
 
 
-def default_executors(settings: Settings) -> dict[str, Executor]:
+def default_executors(
+    settings: Settings, session_factory: sessionmaker[Session] | None = None
+) -> dict[str, Executor]:
     token = settings.hcp_terraform_token
     hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
     secret = settings.spacelift_api_key_secret
@@ -59,7 +64,13 @@ def default_executors(settings: Settings) -> dict[str, Executor]:
         settings.spacelift_api_key_id,
         secret.get_secret_value() if secret else None,
     )
-    runners: list[Runner] = [hcp, spacelift]
+    atlantis_token = settings.atlantis_token
+    atlantis = Atlantis(
+        settings.atlantis_url,
+        atlantis_token.get_secret_value() if atlantis_token else None,
+        Runs(session_factory) if session_factory and settings.runner_token else None,
+    )
+    runners: list[Runner] = [hcp, spacelift, atlantis]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,
@@ -141,7 +152,9 @@ def create_app(
         token.get_secret_value() if token else None, settings.slack_api_url
     )
     app.state.notifier = default_notifier(settings, app.state.slack)
-    app.state.executors = default_executors(settings) if executors is None else executors
+    app.state.executors = (
+        default_executors(settings, session_factory) if executors is None else executors
+    )
     if backstage is None and settings.backstage_auth_url:
         backstage = BackstageAuth(settings.backstage_auth_url)
     app.state.backstage = backstage
@@ -155,6 +168,6 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    for module in (auth, actors, systems, requests, evidence, slack):
+    for module in (auth, actors, systems, requests, evidence, slack, terraform):
         app.include_router(module.router)
     return app
