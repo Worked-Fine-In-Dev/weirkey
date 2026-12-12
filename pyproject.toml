@@ -3,7 +3,7 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain]", "weirkey-server"]
 
 [dependency-groups]
 dev = [

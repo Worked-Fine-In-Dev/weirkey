@@ -99,6 +99,18 @@ It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 
 There is no approve tool. Give the agent an agent token, which the API never lets approve.
 
+## LangChain tools
+
+`pip install 'weirkey[langchain]'` gives LangChain and LangGraph agents the same tools as the
+MCP server. Setup: [examples/langchain](examples/langchain).
+
+```python
+from langchain.agents import create_agent
+from weirkey.langchain_tools import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = create_agent(model, tools=weirkey_tools(), system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
