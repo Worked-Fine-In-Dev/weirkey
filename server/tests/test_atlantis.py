@@ -314,6 +314,13 @@ def test_the_step_uses_the_project_workspace_and_its_variable_file(  # type: ign
     assert {c[-1] for c in calls} == {"ws=staging"}
 
 
+def test_the_default_workspace_is_left_to_terraform(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.env["WORKSPACE"] = "default"
+    assert ask.execute(ask()).json()["status"] == "completed"
+    calls = [json.loads(line) for line in fake.log.read_text().splitlines()]
+    assert {c[-1] for c in calls} == {"ws="}
+
+
 def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     def pr_plans_first(command: str) -> None:
         fake.branch = "feature"

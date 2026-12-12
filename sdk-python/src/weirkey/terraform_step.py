@@ -93,9 +93,13 @@ def _binary(terraform: str | None) -> str:
 
 
 def _env() -> dict[str, str]:
-    """Atlantis's project workspace, whatever workspace the checkout was left in."""
+    """Atlantis's project workspace, whatever workspace the checkout was left in.
+
+    `default` is left unset: Atlantis doesn't select it either, and a `cloud` block naming its
+    own workspace rejects TF_WORKSPACE=default.
+    """
     env = dict(os.environ)
-    if env.get("WORKSPACE") and "TF_WORKSPACE" not in env:
+    if env.get("WORKSPACE") not in (None, "", "default") and "TF_WORKSPACE" not in env:
         env["TF_WORKSPACE"] = env["WORKSPACE"]
     return env
 
