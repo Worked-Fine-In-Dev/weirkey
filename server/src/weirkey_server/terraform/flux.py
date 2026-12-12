@@ -181,12 +181,11 @@ class _Run:
                     raise self._refused("approving the plan of", exc) from None
                 withdrawn = self._withdraw_approval()  # the patch may have been applied anyway
                 why = f"approving its plan failed ({exc.status})"
-                raise self._unknown(why, withdrawn) from None
+                raise self._unknown(why, withdrawn, result) from None
             except Exception as exc:  # connection failures
                 withdrawn = self._withdraw_approval()
-                raise self._unknown(
-                    f"approving its plan failed ({type(exc).__name__})", withdrawn
-                ) from None
+                why = f"approving its plan failed ({type(exc).__name__})"
+                raise self._unknown(why, withdrawn, result) from None
             break
 
         # From here the apply is the controller's; Weirkey reports it but never cancels it.
@@ -206,7 +205,7 @@ class _Run:
             # later plan at this revision. An apply the controller already started goes on.
             withdrawn = self._withdraw_approval()
         if done is None:
-            raise self._unknown(why, withdrawn)
+            raise self._unknown(why, withdrawn, result)
         failed = _applied(done, pending, before)
         if failed:
             raise ExecutorError(
@@ -217,13 +216,17 @@ class _Run:
             return {**result, "applied": True, "warning": self._still_approved()}
         return {**result, "applied": True}
 
-    def _unknown(self, why: str, withdrawn: bool) -> ExecutorError:
+    def _unknown(self, why: str, withdrawn: bool, result: dict[str, Any]) -> ExecutorError:
         """The controller may or may not apply the approved plan; only its status can tell."""
         if withdrawn:
             left = "The approval was withdrawn, but the Tofu Controller may have taken it up first"
         else:
             left = self._still_approved()
-        return ExecutorError(f"outcome unknown: {why}. {left}: check {self._ref}")
+        checked = ", ".join(f"{c['address']} ({'+'.join(c['actions'])})" for c in result["changes"])
+        return ExecutorError(
+            f"outcome unknown: {why}. {left}: check {self._ref}. The approved plan was "
+            f"{result['plan']} at revision {result['revision']}, with changes: {checked}"
+        )
 
     def _still_approved(self) -> str:
         return (

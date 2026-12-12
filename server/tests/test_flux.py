@@ -293,13 +293,17 @@ def assert_unknown(tofu: FakeTofu, why: str) -> str:
     detail = str(err.value.detail)
     assert detail.startswith(f"outcome unknown: {why}") and "secret-ish" not in detail
     assert "approval was withdrawn" in detail
-    assert detail.endswith("check Terraform flux-system/pay")
+    assert detail.endswith(f"check Terraform flux-system/pay. {APPROVED}")
     assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
     assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
     return detail
 
 
 STOPPED = "Weirkey stopped watching before the apply ended"
+APPROVED = (
+    f"The approved plan was {PLAN} at revision {REVISION}, with changes: "
+    "aws_s3_bucket.logs (create)"
+)
 
 
 @pytest.mark.usefixtures("short_watch")
@@ -322,6 +326,21 @@ def test_dropped_plan_is_not_an_earlier_apply(tofu: FakeTofu) -> None:
     tofu._condition("Apply", "True", "TerraformAppliedSucceed")
     tofu.applies, tofu.drops_pending = False, True
     assert_unknown(tofu, STOPPED)
+
+
+@pytest.mark.usefixtures("short_watch")
+def test_unknown_outcome_records_the_approved_plan(tofu: FakeTofu) -> None:
+    tofu.planned = [
+        change("aws_s3_bucket.logs", "create"),
+        change("aws_s3_bucket.audit", "update"),
+    ]
+    tofu.applies = False
+    with pytest.raises(ExecutorError) as err:
+        run(tofu, resources=["aws_s3_bucket.logs", "aws_s3_bucket.audit"])
+    assert str(err.value.detail).endswith(
+        f"The approved plan was {PLAN} at revision {REVISION}, with changes: "
+        "aws_s3_bucket.logs (create), aws_s3_bucket.audit (update)"
+    )
 
 
 def test_applies_a_revision_applied_before(tofu: FakeTofu) -> None:
@@ -388,7 +407,7 @@ def test_unwithdrawn_approval_when_unknown(tofu: FakeTofu, monkeypatch: pytest.M
     with pytest.raises(ExecutorError) as err:
         run(tofu)
     assert str(err.value.detail) == (
-        f"outcome unknown: {STOPPED}. {STUCK}: check Terraform flux-system/pay"
+        f"outcome unknown: {STOPPED}. {STUCK}: check Terraform flux-system/pay. {APPROVED}"
     )
 
 
