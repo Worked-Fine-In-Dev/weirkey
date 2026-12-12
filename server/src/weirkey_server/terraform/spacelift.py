@@ -26,8 +26,8 @@ POLL_SECONDS = 5.0
 MARGIN = timedelta(seconds=30)
 FAILED = {"FAILED", "CANCELED", "DISCARDED", "STOPPED", "SKIPPED"}
 NOT_STARTED = {"QUEUED", "READY", "PENDING"}
-# Spacelift's change types, as the actions `terraform show -json` uses. Anything else (imports,
-# forgets) is passed through as is, so every action's check refuses it.
+# Spacelift's change types, as the actions `terraform show -json` uses. Any other type (imports,
+# forgets, moves) becomes an action no check allows, so the run is discarded.
 CHANGE_ACTIONS = {
     "ADD": ["create"],
     "CHANGE": ["update"],
@@ -247,16 +247,23 @@ class _Run:
     def _changes(self, rid: str) -> list[dict[str, Any]]:
         query = (
             "query($stack: ID!, $run: ID!) { stack(id: $stack) { run(id: $run) { "
-            "changesV3(input: {}) { resources { address metadata { type } } } } } }"
+            "changesV3(input: {}) { resources { address previousAddress metadata { type } } } "
+            "} } }"
         )
         groups = self._api(query, stack=self._stack, run=rid)["stack"]["run"]["changesV3"]
         found = []
         for group in groups:
             for res in group["resources"]:
                 kind = res["metadata"]["type"]
-                actions = CHANGE_ACTIONS.get(kind, [kind.lower()])
+                actions = list(CHANGE_ACTIONS.get(kind, [f"unknown:{kind}"]))
+                entry: dict[str, Any] = {"address": res["address"], "actions": actions}
+                # A move changes the state even when Spacelift calls it a no-op.
+                previous = res.get("previousAddress")
+                if previous and previous != res["address"]:
+                    actions.append("move")
+                    entry["previous_address"] = previous
                 if actions:
-                    found.append({"address": res["address"], "actions": actions})
+                    found.append(entry)
         return found
 
     def _stop(self, rid: str) -> None:
