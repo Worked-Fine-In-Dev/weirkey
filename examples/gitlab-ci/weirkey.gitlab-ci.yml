@@ -15,9 +15,6 @@ spec:
 variables:
   WEIRKEY_RUN_ID: $[[ inputs.weirkey_run ]]
   WEIRKEY_WORKSPACE: $[[ inputs.workspace ]]
-  # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes. Replace
-  # RELEASE_VERSION with a release that has `weirkey terraform run` before use.
-  WEIRKEY_SDK: weirkey==RELEASE_VERSION
 
 weirkey:
   image:
@@ -35,7 +32,10 @@ weirkey:
     name: weirkey
   script:
     - apk add --no-cache python3 >/dev/null
-    - python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
+    # This job gets WEIRKEY_RUNNER_TOKEN: install only the hashed versions in the
+    # weirkey-requirements.txt you commit (see the README), so no new release can run here.
+    - python3 -m venv /tmp/weirkey
+    - /tmp/weirkey/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt
     - cd "$WEIRKEY_WORKSPACE"
     - terraform init -input=false
     - /tmp/weirkey/bin/weirkey terraform run
