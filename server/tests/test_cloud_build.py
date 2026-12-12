@@ -278,6 +278,11 @@ def test_config_is_checked(config: dict[str, str]) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALL = (
+    "/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt"
+)
+
+
 def test_the_example_config() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/google-cloud-build/cloudbuild.yaml").read_text())
@@ -286,7 +291,10 @@ def test_the_example_config() -> None:
     (step,) = doc["steps"]
     assert step["secretEnv"] == ["WEIRKEY_RUNNER_TOKEN"]
     script = step["script"]
-    assert 'pip install -q "weirkey==RELEASE_VERSION"' in script, "pin a release"
+    lines = [line.strip() for line in script.splitlines()]
+    assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert any("-m venv --clear " in line for line in lines), "fresh venv"
+    assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r"WEIRKEY_API_URL=https://\S+ /tmp/weirkey/bin/weirkey terraform run", last)
     ws = re.search(r"grep -Eqx '(\\\.\|[^']+)'", script)

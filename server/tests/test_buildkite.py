@@ -214,6 +214,12 @@ def test_repository_is_checked(repository: str) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALL = (
+    '"$$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps'
+    " \\ -r weirkey-requirements.txt"
+)
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/buildkite/pipeline.yml").read_text())
@@ -222,7 +228,10 @@ def test_the_example_pipeline() -> None:
     script = step["command"]
     # Pipeline upload interpolates single-$ variables; the job must read them itself.
     assert re.findall(r"(?<!\$)\$(?!\$)", script) == []
-    assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"
+    # A fresh venv in the job's own temporary directory, with only the hashed wheels.
+    assert 'python3 -m venv "$$tmp/venv"' in script and 'tmp="$$(mktemp -d)"' in script
+    assert HASHED_INSTALL in " ".join(script.split()), "install hashed pins"
+    assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(
         r'WEIRKEY_API_URL=https://\S+ "\$\$tmp/venv/bin/weirkey" terraform run', last
