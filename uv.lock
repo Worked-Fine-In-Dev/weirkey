@@ -794,6 +794,12 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c9/98/c344baeb053e3d851198825e4f7bbc2a9ee25e8fb47ff7d2e846c0f1dc33/google_auth-2.63.5-py3-none-any.whl", hash = "sha256:f3f9ca7647419e331d8e3683f4347afc0ef55e7d1f7e7d350de3291fa8dfaf42", size = 282384, upload-time = "2026-12-10T20:53:29.905Z" },
 ]
 
+[package.optional-dependencies]
+urllib3 = [
+    { name = "packaging" },
+    { name = "urllib3" },
+]
+
 [[package]]
 name = "h11"
 version = "0.16.0"
@@ -2791,7 +2797,7 @@ dependencies = [
     { name = "alembic" },
     { name = "botocore" },
     { name = "fastapi" },
-    { name = "google-auth" },
+    { name = "google-auth", extra = ["urllib3"] },
     { name = "httpx" },
     { name = "kubernetes" },
     { name = "psycopg", extra = ["binary"] },
@@ -2808,7 +2814,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "botocore", specifier = ">=1.40" },
     { name = "fastapi", specifier = ">=0.133" },
-    { name = "google-auth", specifier = ">=2.40" },
+    { name = "google-auth", extras = ["urllib3"], specifier = ">=2.40" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "kubernetes", specifier = ">=31" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
