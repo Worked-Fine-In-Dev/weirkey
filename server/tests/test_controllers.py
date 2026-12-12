@@ -787,6 +787,7 @@ def test_kcc_plan_binds_the_system_project() -> None:
             "can't set cnrm.cloud.google.com/organization-id",
         ),
         ({}, {"projectRef": {"external": "prod"}}, "can't set projectRef"),
+        ({}, {"projectRef": {"name": "acme-weirkey"}}, "can't set projectRef"),
         ({}, {"location": "EU", "folderRef": {"external": "1"}}, "can't set folderRef"),
         ({}, {"organizationRef": {"external": "2"}}, "can't set organizationRef"),
     ],
@@ -800,6 +801,18 @@ def test_kcc_plan_refuses_other_scopes(config: Any, spec: Any, match: str) -> No
     )
     with pytest.raises(InvalidInputError, match=match):
         KccExecutor(api_client=no_cluster).plan(g)
+
+
+@pytest.mark.parametrize("ref", ["acme-weirkey", "projects/acme-weirkey"])
+def test_kcc_plan_allows_the_systems_own_project_ref(ref: str) -> None:
+    spec = {"location": "EU", "projectRef": {"external": ref}}
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{GCS}/logs"],
+        params={"spec": spec},
+        system_config=KCC_CONFIG,
+    )
+    assert KccExecutor(api_client=no_cluster).plan(g)["spec"] == spec
 
 
 def test_kcc_ready_from_status_observed_generation(fake: FakeCluster) -> None:

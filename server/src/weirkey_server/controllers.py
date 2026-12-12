@@ -438,7 +438,12 @@ class KccExecutor(ControllerExecutor):
             raise InvalidInputError(
                 f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
             )
-        named = [f for f in KCC_SCOPE_FIELDS if f in (plan.get("spec") or {})]
+        spec = plan.get("spec") or {}
+        # Some resources take their project only from projectRef, so this project's is allowed.
+        own = [{"external": project}, {"external": f"projects/{project}"}]
+        named = [
+            f for f in KCC_SCOPE_FIELDS if f in spec and not (f == "projectRef" and spec[f] in own)
+        ]
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
