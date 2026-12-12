@@ -1,0 +1,37 @@
+# .gitlab-ci.yml (or merge into yours): the pipeline Weirkey starts for an approved Terraform
+# request. Ordinary pipelines leave weirkey_run empty, so the weirkey job doesn't run in them.
+# GitLab checks the regexes (RE2); Weirkey only sends workspaces the system allows.
+spec:
+  inputs:
+    weirkey_run:
+      description: Weirkey run ID, set only by Weirkey
+      default: ""
+      regex: ^([0-9a-f-]{36})?$
+    workspace:
+      description: Directory of the approved Terraform configuration
+      default: "."
+      regex: ^(\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89})$
+---
+variables:
+  WEIRKEY_RUN_ID: $[[ inputs.weirkey_run ]]
+  WEIRKEY_WORKSPACE: $[[ inputs.workspace ]]
+  # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
+  WEIRKEY_SDK: weirkey==0.2.0
+
+weirkey:
+  image:
+    name: hashicorp/terraform:1.14
+    entrypoint: [""]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "api" && $WEIRKEY_RUN_ID
+  # One Weirkey run per directory at a time; GitLab queues the next instead of cancelling.
+  resource_group: weirkey-$WEIRKEY_WORKSPACE
+  interruptible: false
+  # WEIRKEY_API_URL, and WEIRKEY_RUNNER_TOKEN and the cloud credentials as protected, masked
+  # variables, so only pipelines on protected branches (config.ref) get them.
+  script:
+    - apk add --no-cache python3 >/dev/null
+    - python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
+    - cd "$WEIRKEY_WORKSPACE"
+    - terraform init -input=false
+    - /tmp/weirkey/bin/weirkey terraform run

@@ -353,6 +353,24 @@ workflow on another branch from using the token. A pipeline that hasn't reported
 within the window, or hasn't started its apply, is cancelled. One request runs per directory
 at a time.
 
+### GitLab CI
+
+```json
+{"runner": "gitlab-ci", "repository": "acme/platform/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project path and `workspace` the directory of the configuration. Set
+`WEIRKEY_GITLAB_TOKEN` to a project or group access token with the `api` scope and a role that
+may run pipelines on `ref`, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_GITLAB_URL` points at a
+self-managed GitLab.
+
+Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
+(GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
+which works as on GitHub Actions. Start from
+[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml). Make
+`ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
+protected, masked variables, so pipelines on other branches and from forks never get them.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -518,6 +536,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
 | `WEIRKEY_GITHUB_ACTIONS_TOKEN`    | unset (GitHub Actions runs refused) |
 | `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
+| `WEIRKEY_GITLAB_TOKEN`            | unset (GitLab CI runs refused) |
+| `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 

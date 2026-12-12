@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     atlantis_token: SecretStr | None = None
     github_actions_token: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
+    gitlab_token: SecretStr | None = None
+    gitlab_url: str = "https://gitlab.com"
     runner_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
