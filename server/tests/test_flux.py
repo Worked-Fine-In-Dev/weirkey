@@ -45,6 +45,7 @@ class FakeTofu:
         self.handles = True  # the controller reconciles when asked
         self.apply_fails = False
         self.applies = True
+        self.takes_up = True  # with applies False: the apply runs on, else it's never taken up
         self.conflicts = 0
         self.replan_on_conflict: list[dict[str, Any]] | None = None
         self.error: ApiException | None = None
@@ -132,7 +133,11 @@ class FakeTofu:
                 self._plan()
             self.status["lastHandledReconcileAt"] = annotations["reconcile.fluxcd.io/requestedAt"]
         pending = self.status["plan"].get("pending")
-        if pending and self.spec.get("approvePlan") == pending and self.applies:
+        approved = bool(pending) and self.spec.get("approvePlan") == pending
+        if approved and not self.applies and self.takes_up:
+            self._condition("Ready", "Unknown", "Progressing", "Applying")
+            self._condition("Apply", "Unknown", "Progressing", "Apply started")
+        if approved and self.applies:
             if self.apply_fails:
                 self._condition("Apply", "False", "TerraformAppliedFail", "AccessDenied: s3")
                 self._condition("Ready", "False", "TFExecApplyFailed", "AccessDenied: s3")
@@ -308,6 +313,35 @@ def test_failed_approval_is_withdrawn(tofu: FakeTofu, error: Exception, match: s
         run(tofu)
     assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
     assert "approvePlan" not in tofu.spec
+
+
+def test_approval_never_taken_up_is_withdrawn_and_fails(
+    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tofu.applies = tofu.takes_up = False
+    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
+    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
+    with pytest.raises(ExecutorError, match="didn't take up the approval .*nothing was applied"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_unwithdrawn_approval_is_still_applying(
+    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tofu.applies = tofu.takes_up = False
+    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
+    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
+    real = tofu.patch_namespaced_custom_object
+
+    def patch(*args: Any, **kw: Any) -> Any:
+        if args[5] == {"spec": {"approvePlan": None}} and tofu.spec.get("approvePlan"):
+            raise TimeoutError
+        return real(*args, **kw)
+
+    monkeypatch.setattr(tofu, "patch_namespaced_custom_object", patch)
+    result = run(tofu)  # the controller may still take up the approval left on the object
+    assert result["status"] == "applying" and result["applied"] is False
 
 
 def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:

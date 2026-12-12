@@ -35,6 +35,7 @@ GROUP, VERSION, PLURAL = "infra.contrib.fluxcd.io", "v1alpha2", "terraforms"
 TIMEOUT = 30
 REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
 APPLIED = "TerraformAppliedSucceed"
+PLANNED = "TerraformPlannedWithChanges"
 
 
 def plan_id(revision: str) -> str:
@@ -185,21 +186,30 @@ class _Run:
             break
 
         # From here the apply is the controller's; Weirkey reports it but never cancels it.
+        withdrawn = False
         try:
             left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
             tf = self._wait(lambda t: _applied(t, pending) is not None, left)
         finally:
             # On every exit, even a timeout or a failed read: the approval is never left for a
             # later plan at this revision. An apply the controller already started goes on.
-            self._withdraw_approval()
+            withdrawn = self._withdraw_approval()
         if tf is None:
-            return {**result, "status": "applying"}
+            tf = self._get()
+            if _applied(tf, pending) is None:
+                if withdrawn and _awaits_approval(tf, pending):
+                    raise ExecutorError(
+                        f"the Tofu Controller didn't take up the approval of {pending} before "
+                        f"Weirkey stopped watching {self._ref}; the approval was withdrawn and "
+                        "nothing was applied"
+                    )
+                return {**result, "status": "applying"}
         failed = _applied(tf, pending)
         if failed:
             raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
         return {**result, "applied": True}
 
-    def _withdraw_approval(self) -> None:
+    def _withdraw_approval(self) -> bool:
         """Clear spec.approvePlan once Weirkey stops watching, so no later plan can reuse it."""
         try:
             self._objects.patch_namespaced_custom_object(
@@ -217,6 +227,8 @@ class _Run:
                 self._ref,
                 type(exc).__name__,
             )
+            return False
+        return True
 
     def _get(self) -> dict[str, Any]:
         try:
@@ -305,6 +317,14 @@ class _Run:
 
 def _handled(tf: dict[str, Any], requested: str) -> bool:
     return (tf.get("status") or {}).get("lastHandledReconcileAt") == requested
+
+
+def _awaits_approval(tf: dict[str, Any], pending: str) -> bool:
+    """The controller still holds `pending` for approval; taking it up resets Ready."""
+    status = tf.get("status") or {}
+    return (status.get("plan") or {}).get("pending") == pending and _condition(tf, "Ready").get(
+        "reason"
+    ) == PLANNED
 
 
 def _applied(tf: dict[str, Any], pending: str) -> str | None:
