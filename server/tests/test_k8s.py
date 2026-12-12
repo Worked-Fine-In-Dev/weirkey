@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import os
 import shutil
@@ -167,6 +168,34 @@ def test_kubeconfig_embeds_ca_and_token(tmp_path: Path) -> None:
     }
     assert doc["users"][0]["user"] == {"token": "tok"}
     assert doc["contexts"][0]["context"]["namespace"] == "shop"
+
+
+def test_cancel_skips_deployments_not_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    scaled: list[str] = []
+
+    class Apps:
+        def __init__(self, _: Any) -> None:
+            pass
+
+        def read_namespaced_deployment_scale(self, name: str, ns: str, **_: Any) -> Any:
+            return client.V1Scale(spec=client.V1ScaleSpec(replicas=1))
+
+        def patch_namespaced_deployment_scale(self, name: str, *_: Any, **__: Any) -> None:
+            scaled.append(name)
+
+    monkeypatch.setattr(client, "AppsV1Api", Apps)
+    executor = KubernetesExecutor(api_client=lambda _: client.ApiClient())
+    deps = ["deployment/a", "deployment/b", "deployment/c"]
+    g = grant("kubernetes.scale", resources=deps, params={"replicas": 2, "namespace": "apps"})
+    checks = iter([False, True])
+    g = dataclasses.replace(g, cancelled=lambda: next(checks))
+    assert executor.run(g, executor.plan(g)) == {
+        "namespace": "apps",
+        "deployments": {"a": {"replicas_before": 1, "replicas": 2}},
+        "cancelled": True,
+        "not_started": ["b", "c"],
+    }
+    assert scaled == ["a"]
 
 
 def test_unreachable_cluster_is_an_executor_error() -> None:
