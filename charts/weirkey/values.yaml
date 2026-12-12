@@ -46,6 +46,8 @@ secrets:
   WEIRKEY_BUILDKITE_TOKEN: ""
   # An access token of a TeamCity user who may run the configured build configurations.
   WEIRKEY_TEAMCITY_TOKEN: ""
+  # A Harness API key token of a service account that may execute only the configured pipelines.
+  WEIRKEY_HARNESS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.

@@ -608,6 +608,26 @@ namespace where only Weirkey creates Workflows, only admins can edit WorkflowTem
 nothing else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload
 Identity) to the template's service account only.
 
+### Harness
+
+```json
+{"runner": "harness", "account": "abc123XYZ", "org": "default", "project": "infra", "pipeline": "weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`account`, `org`, `project` and `pipeline` are the Harness identifiers. Weirkey executes the CI
+pipeline with runtime inputs: the codebase builds branch `ref`, and the pipeline variables
+`weirkey_run_id` and `weirkey_workspace` carry the run. Its step runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `RELEASE_VERSION`,
+`WEIRKEY_API_URL`, the connector and the build infrastructure in it. Set `WEIRKEY_HARNESS_TOKEN`
+to an API key token of a service account used only by Weirkey, with Pipeline Execute on this
+pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness, set `WEIRKEY_HARNESS_URL`.
+
+Anyone who can execute the pipeline can choose its branch and variables, and so can use the
+runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey's service account,
+and Pipeline Edit only to admins. Keep the runner token and cloud credentials in secrets and
+connectors of a project only this pipeline uses, and protect `ref` so only admins can push to it.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -791,6 +811,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
 | `WEIRKEY_TEKTON_DASHBOARD_URL`    | unset (Tekton runs have no URL) |
 | `WEIRKEY_ARGO_URL`                | unset (Argo runs have no URL) |
+| `WEIRKEY_HARNESS_TOKEN`           | unset (Harness runs refused) |
+| `WEIRKEY_HARNESS_URL`             | `https://app.harness.io` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
