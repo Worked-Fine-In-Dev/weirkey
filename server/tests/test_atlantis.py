@@ -286,6 +286,20 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask) -> None
     assert r.status_code == 502 and "another Weirkey request is running" in r.json()["detail"]
 
 
+def test_a_request_cancelled_while_planning_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    rid = ask()
+
+    def cancel(command: str) -> None:
+        if command == "apply":
+            assert client.post(f"/v1/requests/{rid}/cancel").status_code == 200
+
+    fake.before_step = cancel
+    ask.execute(rid)
+    assert "apply" not in fake.terraform_calls()
+    assert "the request is cancelled" in fake.outputs[-1]
+    assert client.get(f"/v1/requests/{rid}").json()["status"] == "cancelled"
+
+
 def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     def pr_plans_first(command: str) -> None:
         fake.branch = "feature"

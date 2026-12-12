@@ -21,7 +21,7 @@ from weirkey_server import evidence
 from weirkey_server.errors import ConflictError, ExecutorError, NotFoundError
 from weirkey_server.execution import RUN_GRACE, Grant
 from weirkey_server.lifecycle import _as_utc
-from weirkey_server.models import TerraformRun, utcnow
+from weirkey_server.models import AccessRequest, RequestStatus, TerraformRun, utcnow
 from weirkey_server.terraform import changes, check
 
 OPEN = {"dispatched", "planned", "applying"}
@@ -169,6 +169,10 @@ def start_apply(session: Session, run_id: str, commit: str | None) -> TerraformR
         raise ConflictError("this request only allows a plan; nothing was applied")
     if run.state != "planned":
         raise ConflictError(f"this run is {run.state}, not planned; nothing was applied")
+    req = session.get(AccessRequest, run.request_id)
+    if req is None or req.status is not RequestStatus.EXECUTING:
+        status = req.status.value if req else "gone"
+        raise ConflictError(f"the request is {status}; nothing was applied")
     if utcnow() >= _as_utc(run.expires_at):
         raise ConflictError("the request's window has ended; nothing was applied")
     run.state = "applying"
