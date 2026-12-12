@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     circleci_url: str = "https://circleci.com"
     buildkite_token: SecretStr | None = None
     buildkite_api_url: str = "https://api.buildkite.com"
+    teamcity_url: str | None = None
+    teamcity_token: SecretStr | None = None
     runner_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
