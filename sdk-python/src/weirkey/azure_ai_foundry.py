@@ -51,6 +51,25 @@ def weirkey_function_tools(include: Iterable[str] | None = None) -> list[Functio
     ]
 
 
+def _arguments(name: str, arguments: str | None) -> dict[str, Any]:
+    # Checked before calling, so a bad argument can't fail after a request was submitted.
+    args = json.loads(arguments or "{}")
+    if not isinstance(args, dict):
+        raise TypeError("arguments must be a JSON object")
+    properties = parameters(name)["properties"]
+    for key, value in list(args.items()):
+        if key not in properties:
+            raise TypeError(f"{name} has no parameter {key!r}")
+        if value is None:
+            del args[key]
+        elif properties[key]["type"] == "integer":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{key} must be an integer")
+        elif not isinstance(value, str):
+            raise TypeError(f"{key} must be a string")
+    return args
+
+
 def call_weirkey_tools(
     output: Iterable[Any],
     make_client: Callable[[], Client] = Client,
@@ -71,10 +90,7 @@ def call_weirkey_tools(
         if getattr(item, "type", None) != "function_call" or item.name not in names:
             continue
         try:
-            args = json.loads(item.arguments or "{}")
-            if not isinstance(args, dict):
-                raise TypeError("arguments must be a JSON object")
-            result: Any = getattr(tools, item.name)(**args)
+            result: Any = getattr(tools, item.name)(**_arguments(item.name, item.arguments))
         except (WeirkeyError, ValueError, TypeError) as exc:
             result = {"error": f"Weirkey error: {exc}"}
         outputs.append(

@@ -107,7 +107,7 @@ def test_other_items_are_left_alone(connect) -> None:  # type: ignore[no-untyped
 def test_errors_go_back_to_the_model(run, connect) -> None:  # type: ignore[no-untyped-def]
     out = run("execute_change", request_id="00000000-0000-0000-0000-000000000000")
     assert out["error"].startswith("Weirkey error: 404")
-    assert "unexpected keyword" in run("list_systems", approver="me")["error"]
+    assert "no parameter 'approver'" in run("list_systems", approver="me")["error"]
     [bad] = call_weirkey_tools([call("list_systems", "not json")], lambda: connect("x"))
     assert json.loads(bad["output"])["error"].startswith("Weirkey error:")
 
@@ -119,3 +119,13 @@ def test_credentials_stay_out_of_the_model(run, monkeypatch) -> None:  # type: i
     out = run("get_credentials", request_id="abcdef0123456789")
     assert "SECRET" not in json.dumps(out)
     assert Path(out["kubeconfig_path"]).read_text() == "SECRET"
+
+
+def test_bad_arguments_fail_before_submitting(run) -> None:  # type: ignore[no-untyped-def]
+    for wait in ("30", 1.5, True, [30]):
+        out = run("request_access", request="restart payments in staging", wait_seconds=wait)
+        assert out == {"error": "Weirkey error: wait_seconds must be an integer"}
+    assert "must be a string" in run("request_access", request=5)["error"]
+    assert run("list_my_requests") == []
+    req = run("request_access", request="restart payments in staging", wait_seconds=None)
+    assert req["status"] == "pending_approval"
