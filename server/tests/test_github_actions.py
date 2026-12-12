@@ -19,7 +19,7 @@ from weirkey import terraform_step
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
-from weirkey_server.terraform import TerraformExecutor, pipeline
+from weirkey_server.terraform import WORKSPACE, TerraformExecutor, pipeline
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.pipeline import Runs
 
@@ -263,6 +263,11 @@ def test_dispatch_errors_free_the_project(client, fake, ask, status, error) -> N
     assert r.status_code == 502 and error in r.json()["detail"]
     fake.status = 200
     assert ask.execute(ask()).json()["status"] == "completed"
+
+
+def test_the_repository_root_is_a_workspace() -> None:
+    assert WORKSPACE.match(".") and WORKSPACE.match("live/payments")
+    assert not any(WORKSPACE.match(w) for w in ["..", "./..", "a/../b", "/etc", ".x"])
 
 
 def test_run_needs_a_run_id() -> None:
