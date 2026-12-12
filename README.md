@@ -388,9 +388,10 @@ protect that environment so only `ref`'s maintainers can deploy to it.
 
 The job that gets `WEIRKEY_RUNNER_TOKEN` installs the SDK from PyPI, so the example pipelines
 install only the exact versions and hashes in a `weirkey-requirements.txt` at the root of the
-repository (`pip install --require-hashes --no-deps`). A new release of the SDK or any of its
-dependencies then never runs with the token. Generate the file for an exact Weirkey release
-that has `weirkey terraform run`, commit it, and review its diff whenever you change the
+repository, as wheels and into a fresh venv on every run
+(`pip install --require-hashes --only-binary :all: --no-deps`). A new release of the SDK or any
+of its dependencies then never runs with the token. Generate the file for an exact Weirkey
+release that has `weirkey terraform run`, commit it, and review its diff whenever you change the
 release:
 
 ```sh

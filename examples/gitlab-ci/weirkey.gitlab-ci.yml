@@ -34,8 +34,8 @@ weirkey:
     - apk add --no-cache python3 >/dev/null
     # This job gets WEIRKEY_RUNNER_TOKEN: install only the hashed versions in the
     # weirkey-requirements.txt you commit (see the README), so no new release can run here.
-    - python3 -m venv /tmp/weirkey
-    - /tmp/weirkey/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt
+    - python3 -m venv --clear /tmp/weirkey
+    - '/tmp/weirkey/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt'
     - cd "$WEIRKEY_WORKSPACE"
     - terraform init -input=false
     - /tmp/weirkey/bin/weirkey terraform run
