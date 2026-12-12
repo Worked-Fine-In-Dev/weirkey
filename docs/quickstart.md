@@ -81,12 +81,12 @@ anything else in the deployment.
 
 ```bash
 kind create cluster --name weirkey
-kubectl create deployment payments --image=nginx
+kubectl --context kind-weirkey create deployment payments --image=nginx
 SYS=$(uvx weirkey systems add kind --kind kubernetes --environment dev --config '{"context": "kind-weirkey"}')
 REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments pods for 10 minutes" --system $SYS --json | jq -r .id)
 WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ
 WEIRKEY_TOKEN=$BOT uvx weirkey execute $REQ    # status: completed
-kubectl get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'
+kubectl --context kind-weirkey get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'
 ```
 
 Clean up with `kill %1` and `kind delete cluster --name weirkey`.
