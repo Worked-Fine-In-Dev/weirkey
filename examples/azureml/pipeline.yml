@@ -1,0 +1,30 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+type: pipeline
+display_name: train-on-more-gpus
+settings:
+  default_compute: azureml:cpu-cluster  # its managed identity reads the Key Vault secret
+jobs:
+  request_gpus:
+    type: command
+    component: ./request_access.yml
+    inputs:
+      request: scale the GPU pool to 8 nodes for tonight's training run
+      system: 00000000-0000-0000-0000-000000000000  # the system's id, from `weirkey systems`
+      action: kubernetes.scale
+      resources: deployment/gpu-pool
+      params: replicas=8
+      timeout: 3600
+      execute: true
+    environment_variables:
+      WEIRKEY_API_URL: https://weirkey.example.com
+      WEIRKEY_TOKEN_SECRET: https://ml-vault.vault.azure.net/secrets/weirkey-token
+      AZURE_TOKEN_CREDENTIALS: ManagedIdentityCredential
+    limits:
+      timeout: 7200  # longer than the Weirkey timeout, so Weirkey cancels the request first
+  train:
+    type: command
+    command: python train.py --approval ${{inputs.approval}}
+    code: ./src
+    environment: azureml://registries/azureml/environments/sklearn-1.5/labels/latest
+    inputs:
+      approval: ${{parent.jobs.request_gpus.outputs.approval}}  # runs only once approved
