@@ -29,7 +29,10 @@ jobs:
             "$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version' server/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version:' charts/weirkey/Chart.yaml | awk '{print $2}')" \
-            "$(grep -m1 '^appVersion:' charts/weirkey/Chart.yaml | cut -d'"' -f2)"; do
+            "$(grep -m1 '^appVersion:' charts/weirkey/Chart.yaml | cut -d'"' -f2)" \
+            "$(grep -m1 'image: ghcr.io/worked-fine-in-dev/weirkey-server:' charts/weirkey/Chart.yaml | cut -d: -f3)" \
+            "$(jq -r .version server.json)" \
+            "$(jq -r '.packages[0].version' server.json)"; do
             [[ $found == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME but found version $found"; exit 1; }
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -92,6 +95,27 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Docker Hub mirror: set the `DOCKERHUB_IMAGE` variable (e.g. weirkey/weirkey-server) and the
+      # DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets on the `release` environment. Skipped if unset.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: vars.DOCKERHUB_IMAGE != ''
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Image tags
+        id: tags
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+        run: |
+          {
+            echo "tags<<EOF"
+            for image in ghcr.io/worked-fine-in-dev/weirkey-server ${DOCKERHUB_IMAGE:+docker.io/$DOCKERHUB_IMAGE}; do
+              echo "$image:$VERSION"
+              echo "$image:latest"
+            done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: image
         with:
@@ -101,13 +125,18 @@ jobs:
           push: true
           provenance: mode=max
           sbom: true
-          tags: |
-            ghcr.io/worked-fine-in-dev/weirkey-server:${{ needs.check.outputs.version }}
-            ghcr.io/worked-fine-in-dev/weirkey-server:latest
+          tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.version=${{ needs.check.outputs.version }}
+            org.opencontainers.image.title=weirkey-server
+            org.opencontainers.image.description=Weirkey control plane: policy-checked, human-approved, short-lived access for AI agents and developers
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}#readme
+            io.artifacthub.package.readme-url=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}/README.md
+            io.artifacthub.package.license=Apache-2.0
+            io.artifacthub.package.keywords=access,approval,policy,opa,ai-agents,kubernetes
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.3
@@ -150,6 +179,42 @@ jobs:
           subject-name: ghcr.io/worked-fine-in-dev/weirkey-server
           subject-digest: ${{ needs.image-and-chart.outputs.digest }}
           push-to-registry: true
+
+  # Lists `weirkey mcp` in the MCP Registry (registry.modelcontextprotocol.io) as
+  # io.github.Worked-Fine-In-Dev/weirkey. The registry checks the `mcp-name:` line in the
+  # package's PyPI description, so this runs after the PyPI upload. It logs in with GitHub OIDC
+  # and runs outside the `release` environment, so its token can't publish to PyPI.
+  mcp-registry:
+    needs: [pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Download and verify mcp-publisher
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base=https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
+          tar xzf "$archive" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - name: Publish, retrying while PyPI's JSON API catches up with the upload
+        run: |
+          for attempt in 1 2 3 4 5; do
+            ./mcp-publisher publish && exit 0
+            sleep $((attempt * 30))
+          done
+          exit 1
 
   github-release:
     needs: [pypi, image-and-chart]
