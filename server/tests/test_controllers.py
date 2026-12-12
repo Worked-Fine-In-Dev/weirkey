@@ -993,6 +993,11 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
         ({"x": {"sourceRef": {"external": "organizations/2"}}}, "can't set x.sourceRef:"),
         ({"resourceRef": {"kind": "Project", "external": 1}}, "can't set resourceRef:"),
         ({"resourceID": "acme-prod-data"}, "can't set resourceID"),
+        (
+            {"secretPaths": ["projects/acme-prod/secrets/kafka/versions/1"]},
+            r"can't set secretPaths\[0\]:",
+        ),
+        ({"x": {"source": "//pubsub.googleapis.com/folders/1"}}, "can't set x.source:"),
     ],
 )
 def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
@@ -1022,6 +1027,15 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
                 "resourceRef": {"name": "logs"},
                 "labels": {"external": "organizations/2", "namespace": "prod", "folderRef": "x"},
                 "nodeConfig": {"labels": {"external": "projects/acme-prod", "kind": "Folder"}},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "secretPaths": ["projects/acme-weirkey/secrets/kafka/versions/1"],
+                "annotations": {"note": "projects/acme-prod/secrets/s"},
+                "Tags": {"from": "organizations/2"},
             },
             {},
         ),

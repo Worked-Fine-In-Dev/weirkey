@@ -318,8 +318,10 @@ project, set with the `cnrm.cloud.google.com/project-id` annotation in its `anno
 Weirkey refuses systems without one. Requests can't name another project, folder or
 organization anywhere in the spec: `folderRef` and `organizationRef` are refused at any depth,
 as is any reference (a `...Ref` or `...Refs` field) whose `external` names
-another project, a folder or an organization, or whose `namespace` is another namespace, and
-so are folder or organization annotations in the system's config. A `projectRef`, or a
+another project, a folder or an organization, or whose `namespace` is another namespace, as is
+any other string (a KafkaConnect `secretPaths` entry, say) with a `projects/<id>` path for
+another project or any `folders/` or `organizations/` path, outside `labels`, `tags` and
+`annotations` maps; so are folder or organization annotations in the system's config. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
 `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. `resourceID`

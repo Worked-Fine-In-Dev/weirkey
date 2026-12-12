@@ -499,7 +499,7 @@ KCC_PROJECT = "cnrm.cloud.google.com/project-id"
 KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
 KCC_SCOPE_FIELDS = ("folderRef", "organizationRef")
 KCC_SCOPE_KINDS = ("Folder", "Organization")
-KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/]*)")
+KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/\s]*)")
 
 
 class KccExecutor(ControllerExecutor):
@@ -562,9 +562,12 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
 
     `ref` is the field holding `node` when that is a reference: Config Connector names every
     reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
-    labels, are free-form, so their keys mean nothing.
+    labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
+    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say) must name this project.
     """
     found: list[str] = []
+    if isinstance(node, str):
+        return [path] if _kcc_names_other_scope(node, project) else []
     if isinstance(node, list):
         for i, v in enumerate(node):
             found += _kcc_escapes(v, f"{path}[{i}]", project, ns, ref)
@@ -575,11 +578,18 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
         return [path]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
+        if k.lower() in FREE_FORM:
+            continue
         if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
             found.append(here)
         else:
             found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
     return found
+
+
+def _kcc_names_other_scope(value: str, project: str) -> bool:
+    scopes = KCC_SCOPE_SEGMENT.findall(value)
+    return any(kind != "projects" or name != project for kind, name in scopes)
 
 
 def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> bool:
@@ -593,7 +603,7 @@ def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> 
     if not isinstance(external, str):
         return True
     scopes = KCC_SCOPE_SEGMENT.findall(external)
-    if any(kind != "projects" or name != project for kind, name in scopes):
+    if _kcc_names_other_scope(external, project):
         return True
     if names_project:
         # Some resources take their project only from projectRef, so this project's is allowed.
