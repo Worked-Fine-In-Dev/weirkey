@@ -439,9 +439,11 @@ Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable:
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
-`external_id` on that actor instead of creating another. A token never approves a request whose requester
-issued it, even after rotation: whoever minted a token could also have rotated it. So an
-admin's own request needs an approver whose token another admin issued, or a Slack approval.
+`external_id` on that actor instead of creating another. Whoever minted a token, or last set an actor's
+`external_id`, can act as that actor, even after rotation. So a request can't be approved by
+the admin who issued the token or linked the login it was submitted or scoped with, nor with
+a token or Slack login that the requester (or the agent's owner) issued or linked. An admin's
+own request needs an approver whose token or link another admin set up.
 
 ## Development
 

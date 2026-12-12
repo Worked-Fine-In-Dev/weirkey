@@ -136,3 +136,44 @@ def test_backstage_tokens_are_ignored_when_not_configured(settings: Settings) ->
         assert jane["external_id"] == "backstage:user:default/jane"
         assert c.get("/v1/actors/me", headers=auth(user_token())).status_code == 401
     Base.metadata.drop_all(app.state.engine)
+
+
+def test_admin_cannot_approve_through_a_backstage_login_they_linked(
+    client: TestClient,
+    make_actor,  # type: ignore[no-untyped-def]
+) -> None:
+    prod = client.post(
+        "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
+    ).json()
+    req = client.post(
+        "/v1/requests",
+        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
+    ).json()
+    assert req["status"] == "pending_approval"
+    link(client, make_actor("lee"), "user:default/admin")
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(user_token("user:default/admin")),
+    )
+    assert r.status_code == 403, r.text
+
+
+def test_admin_cannot_approve_a_request_from_a_backstage_login_they_linked(
+    client: TestClient,
+    make_actor,  # type: ignore[no-untyped-def]
+) -> None:
+    link(client, make_actor("dev"), "user:default/dev")
+    prod = client.post(
+        "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
+    ).json()
+    req = client.post(
+        "/v1/requests",
+        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
+        headers=auth(user_token("user:default/dev")),
+    ).json()
+    assert req["status"] == "pending_approval"
+    approve = f"/v1/requests/{req['id']}/approvals"
+    r = client.post(approve, json={"verdict": "approve"})
+    assert r.status_code == 403, r.text
+    assert "linked the sign-in" in r.json()["detail"]
