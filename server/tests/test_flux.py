@@ -2,6 +2,7 @@ import base64
 import gzip
 import json
 import re
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -200,9 +201,10 @@ def run(
     resources: list[str] | None = None,
     config: dict[str, Any] | None = None,
     window: timedelta = timedelta(minutes=10),
+    cancelled: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     scope = {"action": action, "resources": resources or ["aws_s3_bucket.logs"]}
-    g = Grant("r1", "infra", {**CONFIG, **(config or {})}, scope, utcnow() + window)
+    g = Grant("r1", "infra", {**CONFIG, **(config or {})}, scope, utcnow() + window, cancelled)
     ex = TerraformExecutor({"flux": Flux(None, api=lambda plan: tofu, sleep=lambda s: None)})
     return ex.run(g, ex.plan(g))
 
@@ -310,6 +312,23 @@ APPROVED = (
 def test_still_applying(tofu: FakeTofu) -> None:
     tofu.applies = False
     assert_unknown(tofu, STOPPED)
+
+
+def test_cancel_before_approval_approves_nothing(tofu: FakeTofu) -> None:
+    with pytest.raises(ExecutorError, match="cancelled before Weirkey approved"):
+        run(tofu, cancelled=lambda: True)
+    assert all(p["spec"].get("approvePlan") is None for p in tofu.patches)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_failed_cancel_check_approves_nothing(tofu: FakeTofu) -> None:
+    def broken() -> bool:
+        raise RuntimeError("database unavailable")
+
+    with pytest.raises(RuntimeError):
+        run(tofu, cancelled=broken)
+    assert all(p["spec"].get("approvePlan") is None for p in tofu.patches)
+    assert "approvePlan" not in tofu.spec
 
 
 @pytest.mark.usefixtures("short_watch")
