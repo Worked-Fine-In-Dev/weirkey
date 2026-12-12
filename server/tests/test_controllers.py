@@ -197,7 +197,8 @@ def test_aso_plan_refuses(g: Grant, match: str) -> None:
 
 
 ACCOUNTS = "storageaccounts.storage.azure.com"
-STAGING = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/staging"
+ARM_RGS = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups"
+STAGING = f"{ARM_RGS}/staging"
 
 
 def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
@@ -279,6 +280,13 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
             ),
             r"spec.properties.url .* outside",
         ),
+        (
+            aso_spec(
+                {"properties": {"note": f"see {ARM_RGS}/rg(prod)/x"}},
+                arm_scopes=[f"{ARM_RGS}/rg"],
+            ),
+            r"spec.properties.note '/subscriptions/.*/rg\(prod\)/x' is outside",
+        ),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
@@ -319,6 +327,10 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         ),
         aso_spec(
             {"properties": {"note": f"in ({STAGING}/x), see '{STAGING}'"}}, arm_scopes=[STAGING]
+        ),
+        aso_spec(
+            {"properties": {"note": f"in ({ARM_RGS}/rg(prod)/x)"}},
+            arm_scopes=[f"{ARM_RGS}/rg(prod)"],
         ),
         aso_spec(
             {
