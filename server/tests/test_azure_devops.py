@@ -67,6 +67,7 @@ class FakeAzureDevOps:
             "FAKE_TF_LOG": str(self.log),
             "PLANFILE": str(tmp / "plan.tfplan"),
             "BUILD_SOURCEVERSION": "abc123",
+            "WEIRKEY_WORKSPACE": "live/pay",
             "WEIRKEY_PIPELINE_URL": RUN_URL,
         }
         monkeypatch.setattr(
