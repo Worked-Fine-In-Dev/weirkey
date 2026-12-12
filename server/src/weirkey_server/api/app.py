@@ -20,6 +20,7 @@ from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
+from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.hcp import HcpTerraform
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
@@ -60,13 +61,18 @@ def default_executors(
         settings.spacelift_api_key_id,
         secret.get_secret_value() if secret else None,
     )
+    runs = Runs(session_factory) if session_factory and settings.runner_token else None
     atlantis_token = settings.atlantis_token
     atlantis = Atlantis(
         settings.atlantis_url,
         atlantis_token.get_secret_value() if atlantis_token else None,
-        Runs(session_factory) if session_factory and settings.runner_token else None,
+        runs,
     )
-    runners: list[Runner] = [hcp, spacelift, atlantis]
+    gh_token = settings.github_actions_token
+    github = GitHubActions(
+        gh_token.get_secret_value() if gh_token else None, settings.github_api_url, runs
+    )
+    runners: list[Runner] = [hcp, spacelift, atlantis, github]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
         "terraform": TerraformExecutor({r.name: r for r in runners}),

@@ -493,6 +493,19 @@
             "maxItems": 10000,
             "title": "Resource Changes",
             "type": "array"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pipeline job's URL.",
+            "title": "Url"
           }
         },
         "title": "PlanReport",
@@ -912,7 +925,7 @@
         "type": "object"
       },
       "RunClaim": {
-        "description": "Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.",
+        "description": "Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.\n\nEither way the step's branch must be the one Weirkey ran the pipeline on.",
         "properties": {
           "branch": {
             "anyOf": [

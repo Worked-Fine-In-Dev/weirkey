@@ -49,7 +49,7 @@ def claim(body: RunClaim, _: Runner, session: SessionDep) -> TerraformRun:
 @router.post("/{run_id}/plan", response_model=PlanVerdict)
 def report_plan(run_id: str, body: PlanReport, _: Runner, session: SessionDep) -> dict[str, Any]:
     plan = body.model_dump(exclude_none=True)
-    run, apply = pipeline.submit_plan(session, run_id, body.commit, plan)
+    run, apply = pipeline.submit_plan(session, run_id, body.commit, plan, body.url)
     return {**RunOut.model_validate(run).model_dump(), "apply": apply}
 
 

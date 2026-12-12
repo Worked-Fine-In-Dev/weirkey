@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     spacelift_api_key_secret: SecretStr | None = None
     atlantis_url: str | None = None
     atlantis_token: SecretStr | None = None
+    github_actions_token: SecretStr | None = None
+    github_api_url: str = "https://api.github.com"
     runner_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 

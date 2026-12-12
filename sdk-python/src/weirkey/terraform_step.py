@@ -1,8 +1,9 @@
-"""`weirkey terraform plan|apply`: the Weirkey step in an Atlantis workflow or CI pipeline.
+"""`weirkey terraform plan|apply|run`: the Weirkey step in an Atlantis workflow or CI job.
 
 The step plans only what Weirkey approved, has Weirkey check the plan, and applies that saved
-plan only if Weirkey allows it. It reads WEIRKEY_API_URL and WEIRKEY_RUNNER_TOKEN; inside
-Atlantis it finds its project, branch, commit and plan file in Atlantis's own variables.
+plan only if Weirkey allows it. It reads WEIRKEY_API_URL and WEIRKEY_RUNNER_TOKEN, and finds
+its branch and commit in Atlantis's, GitHub Actions' or GitLab CI's own variables. Atlantis
+runs `plan` and `apply` in its two phases; a CI job runs both at once with `run`.
 """
 
 import json
@@ -29,9 +30,20 @@ WorkspaceOpt = Annotated[
 ProjectOpt = Annotated[
     str | None, typer.Option("--project", envvar="PROJECT_NAME", help="Atlantis project.")
 ]
-BranchOpt = Annotated[str | None, typer.Option("--branch", envvar="HEAD_BRANCH_NAME")]
-CommitOpt = Annotated[str | None, typer.Option("--commit", envvar="HEAD_COMMIT")]
+BranchOpt = Annotated[
+    str | None,
+    typer.Option("--branch", envvar=["HEAD_BRANCH_NAME", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME"]),
+]
+CommitOpt = Annotated[
+    str | None, typer.Option("--commit", envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA"])
+]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
+UrlOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--url", envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL"], help="This job's URL, for evidence."
+    ),
+]
 TerraformOpt = Annotated[
     str | None,
     typer.Option(
@@ -78,7 +90,7 @@ def _claim(
     directory: str | None = None,
 ) -> dict[str, Any]:
     if run:
-        body = {"run_id": run, "workspace": directory}
+        body = {"run_id": run, "branch": branch, "workspace": directory}
         return _call(http, "/v1/terraform/runs/claim", body)
     owner, name = os.environ.get("BASE_REPO_OWNER"), os.environ.get("BASE_REPO_NAME")
     if not (owner and name and project):
@@ -143,6 +155,59 @@ def _resource_changes(plan_json: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _plan(
+    http: httpx.Client,
+    claimed: dict[str, Any],
+    planfile: str,
+    commit: str | None,
+    terraform: str,
+    url: str | None,
+) -> dict[str, Any]:
+    rid, action = claimed["id"], claimed["action"]
+    args = [terraform, "plan", "-input=false", f"-out={planfile}"]
+    args += ["-destroy"] if action == "terraform.destroy" else []
+    args += [f"-target={t}" for t in claimed["targets"]]
+    workspace = os.environ.get("WORKSPACE")
+    if workspace and os.path.isfile(f"env/{workspace}.tfvars"):
+        # Atlantis's own plan step uses this file too.
+        args += ["-var-file", f"env/{workspace}.tfvars"]
+    if _terraform(*args).returncode != 0:
+        failed = {"commit": commit, "ok": False, "detail": "terraform plan failed"}
+        _call(http, f"/v1/terraform/runs/{rid}/result", failed)
+        _fail("terraform plan failed")
+    shown = _terraform(terraform, "show", "-json", planfile, capture=True)
+    if shown.returncode != 0:
+        failed = {"commit": commit, "ok": False, "detail": "terraform show failed"}
+        _call(http, f"/v1/terraform/runs/{rid}/result", failed)
+        _fail(f"terraform show failed: {shown.stderr.strip()}")
+    report = {
+        "commit": commit,
+        "url": url,
+        "resource_changes": _resource_changes(json.loads(shown.stdout)),
+    }
+    verdict = _call(http, f"/v1/terraform/runs/{rid}/plan", report)
+    if verdict["state"] == "refused":
+        _fail(f"Weirkey refused this plan: {verdict['detail']}")
+    for c in verdict["changes"] or []:
+        typer.echo(f"weirkey: {'+'.join(c['actions'])} {c['address']}")
+    typer.echo(
+        f"weirkey: plan accepted for {action}"
+        + ("; apply may proceed" if verdict["apply"] else "; it will not be applied")
+    )
+    return verdict
+
+
+def _apply(http: httpx.Client, rid: str, planfile: str, commit: str | None, terraform: str) -> None:
+    _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
+    code = _terraform(terraform, "apply", "-input=false", planfile).returncode
+    result = {"commit": commit, "ok": code == 0}
+    if code != 0:
+        result["detail"] = f"terraform apply exited {code}"
+    _call(http, f"/v1/terraform/runs/{rid}/result", result)
+    if code != 0:
+        raise typer.Exit(code)
+
+
 @app.command()
 def plan(
     planfile: PlanfileOpt,
@@ -152,38 +217,12 @@ def plan(
     branch: BranchOpt = None,
     commit: CommitOpt = None,
     terraform: TerraformOpt = None,
+    url: UrlOpt = None,
 ) -> None:
     """Plan only the approved addresses, then have Weirkey check the plan."""
     terraform = _binary(terraform)
     with make_http() as http:
-        claimed = _claim(http, run, project, branch, directory)
-        rid, action = claimed["id"], claimed["action"]
-        args = [terraform, "plan", "-input=false", f"-out={planfile}"]
-        args += ["-destroy"] if action == "terraform.destroy" else []
-        args += [f"-target={t}" for t in claimed["targets"]]
-        workspace = os.environ.get("WORKSPACE")
-        if workspace and os.path.isfile(f"env/{workspace}.tfvars"):
-            # Atlantis's own plan step uses this file too.
-            args += ["-var-file", f"env/{workspace}.tfvars"]
-        if _terraform(*args).returncode != 0:
-            failed = {"commit": commit, "ok": False, "detail": "terraform plan failed"}
-            _call(http, f"/v1/terraform/runs/{rid}/result", failed)
-            _fail("terraform plan failed")
-        shown = _terraform(terraform, "show", "-json", planfile, capture=True)
-        if shown.returncode != 0:
-            failed = {"commit": commit, "ok": False, "detail": "terraform show failed"}
-            _call(http, f"/v1/terraform/runs/{rid}/result", failed)
-            _fail(f"terraform show failed: {shown.stderr.strip()}")
-        report = {"commit": commit, "resource_changes": _resource_changes(json.loads(shown.stdout))}
-        verdict = _call(http, f"/v1/terraform/runs/{rid}/plan", report)
-    if verdict["state"] == "refused":
-        _fail(f"Weirkey refused this plan: {verdict['detail']}")
-    for c in verdict["changes"] or []:
-        typer.echo(f"weirkey: {'+'.join(c['actions'])} {c['address']}")
-    typer.echo(
-        f"weirkey: plan accepted for {action}"
-        + ("; apply may proceed" if verdict["apply"] else "; it will not be applied")
-    )
+        _plan(http, _claim(http, run, project, branch, directory), planfile, commit, terraform, url)
 
 
 @app.command()
@@ -199,12 +238,25 @@ def apply(
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
     terraform = _binary(terraform)
     with make_http() as http:
-        rid = _claim(http, run, project, branch, directory)["id"]
-        _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
-        code = _terraform(terraform, "apply", "-input=false", planfile).returncode
-        result = {"commit": commit, "ok": code == 0}
-        if code != 0:
-            result["detail"] = f"terraform apply exited {code}"
-        _call(http, f"/v1/terraform/runs/{rid}/result", result)
-    if code != 0:
-        raise typer.Exit(code)
+        _apply(http, _claim(http, run, project, branch, directory)["id"], planfile, commit, terraform)
+
+
+@app.command("run")
+def run_(
+    run: RunOpt = None,
+    directory: WorkspaceOpt = None,
+    branch: BranchOpt = None,
+    commit: CommitOpt = None,
+    planfile: Annotated[str, typer.Option("--planfile", envvar="PLANFILE")] = "weirkey.tfplan",
+    terraform: TerraformOpt = None,
+    url: UrlOpt = None,
+) -> None:
+    """Plan, have Weirkey check the plan and apply it if Weirkey allows (a CI job's step)."""
+    terraform = _binary(terraform)
+    if not run:
+        _fail("pass --run or set WEIRKEY_RUN_ID to the run Weirkey started this pipeline for")
+    with make_http() as http:
+        claimed = _claim(http, run, None, branch, directory)
+        verdict = _plan(http, claimed, planfile, commit, terraform, url)
+        if verdict["apply"]:
+            _apply(http, claimed["id"], planfile, commit, terraform)

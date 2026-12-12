@@ -217,7 +217,10 @@ Commit = Annotated[str, StringConstraints(max_length=64)]
 
 
 class RunClaim(BaseModel):
-    """Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in."""
+    """Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.
+
+    Either way the step's branch must be the one Weirkey ran the pipeline on.
+    """
 
     run_id: str | None = Field(default=None, max_length=36)
     runner: str | None = Field(default=None, max_length=32)
@@ -243,6 +246,7 @@ class PlanReport(BaseModel):
     """`resource_changes` from `terraform show -json`, without values."""
 
     commit: Commit | None = None
+    url: str | None = Field(default=None, max_length=500, description="The pipeline job's URL.")
     resource_changes: list[PlannedResource] = Field(default_factory=list, max_length=10000)
 
 

@@ -331,6 +331,28 @@ can claim a Weirkey run, so a pull request's plan can't take it over; plans and 
 Weirkey didn't start fail at the Weirkey step, so change these projects through Weirkey only.
 One request runs per project at a time. Atlantis marks its API experimental.
 
+### GitHub Actions
+
+```json
+{"runner": "github-actions", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`workspace` is the directory of the Terraform configuration in the repository. Set
+`WEIRKEY_GITHUB_ACTIONS_TOKEN` to a token that can dispatch and cancel workflow runs in that
+repository (a fine-grained token or GitHub App with Actions write access), and
+`WEIRKEY_RUNNER_TOKEN`. `WEIRKEY_GITHUB_API_URL` points at GitHub Enterprise Server.
+
+Weirkey dispatches the workflow in `config.workflow` (default `weirkey.yml`) on `ref` with the
+inputs `weirkey_run` and `workspace`. The workflow runs `terraform init`, then the
+`actions/terraform` step, which plans only the approved addresses, has Weirkey check the plan,
+and applies it only if Weirkey accepts it. Start from
+[`examples/github-actions/weirkey.yml`](examples/github-actions/weirkey.yml). Put
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials in a GitHub environment whose deployment
+branches are limited to `ref`: the step reports its branch, but only the environment stops a
+workflow on another branch from using the token. A pipeline that hasn't reported a plan
+within the window, or hasn't started its apply, is cancelled. One request runs per directory
+at a time.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -494,6 +516,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SPACELIFT_API_KEY_SECRET`| unset                    |
 | `WEIRKEY_ATLANTIS_URL`            | unset (Atlantis runs refused) |
 | `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
+| `WEIRKEY_GITHUB_ACTIONS_TOKEN`    | unset (GitHub Actions runs refused) |
+| `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
