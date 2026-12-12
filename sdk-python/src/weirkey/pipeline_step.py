@@ -96,7 +96,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     a = p.parse_args(argv)
     params: dict[str, Any] = {}
     # Split only before `key=`, so a JSON value like [1,2] keeps its commas.
-    for item in filter(None, (i.strip() for i in re.split(r",(?=\s*[\w.-]+=)", a.params or ""))):
+    for item in filter(
+        None, (i.strip() for i in re.split(r",(?=\s*(?:[^\s,=\[\]{}\"]+=|$))", a.params or ""))
+    ):
         key, sep, value = item.partition("=")
         if not sep or not key:
             p.error(f"--params entries must look like key=value, got {item!r}")
