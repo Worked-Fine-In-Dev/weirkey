@@ -11,12 +11,15 @@ if req["status"] == "approved":
 import json
 import os
 import time
+from collections.abc import Callable, Generator
 from typing import Any, Literal, Self
 
 import httpx
 
 Request = dict[str, Any]
 """A request as the API returns it: `id`, `status`, `scope`, `decisions`, `approvals`, ..."""
+
+DEFAULT_URL = "http://localhost:8000"
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
@@ -56,25 +59,38 @@ def scope(
     }
 
 
+class _Bearer(httpx.Auth):
+    def __init__(self, token: str | Callable[[], str]):
+        self._token = token
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        token = self._token() if callable(self._token) else self._token
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+
 class Client:
-    """Talks to a Weirkey server. Use as a context manager, or call `close()`."""
+    """Talks to a Weirkey server. Use as a context manager, or call `close()`.
+
+    `token` is an API token, or a function returning a fresh token for each call. Only the CLI
+    uses the sign-in saved by `weirkey login`, so agents and scripts run by a signed-in person
+    never act as that person without an explicit WEIRKEY_TOKEN.
+    """
 
     def __init__(
         self,
         url: str | None = None,
-        token: str | None = None,
+        token: str | Callable[[], str] | None = None,
         *,
         timeout: float = 60,
         http: httpx.Client | None = None,
     ):
         if http is None:
-            url = url or os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
+            url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
             token = token or os.environ.get("WEIRKEY_TOKEN")
             if not token:
                 raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token")
-            http = httpx.Client(
-                base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout
-            )
+            http = httpx.Client(base_url=url, auth=_Bearer(token), timeout=timeout)
         self._http = http
 
     def __enter__(self) -> Self:
@@ -201,7 +217,11 @@ class Client:
 
     def execute(self, request_id: str) -> Request:
         """Have Weirkey make the approved change itself (restart, scale); no credentials."""
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/execute")
+        # The reply comes once the change is made, which can take minutes (a cloud resource).
+        t = self._http.timeout
+        wait = httpx.Timeout(connect=t.connect, read=None, write=t.write, pool=t.pool)
+        path = f"/v1/requests/{request_id}/execute"
+        result: Request = self._call("POST", path, extensions={"timeout": wait.as_dict()})
         return result
 
     def credentials(self, request_id: str) -> dict[str, Any]:

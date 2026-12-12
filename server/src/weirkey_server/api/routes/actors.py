@@ -26,7 +26,7 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
             raise InvalidInputError("owner_id must reference a human actor")
-    actor = Actor(**body.model_dump())
+    actor = Actor(**body.model_dump(), external_id_set_by_id=admin.id if body.external_id else None)
     session.add(actor)
     session.flush()
     token = issue_token(session, actor, issued_by=admin)
@@ -67,10 +67,14 @@ def rotate_my_token(actor: ActorDep, current: TokenDep, session: SessionDep) -> 
 
 @router.patch("/{actor_id}", response_model=ActorOut)
 def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: SessionDep) -> Actor:
-    actor = _get(session, actor_id)
+    # Locked so a concurrent relink can't pair one admin's external_id with another's attribution.
+    actor = _get(session, actor_id, for_update=True)
     changes = body.model_dump(exclude_unset=True)
     if "external_id" in changes and changes["external_id"] != actor.external_id:
         _check_external_id_free(session, changes["external_id"])
+        actor.external_id_set_by_id = admin.id if changes["external_id"] else None
+    elif changes.get("external_id") and actor.external_id_set_by_id is None:
+        actor.external_id_set_by_id = admin.id  # re-linked: it was linked before we recorded who
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:
@@ -110,8 +114,10 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
     return RevokedOut(revoked=count)
 
 
-def _get(session: Session, actor_id: str) -> Actor:
-    actor = session.get(Actor, actor_id)
+def _get(session: Session, actor_id: str, for_update: bool = False) -> Actor:
+    # FOR NO KEY UPDATE: rows that reference the actor (tokens, evidence) can still be inserted.
+    lock = {"key_share": True} if for_update else None
+    actor = session.get(Actor, actor_id, with_for_update=lock, populate_existing=for_update)
     if actor is None:
         raise NotFoundError("actor not found")
     return actor
