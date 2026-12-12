@@ -14,6 +14,14 @@ GCP = "projects/ml-prod/secrets/weirkey-token"
 AZURE = "https://ml-vault.vault.azure.net/secrets/weirkey-token"
 
 
+def bearer(wk: Client) -> str:
+    """The Authorization header the client sends, whether set as a header or by an httpx auth."""
+    request = wk._http.build_request("GET", "/")
+    if auth := wk._http.auth:
+        request = next(auth.auth_flow(request))
+    return request.headers["Authorization"]
+
+
 def fake_modules(monkeypatch: pytest.MonkeyPatch, **mods: Any) -> None:
     for name, attrs in mods.items():
         parent = None
@@ -131,7 +139,7 @@ def test_client_reads_the_token_secret(calls: list[Any], monkeypatch: pytest.Mon
     monkeypatch.delenv("WEIRKEY_TOKEN", raising=False)
     monkeypatch.setenv("WEIRKEY_TOKEN_SECRET", AWS)
     with Client("http://weirkey.test") as wk:
-        assert wk._http.headers["Authorization"] == "Bearer aws-token"
+        assert bearer(wk) == "Bearer aws-token"
 
 
 def test_explicit_token_wins_over_the_secret(
@@ -140,5 +148,5 @@ def test_explicit_token_wins_over_the_secret(
     monkeypatch.setenv("WEIRKEY_TOKEN", "plain")
     monkeypatch.setenv("WEIRKEY_TOKEN_SECRET", AWS)
     with Client("http://weirkey.test") as wk:
-        assert wk._http.headers["Authorization"] == "Bearer plain"
+        assert bearer(wk) == "Bearer plain"
     assert calls == []
