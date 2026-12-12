@@ -91,14 +91,21 @@ def current_caller(
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Caller:
     if creds:
-        token = token_for(session, creds.credentials)
-        if token is not None:
-            return Caller(token.actor, token)
+        cred = creds.credentials
         backstage: BackstageAuth | None = request.app.state.backstage
-        if backstage is not None and not creds.credentials.startswith(TOKEN_PREFIX):
-            actor = backstage.actor_for(session, creds.credentials)
+        # Verified before the first query: on SQLite that query takes the write lock, which
+        # would otherwise be held while Backstage's signing keys are fetched.
+        ref = None
+        if backstage is not None and not cred.startswith(TOKEN_PREFIX):
+            ref = backstage.user_ref(cred)
+        if backstage is not None and ref is not None:
+            actor = backstage.actor_for(session, ref)
             if actor is not None:
                 return Caller(actor, None)
+        else:
+            token = token_for(session, cred)
+            if token is not None:
+                return Caller(token.actor, token)
     raise HTTPException(
         status.HTTP_401_UNAUTHORIZED,
         "missing or invalid token",

@@ -59,10 +59,8 @@ class BackstageAuth:
         sub = claims["sub"]
         return sub if isinstance(sub, str) and sub.startswith("user:") else None
 
-    def actor_for(self, session: Session, token: str) -> Actor | None:
-        ref = self.user_ref(token)
-        if ref is None:
-            return None
+    def actor_for(self, session: Session, ref: str) -> Actor | None:
+        """The enabled human actor linked to a verified Backstage user ref."""
         actor = session.scalars(select(Actor).where(Actor.external_id == external_id(ref))).first()
         if actor is None or actor.kind is not ActorKind.HUMAN or actor.disabled:
             return None
