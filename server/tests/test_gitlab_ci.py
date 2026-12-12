@@ -202,7 +202,9 @@ def test_needs_a_token() -> None:
         ex.run(g, ex.plan(g))
 
 
-HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+HASHED_INSTALL = (
+    "/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt"
+)
 
 
 def test_the_example_pipeline() -> None:
@@ -220,6 +222,7 @@ def test_the_example_pipeline() -> None:
     assert not ws.match("x\ny") and not ws.match("/etc")
     job = ci["weirkey"]
     assert any(line.endswith(HASHED_INSTALL) for line in job["script"]), "install hashed pins"
+    assert any("-m venv --clear " in line for line in job["script"]), "fresh venv"
     assert not any("weirkey==" in line for line in job["script"])
     assert job["rules"] == [{"if": '$CI_PIPELINE_SOURCE == "api" && $WEIRKEY_RUN_ID'}]
     assert job["interruptible"] is False and job["resource_group"].startswith("weirkey-")

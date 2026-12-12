@@ -258,7 +258,9 @@ def test_an_api_token_uses_its_email() -> None:
     }
 
 
-HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+HASHED_INSTALL = (
+    "/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt"
+)
 
 
 def test_the_example_pipeline() -> None:
@@ -272,6 +274,7 @@ def test_the_example_pipeline() -> None:
     assert step["deployment"] == "weirkey"
     script = step["script"]
     assert any(line.endswith(HASHED_INSTALL) for line in script), "install hashed pins"
+    assert any("-m venv --clear " in line for line in script), "fresh venv"
     assert not any("weirkey==" in line for line in script)
     assert any(line.startswith("export WEIRKEY_API_URL=https://") for line in script)
     assert script[-1].endswith("weirkey terraform run")
