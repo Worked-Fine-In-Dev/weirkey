@@ -376,6 +376,27 @@ project's only protected ref, or keep the configuration in a project used only b
 GitLab Premium, you can instead scope the variables to the job's `weirkey` environment and
 protect that environment so only `ref`'s maintainers can deploy to it.
 
+### Azure DevOps Pipelines
+
+```json
+{"runner": "azure-devops", "organization": "acme", "project": "Platform", "pipeline": 12, "ref": "main", "workspace": "live/payments"}
+```
+
+`pipeline` is the numeric ID of the pipeline and `workspace` the directory of the
+configuration. Set `WEIRKEY_AZURE_DEVOPS_TOKEN` to a personal access token or a service
+principal's Entra token with the Build (Read & execute) scope that may run that pipeline, and
+`WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
+`organization` is the collection.
+
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`.
+Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
+Start from
+[`examples/azure-devops/weirkey.azure-pipelines.yml`](examples/azure-devops/weirkey.azure-pipelines.yml)
+and set `RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`.
+Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the `weirkey` variable group and
+service connections, and give each a Branch control check that allows only `ref`: anyone who
+can edit a pipeline on another branch could otherwise use them.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -543,6 +564,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
 | `WEIRKEY_GITLAB_TOKEN`            | unset (GitLab CI runs refused) |
 | `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
+| `WEIRKEY_AZURE_DEVOPS_TOKEN`      | unset (Azure DevOps runs refused) |
+| `WEIRKEY_AZURE_DEVOPS_URL`        | `https://dev.azure.com`  |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 

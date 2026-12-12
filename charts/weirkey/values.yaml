@@ -32,6 +32,8 @@ secrets:
   WEIRKEY_GITHUB_ACTIONS_TOKEN: ""
   # A GitLab token with the api scope that may run pipelines on the configured refs.
   WEIRKEY_GITLAB_TOKEN: ""
+  # An Azure DevOps token with Build (Read & execute) that may run the configured pipelines.
+  WEIRKEY_AZURE_DEVOPS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.

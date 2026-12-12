@@ -2,7 +2,7 @@
 
 The step plans only what Weirkey approved, has Weirkey check the plan, and applies that saved
 plan only if Weirkey allows it. It reads WEIRKEY_API_URL and WEIRKEY_RUNNER_TOKEN, and finds
-its branch and commit in Atlantis's, GitHub Actions' or GitLab CI's own variables. Atlantis
+its branch and commit in the variables Atlantis or the CI system sets. Atlantis
 runs `plan` and `apply` in its two phases; a CI job runs both at once with `run`.
 """
 
@@ -32,10 +32,16 @@ ProjectOpt = Annotated[
 ]
 BranchOpt = Annotated[
     str | None,
-    typer.Option("--branch", envvar=["HEAD_BRANCH_NAME", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME"]),
+    typer.Option(
+        "--branch",
+        envvar=["HEAD_BRANCH_NAME", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME", "BUILD_SOURCEBRANCH"],
+    ),
 ]
 CommitOpt = Annotated[
-    str | None, typer.Option("--commit", envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA"])
+    str | None,
+    typer.Option(
+        "--commit", envvar=["HEAD_COMMIT", "GITHUB_SHA", "CI_COMMIT_SHA", "BUILD_SOURCEVERSION"]
+    ),
 ]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
 UrlOpt = Annotated[
@@ -89,6 +95,8 @@ def _claim(
     branch: str | None,
     directory: str | None = None,
 ) -> dict[str, Any]:
+    if branch:
+        branch = branch.removeprefix("refs/heads/")  # Azure DevOps gives the full ref
     if run:
         body = {"run_id": run, "branch": branch, "workspace": directory}
         return _call(http, "/v1/terraform/runs/claim", body)
