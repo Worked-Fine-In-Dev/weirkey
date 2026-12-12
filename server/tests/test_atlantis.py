@@ -23,7 +23,7 @@ FAKE_TERRAFORM = """#!{python}
 import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["FAKE_TF_LOG"], "a") as log:
-    log.write(json.dumps(args) + "\\n")
+    log.write(json.dumps(args + ["ws=" + os.environ.get("TF_WORKSPACE", "")]) + "\\n")
 if args[0] == "plan":
     out = next(a.split("=", 1)[1] for a in args if a.startswith("-out="))
     targets = [a.split("=", 1)[1] for a in args if a.startswith("-target=")]
@@ -298,6 +298,20 @@ def test_a_request_cancelled_while_planning_never_applies(client, fake, ask) -> 
     assert "apply" not in fake.terraform_calls()
     assert "the request is cancelled" in fake.outputs[-1]
     assert client.get(f"/v1/requests/{rid}").json()["status"] == "cancelled"
+
+
+def test_the_step_uses_the_project_workspace_and_its_variable_file(  # type: ignore[no-untyped-def]
+    client, fake, ask, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "env").mkdir()
+    (tmp_path / "env" / "staging.tfvars").write_text("")
+    fake.env["WORKSPACE"] = "staging"
+    assert ask.execute(ask()).json()["status"] == "completed"
+    calls = [json.loads(line) for line in fake.log.read_text().splitlines()]
+    plan = next(c for c in calls if c[0] == "plan")
+    assert plan[plan.index("-var-file") + 1] == "env/staging.tfvars"
+    assert {c[-1] for c in calls} == {"ws=staging"}
 
 
 def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]

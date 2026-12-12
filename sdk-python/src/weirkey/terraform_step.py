@@ -74,9 +74,19 @@ def _claim(
     return _call(http, "/v1/terraform/runs/claim", body)
 
 
+def _env() -> dict[str, str]:
+    """Atlantis's project workspace, whatever workspace the checkout was left in."""
+    env = dict(os.environ)
+    if env.get("WORKSPACE") and "TF_WORKSPACE" not in env:
+        env["TF_WORKSPACE"] = env["WORKSPACE"]
+    return env
+
+
 def _terraform(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(args, check=False, text=True, capture_output=capture)  # noqa: S603
+        return subprocess.run(  # noqa: S603
+            args, check=False, text=True, capture_output=capture, env=_env()
+        )
     except OSError as exc:
         _fail(f"could not run {args[0]}: {exc}")
 
@@ -114,6 +124,10 @@ def plan(
         args = [terraform, "plan", "-input=false", f"-out={planfile}"]
         args += ["-destroy"] if action == "terraform.destroy" else []
         args += [f"-target={t}" for t in claimed["targets"]]
+        workspace = os.environ.get("WORKSPACE")
+        if workspace and os.path.isfile(f"env/{workspace}.tfvars"):
+            # Atlantis's own plan step uses this file too.
+            args += ["-var-file", f"env/{workspace}.tfvars"]
         if _terraform(*args).returncode != 0:
             failed = {"commit": commit, "ok": False, "detail": "terraform plan failed"}
             _call(http, f"/v1/terraform/runs/{rid}/result", failed)
