@@ -156,14 +156,17 @@ class FakeCluster:
         self.applied: list[dict[str, Any]] = []
         self.react: Any = lambda obj: None
         self.finalize = True
+        self.versions, self.served = ["v1alpha1"], "v1alpha1"
 
     def get_api_versions(self, **_: Any) -> Any:
-        version = SimpleNamespace(version="v1alpha1")
-        return SimpleNamespace(
-            groups=[SimpleNamespace(name="s3.services.k8s.aws", preferred_version=version)]
-        )
+        versions = [SimpleNamespace(version=v) for v in self.versions]
+        group = SimpleNamespace(name="s3.services.k8s.aws", versions=versions)
+        group.preferred_version = versions[0]
+        return SimpleNamespace(groups=[group])
 
     def get_api_resources(self, group: str, version: str, **_: Any) -> Any:
+        if version != self.served:
+            return SimpleNamespace(resources=[])
         return SimpleNamespace(
             resources=[SimpleNamespace(name="buckets", kind="Bucket", namespaced=True)]
         )
@@ -372,6 +375,16 @@ def test_delete_still_finalizing_when_the_wait_ends(fake: FakeCluster) -> None:
     cfg = {"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}
     out = run(grant(action="aws.delete", params={}, system_config=cfg))
     assert out["resources"] == {f"{BUCKETS}/logs": {"deleted": False}}
+
+
+def test_types_served_outside_the_preferred_version(fake: FakeCluster) -> None:
+    fake.versions, fake.served = ["v1", "v1alpha1"], "v1alpha1"
+    fake.react = ready
+    run(grant())
+    assert fake.applied[0]["apiVersion"] == "s3.services.k8s.aws/v1alpha1"
+    fake.served = "v2"
+    with pytest.raises(ExecutorError, match="has no namespaced resource buckets"):
+        run(grant())
 
 
 def test_missing_controller(fake: FakeCluster, monkeypatch: pytest.MonkeyPatch) -> None:

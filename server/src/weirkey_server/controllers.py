@@ -214,12 +214,16 @@ class ControllerExecutor:
             raise ExecutorError(
                 f"the cluster has no API group {group}; is the controller installed?"
             )
-        version = found.preferred_version.version
-        listing: Any = objects.get_api_resources(group, version, _request_timeout=TIMEOUT)
-        res = next((r for r in listing.resources if r.name == plural), None)
-        if res is None or not res.namespaced:
-            raise ExecutorError(f"{group}/{version} has no namespaced resource {plural}")
-        return version, res.kind
+        # A type needn't be served at its group's preferred version (CRDs in one group can
+        # each serve different versions), so try that first, then the others.
+        preferred = found.preferred_version.version
+        versions = [preferred] + [v.version for v in found.versions if v.version != preferred]
+        for version in versions:
+            listing: Any = objects.get_api_resources(group, version, _request_timeout=TIMEOUT)
+            res = next((r for r in listing.resources if r.name == plural), None)
+            if res is not None and res.namespaced:
+                return version, str(res.kind)
+        raise ExecutorError(f"{group} has no namespaced resource {plural}")
 
     def _wait_ready(
         self, obj: "_Object", applied: dict[str, Any], deadline: float
