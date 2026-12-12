@@ -1,0 +1,586 @@
+"""Cloud resources through Kubernetes controllers: ACK (AWS), ASO (Azure) and Config Connector.
+
+The controller holds the cloud credentials and turns custom resources (a `Bucket` in
+`s3.services.k8s.aws`, say) into real cloud resources. Weirkey creates, updates and deletes those
+custom resources itself, exactly as approved, and hands out no credentials: a token that can write
+them could create anything the controller's cloud identity can.
+
+A request names one resource type the system allows and an object name. `apply` sends the
+approved spec with server-side apply; `delete` deletes the object, and the controller then deletes
+the cloud resource. Weirkey only touches objects it created, so it can't take over resources
+managed some other way. With `config.gitops`, Weirkey commits the object to a GitOps repository
+instead and Argo CD applies it; see `gitops`. Annotations, which select regions, accounts or
+adoption of existing cloud resources, come only from the system's config, never from a request.
+"""
+
+import hashlib
+import json
+import logging
+import re
+import time
+from collections.abc import Callable
+from typing import Any, cast
+
+from kubernetes import client
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server import gitops
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import Credential, Grant
+from weirkey_server.gitops import ArgoCd, GitRepo
+from weirkey_server.k8s import MANAGED_BY, NAME, TIMEOUT, KubernetesExecutor, namespace_for
+from weirkey_server.models import utcnow
+
+TYPE = re.compile(
+    r"^([a-z0-9]+)\.([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+)$"
+)
+FIELD_MANAGER = "weirkey"
+APPLY = "application/apply-patch+yaml"
+POLL_SECONDS = 5.0
+DEFAULT_WAIT_SECONDS = 600
+PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
+log = logging.getLogger(__name__)
+
+
+def parse_resource(
+    ref: str, group_suffix: str, example: str = "buckets.s3.services.k8s.aws/logs"
+) -> tuple[str, str, str]:
+    """`<plural>.<group>/<name>`, e.g. `buckets.s3.services.k8s.aws/logs`, as its three parts."""
+    kind, sep, name = ref.partition("/")
+    m = TYPE.match(kind)
+    if not sep or not m or not m.group(2).endswith(group_suffix) or not NAME.match(name):
+        raise InvalidInputError(
+            f"unsupported resource {ref!r}; use <plural>.<group>/<name> with a group ending in "
+            f"{group_suffix}, e.g. {example}"
+        )
+    return m.group(1), m.group(2), name
+
+
+def _conditions(obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    found = (obj.get("status") or {}).get("conditions") or []
+    return {c["type"]: c for c in found if isinstance(c, dict) and "type" in c}
+
+
+def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool:
+    """Whether a condition describes this generation of the spec, not an earlier one.
+
+    Controllers that report no observed generation at all are taken at their word.
+    """
+    seen = cond.get("observedGeneration", (obj.get("status") or {}).get("observedGeneration"))
+    return not isinstance(seen, int) or seen >= generation
+
+
+SPEC_DIGEST = "weirkey.dev/spec-sha256"
+
+
+def _applied(found: dict[str, Any], digest: str | None) -> bool:
+    """Whether the live object was applied from the committed spec with this digest."""
+    annotations = found.get("metadata", {}).get("annotations") or {}
+    return digest is not None and annotations.get(SPEC_DIGEST) == digest
+
+
+def _within(approved: Any, actual: Any) -> bool:
+    """Whether every field of `approved` is still set, to the same value, in `actual`.
+
+    An approved null matches a missing field: the API server drops nulls it doesn't keep.
+    """
+    if isinstance(approved, dict):
+        return isinstance(actual, dict) and all(
+            _within(v, actual.get(k)) for k, v in approved.items()
+        )
+    return bool(approved == actual)
+
+
+def _refusal(exc: ApiException) -> str:
+    try:
+        message = json.loads(exc.body or "{}").get("message")
+    except (ValueError, AttributeError):
+        message = None
+    return f"{exc.status} {message or exc.reason}"[:1000]
+
+
+class ControllerExecutor:
+    """Shared by every cloud controller; subclasses say which controller and how it reports."""
+
+    kind: str  # the system kind, e.g. "ack"
+    prefix: str  # actions are <prefix>.apply and <prefix>.delete
+    group_suffix: str  # API groups the controller serves end with this
+    example: str  # a resource reference, for messages
+    ready_conditions: tuple[str, ...] = ("Ready",)
+    # Annotation values that make the controller keep the cloud resource when the object goes.
+    keeps_on_delete: dict[str, set[str]] = {}
+    # Annotation values that make the controller leave the cloud resource as it is on apply.
+    skips_apply: dict[str, set[str]] = {}
+    # Set on every object unless the system's config sets them, so the controller's cluster-wide
+    # defaults can't make the evidence wrong. Deletes refuse objects without them.
+    explicit_annotations: dict[str, str] = {}
+
+    def __init__(
+        self,
+        kubeconfig: str | None = None,
+        api_client: Callable[[dict[str, Any]], client.ApiClient] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        git: GitRepo | None = None,
+        argocd: ArgoCd | None = None,
+    ) -> None:
+        self._k8s = KubernetesExecutor(kubeconfig, api_client)
+        self._sleep = sleep
+        self._git = git
+        self._argocd = argocd
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        """The condition that says the controller gave up on the current spec, if any."""
+        return None
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        action = grant.scope["action"]
+        verb = action.removeprefix(f"{self.prefix}.")
+        if verb not in PARAMS:
+            raise InvalidInputError(f"the {self.kind} executor does not support {action}")
+        params = grant.scope.get("params") or {}
+        unknown = sorted(set(params) - PARAMS[verb])
+        if unknown:
+            # Anything an approver sees in a request must mean what it says, so nothing is ignored.
+            raise InvalidInputError(f"{action} does not take params {', '.join(unknown)}")
+        cfg = grant.system_config
+        allowed = cfg.get("kinds")
+        if not isinstance(allowed, list) or not allowed:
+            raise InvalidInputError(
+                f"{grant.system_name} lists no resource types; set config.kinds, "
+                f'e.g. ["{self.example.partition("/")[0]}"]'
+            )
+        refs = sorted(set(grant.scope["resources"]))
+        for ref in refs:
+            plural, group, _ = parse_resource(ref, self.group_suffix, self.example)
+            if f"{plural}.{group}" not in allowed:
+                raise InvalidInputError(f"{plural}.{group} is not allowed on {grant.system_name}")
+        annotations = cfg.get("annotations") or {}
+        if not isinstance(annotations, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
+        ):
+            raise InvalidInputError("config.annotations must map strings to strings")
+        defaults = sorted(set(self.explicit_annotations) - set(annotations))
+        annotations = {**self.explicit_annotations, **annotations}
+        wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
+        if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
+            raise InvalidInputError("config.wait_seconds must be a whole number >= 0")
+        plan: dict[str, Any] = {
+            "executor": self.kind,
+            "mode": "run",
+            "action": action,
+            "namespace": namespace_for(grant),
+            "system_config": {k: cfg.get(k) for k in ("context", "in_cluster")},
+            "resources": refs,
+            "annotations": annotations,
+            "wait_seconds": wait,
+        }
+        if defaults:
+            plan["default_annotations"] = defaults
+        if "gitops" in cfg:
+            plan["gitops"] = gitops.parse_config(grant.system_name, cfg["gitops"])
+            plan["request_id"] = grant.request_id
+        if verb == "apply":
+            spec = params.get("spec")
+            # An empty spec is allowed: CRD defaults can fill in every field.
+            if len(refs) != 1 or not isinstance(spec, dict):
+                raise InvalidInputError(f"{action} needs one resource and its params.spec")
+            plan["spec"] = spec
+        return plan
+
+    def issue(self, grant: Grant, plan: dict[str, Any]) -> Credential:
+        raise InvalidInputError(f"{self.kind} requests are run by Weirkey; use execute")
+
+    def revoke(self, plan: dict[str, Any]) -> None:
+        return  # nothing was handed out
+
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        if plan.get("gitops") and not (
+            self._git and self._git.ready and self._argocd and self._argocd.ready
+        ):
+            raise ExecutorError(
+                "GitOps changes are not set up here; set WEIRKEY_GITOPS_TOKEN, WEIRKEY_ARGOCD_URL "
+                "and WEIRKEY_ARGOCD_TOKEN"
+            )
+        api = self._k8s._client(plan)
+        objects = client.CustomObjectsApi(api)
+        apis = client.ApisApi(api)
+        ns = plan["namespace"]
+        remaining = (grant.expires_at - utcnow()).total_seconds()
+        deadline = time.monotonic() + max(0.0, min(float(plan["wait_seconds"]), remaining))
+        done: dict[str, Any] = {}
+        for i, ref in enumerate(plan["resources"]):
+            if grant.cancelled():
+                # Leaves a partial change, recorded exactly; the rest was never started.
+                return {
+                    "namespace": ns,
+                    "resources": done,
+                    "cancelled": True,
+                    "not_started": plan["resources"][i:],
+                }
+            try:
+                plural, group, name = parse_resource(ref, self.group_suffix, self.example)
+                version, kind = self._discover(apis, objects, group, plural)
+                obj = _Object(objects, group, version, ns, plural, name)
+                current = obj.get()
+                if current is not None and not _ours(current):
+                    raise ExecutorError(
+                        f"{ref} exists and was not created by Weirkey; refusing to change it"
+                    )
+                if plan.get("gitops"):
+                    done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
+                elif plan["action"].endswith(".apply"):
+                    self._check_apply(ref, current, plan)
+                    body = self._manifest(plan, group, version, kind, name, current)
+                    if current is not None:
+                        # Fails if the object changed since it was checked, so a replacement
+                        # Weirkey didn't create is never written.
+                        body["metadata"]["resourceVersion"] = current["metadata"]["resourceVersion"]
+                    done[ref] = self._wait_ready(obj, obj.apply(body), deadline)
+                else:
+                    done[ref] = self._delete(obj, current, deadline)
+            except Exception as exc:
+                what = f"; already changed: {', '.join(done)}" if done else ""
+                if isinstance(exc, ExecutorError):
+                    raise ExecutorError(f"{exc.detail}{what}") from exc
+                if isinstance(exc, ApiException):
+                    raise ExecutorError(
+                        f"Kubernetes refused to change {ref}: {_refusal(exc)}{what}"
+                    ) from exc
+                raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
+        return {"namespace": ns, "resources": done}
+
+    def _check_apply(self, ref: str, current: dict[str, Any] | None, plan: dict[str, Any]) -> None:
+        found = ((current or {}).get("metadata") or {}).get("annotations") or {}
+        # An object someone set to be skipped stays skipped: Weirkey won't undo it.
+        if any(
+            a.get(k) in v for a in (found, plan["annotations"]) for k, v in self.skips_apply.items()
+        ):
+            raise ExecutorError(
+                f"{ref} is annotated so the {self.kind} controller won't apply its "
+                "spec; refusing to report a change that won't happen"
+            )
+
+    def _manifest(
+        self,
+        plan: dict[str, Any],
+        group: str,
+        version: str,
+        kind: str,
+        name: str,
+        current: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        found = ((current or {}).get("metadata") or {}).get("annotations") or {}
+        # A default the admin didn't configure never replaces a value someone set.
+        kept = {k: found[k] for k in plan.get("default_annotations", ()) if k in found}
+        return {
+            "apiVersion": f"{group}/{version}",
+            "kind": kind,
+            "metadata": {
+                "name": name,
+                "namespace": plan["namespace"],
+                "labels": MANAGED_BY,
+                "annotations": {**plan["annotations"], **kept},
+            },
+            "spec": plan["spec"],
+        }
+
+    def _run_gitops(
+        self,
+        plan: dict[str, Any],
+        obj: "_Object",
+        current: dict[str, Any] | None,
+        group: str,
+        version: str,
+        kind: str,
+        deadline: float,
+    ) -> dict[str, Any]:
+        if not (self._git and self._argocd):
+            raise ExecutorError("GitOps changes are not set up here")
+        cfg, ns, name = plan["gitops"], plan["namespace"], obj.name
+        ref = f"{obj.plural}.{group}/{name}"
+        app = cfg["argocd"]
+        path = f"{cfg['path']}/{ns}/{obj.plural}.{group}/{name}.json"
+        apply = plan["action"].endswith(".apply")
+        # Checked before anything is committed: a change Argo CD won't deploy never lands.
+        auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
+        content, digest = None, None
+        # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
+        kept = not apply and current is not None and self._kept(current)
+        if apply:
+            self._check_apply(ref, current, plan)
+            manifest = self._manifest(plan, group, version, kind, name, current)
+            # Marks the live object as applied from this spec, so a stale one isn't taken for it.
+            digest = hashlib.sha256(json.dumps(plan["spec"], sort_keys=True).encode()).hexdigest()
+            manifest["metadata"]["annotations"] = {
+                **(manifest["metadata"]["annotations"] or {}),
+                SPEC_DIGEST: digest,
+            }
+            content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        verb = "apply" if apply else "delete"
+        commit, existed = self._git.change(
+            cfg["repo"],
+            cfg["branch"],
+            path,
+            content,
+            f"weirkey: {verb} {ref} in {ns}\n\nWeirkey request {plan['request_id']}",
+            lambda found: gitops.ours(found, MANAGED_BY),
+        )
+        result: dict[str, Any] = {"commit": commit, "path": path}
+        if not apply and current is None and not existed:
+            return {**result, "deleted": True, "already_gone": True}
+        resource = {"group": group, "kind": kind, "name": name, "namespace": ns}
+        # A refresh makes Argo CD see the commit. An app that syncs itself takes no revision.
+        self._argocd.get(app, refresh=True)
+        synced = False
+        while True:
+            if not synced:
+                revision = None if auto else commit
+                synced = self._argocd.sync(app, resource, revision, not apply, position)
+            found = obj.get()
+            # The digest rules out a stale object; the fields rule out ones Argo CD left as
+            # they were (ignoreDifferences with RespectIgnoreDifferences).
+            if (
+                apply
+                and found is not None
+                and _applied(found, digest)
+                and _within(plan["spec"], found.get("spec"))
+            ):
+                if not _ours(found):
+                    raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
+                return {**result, **self._wait_ready(obj, found, deadline)}
+            if not apply and found is None:
+                done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
+                return {**result, **done}
+            failed = gitops.sync_failure(self._argocd.get(app), commit, resource)
+            if failed:
+                raise ExecutorError(f"Argo CD couldn't sync {ref}: {failed}")
+            if time.monotonic() >= deadline:
+                # The change is committed; Argo CD or the controller is still working on it.
+                return {**result, "ready": False} if apply else {**result, "deleted": False}
+            self._sleep(POLL_SECONDS)
+
+    def _kept(self, current: dict[str, Any]) -> bool:
+        annotations = current["metadata"].get("annotations") or {}
+        missing = sorted(set(self.explicit_annotations) - set(annotations))
+        if missing:
+            name = current["metadata"].get("name", "the object")
+            raise ExecutorError(
+                f"{name} has no {', '.join(missing)} annotation, so Weirkey can't tell whether "
+                f"the {self.kind} controller will delete the cloud resource; set it and ask again"
+            )
+        return any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
+
+    def _discover(
+        self, apis: client.ApisApi, objects: client.CustomObjectsApi, group: str, plural: str
+    ) -> tuple[str, str]:
+        groups: Any = apis.get_api_versions(_request_timeout=TIMEOUT)
+        found = next((g for g in groups.groups if g.name == group), None)
+        if found is None:
+            raise ExecutorError(
+                f"the cluster has no API group {group}; is the controller installed?"
+            )
+        # A type needn't be served at its group's preferred version (CRDs in one group can
+        # each serve different versions), so try that first, then the others.
+        preferred = found.preferred_version.version
+        versions = [preferred] + [v.version for v in found.versions if v.version != preferred]
+        for version in versions:
+            listing: Any = objects.get_api_resources(group, version, _request_timeout=TIMEOUT)
+            res = next((r for r in listing.resources if r.name == plural), None)
+            if res is not None and res.namespaced:
+                return version, str(res.kind)
+        raise ExecutorError(f"{group} has no namespaced resource {plural}")
+
+    def _wait_ready(
+        self, obj: "_Object", applied: dict[str, Any], deadline: float
+    ) -> dict[str, Any]:
+        generation = applied["metadata"]["generation"]
+        result: dict[str, Any] = {"generation": generation, "ready": False}
+        current: dict[str, Any] | None = applied
+        while True:
+            if current is not None:
+                conds = _conditions(current)
+                failed = self.failure(conds)
+                if failed and _current(current, failed, generation):
+                    reason = failed.get("message") or failed.get("reason") or failed["type"]
+                    raise ExecutorError(f"the {self.kind} controller could not apply it: {reason}")
+                ready = [conds[t] for t in self.ready_conditions if t in conds]
+                newer = current["metadata"]["generation"]
+                if newer != generation and not _within(applied.get("spec"), current.get("spec")):
+                    # Something else changed the approved spec; its outcome isn't this request's.
+                    # (Controllers filling in defaults bump the generation but keep it.)
+                    return {**result, "superseded_by_generation": newer}
+                if any(
+                    c.get("status") == "True" and _current(current, c, generation) for c in ready
+                ):
+                    result["ready"] = True
+                    return result
+            if time.monotonic() >= deadline:
+                # The change is in; the controller is still working on it.
+                return result
+            self._sleep(POLL_SECONDS)
+            current = obj.get()
+
+    def _delete(
+        self, obj: "_Object", current: dict[str, Any] | None, deadline: float
+    ) -> dict[str, Any]:
+        if current is None:
+            return {"deleted": True, "already_gone": True}
+        meta = current["metadata"]
+        kept = self._kept(current)
+        # Only the object that was checked is deleted, never a replacement.
+        obj.delete(meta["uid"])
+        # Finalizers keep the object until the controller has deleted the cloud resource.
+        while obj.get() is not None:
+            if time.monotonic() >= deadline:
+                return {"deleted": False}
+            self._sleep(POLL_SECONDS)
+        # With a retain policy the controller lets the object go and leaves the cloud resource.
+        return {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
+
+
+def _ours(obj: dict[str, Any]) -> bool:
+    labels = (obj.get("metadata") or {}).get("labels") or {}
+    return all(labels.get(k) == v for k, v in MANAGED_BY.items())
+
+
+class _Object:
+    def __init__(
+        self,
+        api: client.CustomObjectsApi,
+        group: str,
+        version: str,
+        ns: str,
+        plural: str,
+        name: str,
+    ) -> None:
+        self._api, self._args = api, (group, version, ns, plural, name)
+        self.plural, self.name = plural, name
+
+    def get(self) -> dict[str, Any] | None:
+        try:
+            found = cast(
+                dict[str, Any],
+                self._api.get_namespaced_custom_object(*self._args, _request_timeout=TIMEOUT),
+            )
+        except ApiException as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return found
+
+    def apply(self, body: dict[str, Any]) -> dict[str, Any]:
+        # The client doesn't decode replies to apply patches, so read the JSON itself.
+        resp: Any = self._api.patch_namespaced_custom_object(
+            *self._args,
+            body,
+            field_manager=FIELD_MANAGER,
+            _content_type=APPLY,
+            _preload_content=False,
+            _request_timeout=TIMEOUT,
+        )
+        applied: dict[str, Any] = json.loads(resp.data)
+        return applied
+
+    def delete(self, uid: str) -> None:
+        options = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid))
+        try:
+            self._api.delete_namespaced_custom_object(
+                *self._args, body=options, _request_timeout=TIMEOUT
+            )
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+
+
+class AckExecutor(ControllerExecutor):
+    """AWS Controllers for Kubernetes: systems of kind `ack`, actions `aws.apply`/`aws.delete`."""
+
+    kind = "ack"
+    prefix = "aws"
+    group_suffix = ".services.k8s.aws"
+    example = "buckets.s3.services.k8s.aws/logs"
+    # Older ACK runtimes report only ACK.ResourceSynced; newer ones add Ready, which means the same.
+    ready_conditions = ("Ready", "ACK.ResourceSynced")
+    keeps_on_delete = {"services.k8s.aws/deletion-policy": {"retain"}}
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        terminal = conditions.get("ACK.Terminal")
+        return terminal if terminal and terminal.get("status") == "True" else None
+
+
+class AsoExecutor(ControllerExecutor):
+    """Azure Service Operator v2: systems of kind `aso`, actions `azure.apply`/`azure.delete`."""
+
+    kind = "aso"
+    prefix = "azure"
+    group_suffix = ".azure.com"
+    example = "resourcegroups.resources.azure.com/payments"
+    keeps_on_delete = {"serviceoperator.azure.com/reconcile-policy": {"detach-on-delete", "skip"}}
+    skips_apply = {"serviceoperator.azure.com/reconcile-policy": {"skip"}}
+    # ASO can be configured to keep Azure resources by default; never rely on that setting.
+    explicit_annotations = {"serviceoperator.azure.com/reconcile-policy": "manage"}
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
+        ready = conditions.get("Ready")
+        if ready and ready.get("status") == "False" and ready.get("severity") == "Error":
+            return ready
+        return None
+
+
+KCC_PROJECT = "cnrm.cloud.google.com/project-id"
+KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
+KCC_SCOPE_FIELDS = ("projectRef", "folderRef", "organizationRef")
+
+
+class KccExecutor(ControllerExecutor):
+    """Google Cloud Config Connector: systems of kind `kcc`, actions `gcp.apply`/`gcp.delete`."""
+
+    kind = "kcc"
+    prefix = "gcp"
+    group_suffix = ".cnrm.cloud.google.com"
+    example = "storagebuckets.storage.cnrm.cloud.google.com/logs"
+    keeps_on_delete = {"cnrm.cloud.google.com/deletion-policy": {"abandon"}}
+    # Config Connector retries most failures (UpdateFailed, DependencyNotReady); these need a
+    # different spec or another resource to give way first.
+    terminal_reasons = frozenset({"ManagementConflict", "DependencyInvalid"})
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """Each system covers exactly one Google project, which only its admin picks. Config
+        Connector adopts an existing resource with the same name, so that project should hold
+        nothing but what Weirkey creates."""
+        plan = super().plan(grant)
+        annotations = plan["annotations"]
+        project = annotations.get(KCC_PROJECT)
+        if not project:
+            raise InvalidInputError(
+                f'{grant.system_name} names no Google project; set config.annotations["'
+                f'{KCC_PROJECT}"] to a project used only by Weirkey'
+            )
+        other = [a for a in KCC_OTHER_SCOPES if a in annotations]
+        if other:
+            raise InvalidInputError(
+                f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
+            )
+        spec = plan.get("spec") or {}
+        # Some resources take their project only from projectRef, so this project's is allowed.
+        own = [{"external": project}, {"external": f"projects/{project}"}]
+        named = [
+            f for f in KCC_SCOPE_FIELDS if f in spec and not (f == "projectRef" and spec[f] in own)
+        ]
+        if named:
+            raise InvalidInputError(
+                f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
+                f"only in project {project}"
+            )
+        return plan
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        ready = conditions.get("Ready")
+        if (
+            ready
+            and ready.get("status") == "False"
+            and ready.get("reason") in self.terminal_reasons
+        ):
+            return ready
+        return None

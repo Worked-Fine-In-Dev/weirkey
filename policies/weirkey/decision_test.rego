@@ -97,3 +97,34 @@ test_terraform_destroy_needs_approval if {
 	d := weirkey.decision with input as req("terraform.destroy", "staging", "human")
 	"deletes need human approval" in d.reasons
 }
+
+test_cloud_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.apply", "staging", "human")
+	d.outcome == "require_approval"
+	"unlisted write actions need human approval" in d.reasons
+}
+
+test_cloud_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_azure_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_azure_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_gcp_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("gcp.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_gcp_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("gcp.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}

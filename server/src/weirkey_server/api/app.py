@@ -11,9 +11,11 @@ from weirkey_server import __version__
 from weirkey_server.api.routes import actors, evidence, requests, slack, systems, terraform
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
+from weirkey_server.controllers import AckExecutor, AsoExecutor, KccExecutor
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import Executor, sweep
+from weirkey_server.gitops import ArgoCd, GitRepo
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.k8s import KubernetesExecutor
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
@@ -140,9 +142,20 @@ def default_executors(
         harness,
         Flux(settings.kubeconfig),
     ]
+    git_token, argocd_token = settings.gitops_token, settings.argocd_token
+    git = GitRepo(
+        git_token.get_secret_value() if git_token else None,
+        settings.gitops_username,
+        settings.gitops_author_name,
+        settings.gitops_author_email,
+    )
+    argocd = ArgoCd(settings.argocd_url, argocd_token.get_secret_value() if argocd_token else None)
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
         "terraform": TerraformExecutor({r.name: r for r in runners}),
+        "ack": AckExecutor(settings.kubeconfig, git=git, argocd=argocd),
+        "aso": AsoExecutor(settings.kubeconfig, git=git, argocd=argocd),
+        "kcc": KccExecutor(settings.kubeconfig, git=git, argocd=argocd),
     }
 
 
