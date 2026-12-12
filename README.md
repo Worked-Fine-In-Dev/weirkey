@@ -507,6 +507,30 @@ a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` onl
 job, and let only administrators configure the job or replay its builds: either lets someone
 run their own script with the credentials.
 
+### Bitbucket Pipelines
+
+```json
+{"runner": "bitbucket-pipelines", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is `workspace/repo_slug` and `workspace` the directory of the configuration. Set
+`WEIRKEY_BITBUCKET_TOKEN` to a repository, project or workspace access token with the
+`pipeline:write` scope, and `WEIRKEY_RUNNER_TOKEN`. For an Atlassian API token instead, also set
+`WEIRKEY_BITBUCKET_USER` to its account's email.
+
+Weirkey runs the custom pipeline `weirkey` on `ref` with the variables `WEIRKEY_RUN_ID` and
+`WEIRKEY_WORKSPACE`. Its step runs `terraform init`, then `weirkey terraform run`, which works as
+on GitHub Actions. Start from
+[`examples/bitbucket-pipelines/bitbucket-pipelines.yml`](examples/bitbucket-pipelines/bitbucket-pipelines.yml),
+set `WEIRKEY_API_URL` in it and commit `weirkey-requirements.txt` as for GitLab CI. Keep
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials as secured variables of the step's `weirkey` deployment environment, never as
+repository or workspace variables, which every pipeline gets. On Bitbucket Premium, allow
+deployments to that environment only from `ref` and only by admins, and give Weirkey's token
+admin rights; otherwise anyone who can push to `ref` or run its pipelines can use them, so keep
+the configuration in a repository used only by Weirkey. Bitbucket pauses a second deployment
+to an environment until someone resumes it, so Weirkey runs one request per repository at a time
+and refuses others until it finishes.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -843,6 +867,9 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_JENKINS_URL`             | unset (Jenkins runs refused) |
 | `WEIRKEY_JENKINS_USER`            | unset                    |
 | `WEIRKEY_JENKINS_TOKEN`           | unset                    |
+| `WEIRKEY_BITBUCKET_TOKEN`         | unset (Bitbucket Pipelines runs refused) |
+| `WEIRKEY_BITBUCKET_USER`          | unset (access token)     |
+| `WEIRKEY_BITBUCKET_API_URL`       | `https://api.bitbucket.org/2.0` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

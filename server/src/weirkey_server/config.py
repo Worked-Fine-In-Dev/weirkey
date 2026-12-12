@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     jenkins_url: str | None = None
     jenkins_user: str | None = None
     jenkins_token: SecretStr | None = None
+    bitbucket_token: SecretStr | None = None
+    bitbucket_user: str | None = None
+    bitbucket_api_url: str = "https://api.bitbucket.org/2.0"
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"

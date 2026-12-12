@@ -37,6 +37,9 @@ secrets:
   # The API token of the Jenkins user in WEIRKEY_JENKINS_USER (set in config), which may build and
   # cancel the configured jobs.
   WEIRKEY_JENKINS_TOKEN: ""
+  # A Bitbucket access token with pipeline:write that may run the configured repositories'
+  # pipelines (or an Atlassian API token, with WEIRKEY_BITBUCKET_USER set in config).
+  WEIRKEY_BITBUCKET_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

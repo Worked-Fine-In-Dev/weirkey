@@ -25,6 +25,7 @@ from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
+from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.hcp import HcpTerraform
@@ -92,7 +93,23 @@ def default_executors(
         jenkins_token.get_secret_value() if jenkins_token else None,
         runs,
     )
-    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab, azure_devops, jenkins]
+    bb_token = settings.bitbucket_token
+    bitbucket = BitbucketPipelines(
+        bb_token.get_secret_value() if bb_token else None,
+        settings.bitbucket_user,
+        settings.bitbucket_api_url,
+        runs,
+    )
+    runners: list[Runner] = [
+        hcp,
+        spacelift,
+        atlantis,
+        github,
+        gitlab,
+        azure_devops,
+        jenkins,
+        bitbucket,
+    ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,
