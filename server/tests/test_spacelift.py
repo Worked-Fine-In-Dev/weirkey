@@ -394,6 +394,20 @@ def test_failed_cancel_check_discards_the_run() -> None:
     assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
 
 
+def test_window_ending_during_cancel_check_discards_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def slow_check() -> bool:
+        later = utcnow() + timedelta(hours=1)
+        monkeypatch.setattr(spacelift, "utcnow", lambda: later)
+        return False
+
+    fake = FakeSpacelift()
+    with pytest.raises(ExecutorError, match="window ended before Weirkey finished"):
+        run(fake, dataclasses.replace(grant(), cancelled=slow_check))
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
 def test_refused_replan_discards_the_full_plan() -> None:
     fake = FakeSpacelift(replan_refused=True)
     with pytest.raises(ExecutorError, match="needs Business"):
