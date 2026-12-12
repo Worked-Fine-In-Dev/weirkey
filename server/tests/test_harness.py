@@ -256,6 +256,14 @@ def test_config_is_checked(change: dict[str, Any]) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALLS = [
+    '"$tmp/uv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps'
+    " \\ -r weirkey-uv-requirements.txt",
+    '"$tmp/uv/bin/uv" pip install -q --python "$tmp/venv/bin/python" --require-hashes'
+    " \\ --only-binary :all: --no-deps -r weirkey-requirements.txt",
+]
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/harness/pipeline.yaml").read_text())["pipeline"]
@@ -276,7 +284,12 @@ def test_the_example_pipeline() -> None:
     script = step["spec"]["command"]
     # Harness resolves expressions in the script's text; inputs must arrive as variables.
     assert "<+" not in script
-    assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"
+    # Fresh venvs in the step's own temporary directory, with only the hashed wheels.
+    assert 'python3 -m venv "$tmp/uv"' in script and 'tmp="$(mktemp -d)"' in script
+    flat = " ".join(script.split())
+    for install in HASHED_INSTALLS:
+        assert install in flat, "install hashed pins"
+    assert "weirkey==" not in script and "uv==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r'WEIRKEY_API_URL=https://\S+ "\$tmp/venv/bin/weirkey" terraform run', last)
     assert """trap 'rm -rf "$tmp"' EXIT""" in script

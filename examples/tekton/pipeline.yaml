@@ -58,9 +58,11 @@ spec:
               export BRANCH_NAME="$REVISION"
               export GIT_COMMIT="$(git -C "$tmp/src" rev-parse HEAD)"
               export PLANFILE="$tmp/weirkey.tfplan"
-              # This step gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
-              # Replace RELEASE_VERSION with a release that has `weirkey terraform run` before use.
-              python3 -m venv "$tmp/venv" && "$tmp/venv/bin/pip" install -q "weirkey==RELEASE_VERSION"
+              # This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed wheels in the
+              # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+              python3 -m venv "$tmp/venv"
+              "$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps \
+                -r "$tmp/src/weirkey-requirements.txt"
               cd "$tmp/src/$WEIRKEY_WORKSPACE"
               terraform init -input=false
               WEIRKEY_API_URL=https://weirkey.example.com "$tmp/venv/bin/weirkey" terraform run
