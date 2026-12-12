@@ -109,12 +109,41 @@ weirkey ask "scale checkout" --system $SYS --action kubernetes.scale \
 weirkey scope $REQ --system $SYS --action kubernetes.rollout_restart --resource deployment/payments
 weirkey list --status pending_approval
 weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
+weirkey gate "deploy web" --system $SYS --action kubernetes.rollout_restart \
+  --resource deployment/web --timeout 1800   # for CI: wait, exit 0 only if approved
 weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
 weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
 weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
 weirkey token rotate                     # replace your tokens with one only you know
 ```
+
+## GitHub Action
+
+`actions/gate` makes a workflow ask Weirkey before it changes anything. The step submits a
+request, waits for policy or a human to decide, and passes only if the request is approved. A
+denial fails the step. If nobody decides within `timeout` seconds, or the job is cancelled, the
+request is cancelled too, so a late approval can't grant access to a pipeline that has stopped.
+
+```yaml
+- uses: Worked-Fine-In-Dev/weirkey/actions/gate@v0.1.0   # pin a commit SHA in production
+  with:
+    api-url: https://weirkey.example.com
+    token: ${{ secrets.WEIRKEY_TOKEN }}
+    request: Deploy web ${{ github.sha }} to production
+    system: ${{ vars.WEIRKEY_PROD_SYSTEM }}
+    action: kubernetes.rollout_restart
+    resources: |
+      deployment/web
+    timeout: "1800"          # default 3600
+    # execute: "true"        # have Weirkey make the change; pass once it has
+```
+
+Leave out `system`, `action` and `resources` to let Weirkey propose the scope from `request`. The
+default justification links to the workflow run. Outputs are `request-id` and `status`, and the
+decision goes in the job summary. Any other CI system can run the same check with the CLI:
+`weirkey gate "deploy web" --system $SYS --action ... --resource ... --timeout 1800`, which
+exits 0 only when the request is approved.
 
 ## Slack
 
@@ -401,8 +430,9 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
 6. Python SDK, MCP server, Helm chart and release pipeline — *done*
-7. Terraform executor
-8. CI/CD gate, then Backstage plugin and thin web UI
+7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
+8. Terraform executor
+9. Backstage plugin and thin web UI
 
 ## License
 

@@ -102,6 +102,82 @@ jobs:
           for _ in $(seq 30); do curl -sf http://127.0.0.1:8181/health && break; sleep 1; done
           WEIRKEY_TEST_OPA_URL=http://127.0.0.1:8181 uv run pytest -q server/tests/test_policy.py
 
+  gate-action:
+    runs-on: ubuntu-latest
+    env:
+      WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ci-bootstrap-token-0123456789abcdef0123456789abcdef
+      WEIRKEY_EVIDENCE_KEY: ci-evidence-key-0123456789abcdef0123456789abcdef
+      WEIRKEY_DATABASE_URL: sqlite:////tmp/gate.db
+      WEIRKEY_OPA_URL: http://127.0.0.1:8181
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+        with:
+          version: 1.23.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - name: Start OPA and Weirkey
+        id: setup
+        run: |
+          opa run --server --addr=127.0.0.1:8181 policies &
+          uv run alembic -c server/alembic.ini upgrade head
+          uv run uvicorn weirkey_server.main:app --port 8000 &
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+          admin=(-sf -H "Authorization: Bearer $WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" -H "Content-Type: application/json")
+          for env in staging production; do
+            id=$(curl "${admin[@]}" -X POST http://127.0.0.1:8000/v1/systems \
+              -d "{\"name\":\"$env-cluster\",\"kind\":\"kubernetes\",\"environment\":\"$env\"}" | jq -r .id)
+            echo "$env=$id" >>"$GITHUB_OUTPUT"
+          done
+          token=$(curl "${admin[@]}" -X POST http://127.0.0.1:8000/v1/actors -d '{"kind":"human","name":"ci"}' | jq -r .token)
+          echo "::add-mask::$token"
+          echo "token=$token" >>"$GITHUB_OUTPUT"
+      - name: Allowed by policy
+        id: allowed
+        uses: $/actions/gate
+        with:
+          api-url: http://127.0.0.1:8000
+          token: ${{ steps.setup.outputs.token }}
+          request: Restart the web pods in staging
+          system: ${{ steps.setup.outputs.staging }}
+          action: kubernetes.rollout_restart
+          resources: deployment/web
+      - name: Denied by policy
+        id: denied
+        continue-on-error: true
+        uses: $/actions/gate
+        with:
+          api-url: http://127.0.0.1:8000
+          token: ${{ steps.setup.outputs.token }}
+          request: Restart everything in staging
+          system: ${{ steps.setup.outputs.staging }}
+          action: kubernetes.rollout_restart
+          resources: |
+            deployment/web
+            deployment/*
+      - name: Nobody approves in time
+        id: undecided
+        continue-on-error: true
+        uses: $/actions/gate
+        with:
+          api-url: http://127.0.0.1:8000
+          token: ${{ steps.setup.outputs.token }}
+          request: Restart the web pods in production
+          system: ${{ steps.setup.outputs.production }}
+          action: kubernetes.rollout_restart
+          resources: deployment/web
+          timeout: "3"
+      - name: Each step ended as expected
+        env:
+          ALLOWED: ${{ steps.allowed.outputs.status }}
+          DENIED: ${{ steps.denied.outcome }}/${{ steps.denied.outputs.status }}
+          UNDECIDED: ${{ steps.undecided.outcome }}/${{ steps.undecided.outputs.status }}
+        run: |
+          echo "allowed=$ALLOWED denied=$DENIED undecided=$UNDECIDED"
+          [[ $ALLOWED == approved && $DENIED == failure/denied && $UNDECIDED == failure/cancelled ]]
+
   kubernetes:
     name: kubernetes (${{ matrix.k8s }})
     runs-on: ubuntu-latest

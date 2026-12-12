@@ -330,3 +330,124 @@ def test_actor_update_revoke_and_rotate(run: Run, people: dict[str, Any]) -> Non
 
 def test_cannot_link_an_identity_twice(run: Run, people: dict[str, Any]) -> None:
     run("actors", "update", people["dev"]["id"], "--external-id", "slack:ULEAD", ok=False)
+
+
+class FixedPolicy:
+    def __init__(self, outcome: str) -> None:
+        self.outcome = outcome
+
+    def evaluate(self, policy_input: dict[str, Any]) -> Any:
+        from weirkey_server.models import DecisionOutcome
+        from weirkey_server.policy import PolicyResult
+
+        return PolicyResult(DecisionOutcome(self.outcome), ["fixed"], "test.fixed", "1")
+
+
+def _gate_args(system_id: str, *extra: str) -> list[str]:
+    return [
+        "gate", "deploy web", "--system", system_id, "--action", "github.deploy",
+        "--resource", "repo/web", "--json", *extra,
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status", "ok"), [("allow", "approved", True), ("deny", "denied", False)]
+)
+def test_gate_passes_only_when_approved(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    outcome: str,
+    status: str,
+    ok: bool,  # type: ignore[no-untyped-def]
+) -> None:
+    app.state.policy = FixedPolicy(outcome)
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(*_gate_args(system["id"]), token=people["dev"]["token"], ok=ok)
+    assert _json(result)["status"] == status
+
+
+def test_gate_waits_for_a_human(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    lead = TestClient(app, headers={"Authorization": f"Bearer {people['lead']['token']}"})
+
+    def approve_while_waiting(seconds: float) -> None:
+        (pending,) = lead.get("/v1/requests", params={"status": "pending_approval"}).json()
+        lead.post(f"/v1/requests/{pending['id']}/approvals", json={"verdict": "approve"})
+
+    monkeypatch.setattr("weirkey.client.time.sleep", approve_while_waiting)
+    (system,) = _json(run("systems", "list", "--json"))
+    req = _json(run(*_gate_args(system["id"]), token=people["dev"]["token"]))
+    assert req["status"] == "approved" and req["approvals"][0]["verdict"] == "approve"
+
+
+def test_gate_cancels_on_timeout(run: Run, people: dict[str, Any]) -> None:
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(
+        *_gate_args(system["id"], "--timeout", "0"), token=people["dev"]["token"], ok=False
+    )
+    assert "no decision within 0 s" in result.stderr
+    assert _json(result)["status"] == "cancelled"
+
+
+def test_gate_cancels_when_interrupted(
+    run: Run, people: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("weirkey.client.time.sleep", interrupt)
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(*_gate_args(system["id"]), token=people["dev"]["token"], ok=False)
+    assert result.exit_code == 130 and "interrupted; cancelled request" in result.stderr
+    (req,) = _json(run("list", "--json"))
+    assert req["status"] == "cancelled"
+
+
+def test_gate_cancels_an_unscoped_request(run: Run, people: dict[str, Any]) -> None:
+    result = run("gate", "something unclear", token=people["dev"]["token"], ok=False)
+    assert "could not scope request" in result.stderr
+    (req,) = _json(run("list", "--json"))
+    assert req["status"] == "cancelled"
+
+
+def test_gate_execute_passes_once_the_change_is_made(run: Run, people: dict[str, Any], app) -> None:  # type: ignore[no-untyped-def]
+    from tests.test_execution import FakeExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    (system,) = _json(run("systems", "list", "--json"))
+    req = _json(
+        run(
+            "gate", "scale payments", "--system", system["id"], "--action", "kubernetes.scale",
+            "--resource", "deployment/payments", "--param", "replicas=3", "--execute", "--json",
+            token=people["dev"]["token"],
+        )
+    )  # fmt: skip
+    assert req["status"] == "completed"
+
+
+def test_gate_cancels_when_interrupted_while_submitting(
+    run: Run, people: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import signal
+
+    from weirkey.client import Client
+
+    submit = Client.request
+
+    def cancel_job_mid_submit(self: Client, *args: Any, **kwargs: Any) -> Any:
+        os.kill(os.getpid(), signal.SIGTERM)
+        return submit(self, *args, **kwargs)
+
+    monkeypatch.setattr(Client, "request", cancel_job_mid_submit)
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(*_gate_args(system["id"]), token=people["dev"]["token"], ok=False)
+    assert result.exit_code == 130 and "interrupted; cancelled request" in result.stderr
+    (req,) = _json(run("list", "--json"))
+    assert req["status"] == "cancelled"

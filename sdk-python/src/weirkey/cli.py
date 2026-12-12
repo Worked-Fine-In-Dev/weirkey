@@ -2,8 +2,10 @@
 
 import json
 import os
+import signal
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -121,6 +123,23 @@ def whoami(as_json: JsonOpt = False) -> None:
         typer.echo(f"{me['name']} ({me['kind']}{roles})  {me['id']}")
 
 
+def _explicit_scope(
+    system: str | None,
+    action: str | None,
+    resource: list[str] | None,
+    duration: int | None,
+    param: list[str] | None,
+) -> dict[str, Any] | None:
+    if action is None:
+        if resource or param or duration is not None:
+            _fail("--resource, --duration and --param need --action")
+        return None
+    if system is None or not resource:
+        _fail("--action needs --system and at least one --resource")
+    seconds = 3600 if duration is None else duration
+    return _scope(action, resource, seconds, param or [])
+
+
 @app.command()
 def ask(
     text: Annotated[str, typer.Argument(help="What you need, in plain language.")],
@@ -133,19 +152,109 @@ def ask(
     as_json: JsonOpt = False,
 ) -> None:
     """Submit a request. Without --action, Weirkey proposes the scope from the text."""
-    explicit = None
-    if action is None:
-        if resource or param or duration is not None:
-            _fail("--resource, --duration and --param need --action")
-    else:
-        if system is None or not resource:
-            _fail("--action needs --system and at least one --resource")
-        seconds = 3600 if duration is None else duration
-        explicit = _scope(action, resource, seconds, param or [])
+    explicit = _explicit_scope(system, action, resource, duration, param)
     req = _api(
         lambda c: c.request(text, system=system, scope=explicit, justification=justification)
     )
     _show(req, as_json)
+
+
+def _raise_interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+@contextmanager
+def _interrupt_on_sigterm() -> Iterator[None]:
+    """CI runners stop a cancelled job with SIGTERM; treat it like Ctrl-C so cleanup runs."""
+    previous = signal.signal(signal.SIGTERM, _raise_interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
+def _signals_held() -> Iterator[list[int]]:
+    """Hold Ctrl-C and SIGTERM until the block ends, so a request is never created unseen."""
+    caught: list[int] = []
+
+    def hold(signum: int, frame: object) -> None:
+        caught.append(signum)
+
+    previous = {s: signal.signal(s, hold) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield caught
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
+def _cancel_interrupted(client: Client, request_id: str) -> NoReturn:
+    client.cancel(request_id)
+    typer.echo(f"error: interrupted; cancelled request {request_id}", err=True)
+    raise typer.Exit(130)
+
+
+def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict[str, Any]:
+    if req["status"] == "submitted":
+        client.cancel(req["id"])
+        _fail(
+            f"Weirkey could not scope request {req['id']}, so it was cancelled; "
+            "give --system, --action and --resource"
+        )
+    try:
+        with _interrupt_on_sigterm():
+            return client.wait(req["id"], timeout=timeout, current=req)
+    # Nobody is waiting any more, so a late approval must not grant access.
+    except KeyboardInterrupt:
+        _cancel_interrupted(client, req["id"])
+    except TimeoutError:
+        cancelled = client.cancel(req["id"])
+        typer.echo(
+            f"error: no decision within {timeout:g} s; cancelled request {req['id']}", err=True
+        )
+        return cancelled
+
+
+@app.command()
+def gate(
+    text: Annotated[str, typer.Argument(help="What the pipeline is about to do.")],
+    system: Annotated[str | None, typer.Option(help="Target system id.")] = None,
+    justification: Annotated[str | None, typer.Option(help="Why, e.g. a link to the run.")] = None,
+    action: ActionOpt = None,
+    resource: ResourceOpt = None,
+    duration: Annotated[int | None, typer.Option(help="Seconds [default: 3600].")] = None,
+    param: ParamOpt = None,
+    timeout: Annotated[
+        float, typer.Option(min=0, help="Seconds to wait for a decision before cancelling.")
+    ] = 3600,
+    execute: Annotated[
+        bool, typer.Option("--execute", help="Have Weirkey make the approved change too.")
+    ] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Submit a request and wait; exit 0 only if it is approved (or done, with --execute).
+
+    For CI pipelines. A request still undecided after --timeout, or when the job is cancelled,
+    is cancelled too.
+    """
+    explicit = _explicit_scope(system, action, resource, duration, param)
+    try:
+        with make_client() as client:
+            with _signals_held() as caught:
+                req = client.request(
+                    text, system=system, scope=explicit, justification=justification
+                )
+            if caught:
+                _cancel_interrupted(client, req["id"])
+            req = _await_decision(client, req, timeout)
+            if execute and req["status"] == "approved":
+                req = client.execute(req["id"])
+    except WeirkeyError as exc:
+        _fail(str(exc))
+    _show(req, as_json)
+    if req["status"] != ("completed" if execute else "approved"):
+        raise typer.Exit(1)
 
 
 @app.command()
