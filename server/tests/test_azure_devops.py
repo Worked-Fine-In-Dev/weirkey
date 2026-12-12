@@ -257,7 +257,9 @@ def test_an_entra_token_is_a_bearer_token() -> None:
     assert AzureDevOps(jwt, URL, None)._headers() == {"Authorization": f"Bearer {jwt}"}
 
 
-HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+HASHED_INSTALL = (
+    "/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt"
+)
 
 
 def test_the_example_pipeline() -> None:
@@ -269,6 +271,7 @@ def test_the_example_pipeline() -> None:
     (step,) = [s for s in doc["jobs"][0]["steps"] if "script" in s]
     lines = [line.strip() for line in step["script"].splitlines()]
     assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert any("-m venv --clear " in line for line in lines), "fresh venv"
     assert "weirkey==" not in step["script"]
     assert "${{" not in step["script"] and "$(" not in step["script"].replace(
         "$(lsb_release -cs)", ""
