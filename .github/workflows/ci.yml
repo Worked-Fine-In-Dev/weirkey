@@ -37,9 +37,14 @@ jobs:
     strategy:
       matrix:
         db: [sqlite, postgres]
+        python: ["3.15"]
+        include:
+          # Oldest Python the published packages support.
+          - db: sqlite
+            python: "3.12"
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_USER: weirkey
           POSTGRES_PASSWORD: weirkey
@@ -55,6 +60,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
       - run: uv sync --frozen
       - name: Migrations apply and match models
         if: matrix.db == 'postgres'
@@ -115,7 +122,7 @@ jobs:
           persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.22.2
+          version: v4.3.3
       - run: helm lint --strict charts/weirkey
       - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:

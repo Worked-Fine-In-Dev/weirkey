@@ -1,4 +1,4 @@
-FROM python:3.12-alpine AS build
+FROM python:3.15-alpine AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
 
@@ -19,7 +19,7 @@ COPY server/alembic.ini server/
 RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
 
 # Runtime image: no uv or pip, OS packages patched at build time.
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 RUN apk upgrade --no-cache \
     && python -m pip uninstall -y pip \

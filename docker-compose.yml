@@ -1,12 +1,12 @@
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: weirkey
       POSTGRES_PASSWORD: weirkey
       POSTGRES_DB: weirkey
     volumes:
-      - pgdata18:/var/lib/postgresql
+      - pgdata19:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U weirkey"]
       interval: 2s
@@ -37,4 +37,4 @@ services:
         condition: service_started
 
 volumes:
-  pgdata18:
+  pgdata19:

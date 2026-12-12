@@ -218,7 +218,7 @@ Test policies with `opa test policies`.
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12.
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer (development uses 3.15).
 
 ```bash
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
@@ -240,9 +240,9 @@ Or with Postgres via Docker Compose, using the same two variables:
 docker compose up --build
 ```
 
-The Postgres data lives in the `pgdata18` volume. Stacks created before Postgres 18 used `pgdata`,
-which this release leaves untouched; to keep that data, dump it with the old image and restore it
-into the new one.
+The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
+`pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the
+old image and restore it into the new one.
 
 API docs: http://localhost:8000/docs
 
