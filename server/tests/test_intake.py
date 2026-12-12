@@ -79,6 +79,20 @@ def test_rules_propose_scope(
             "tofu destroy terraform_data.scratch in staging",
             ("sys-infra", "terraform.destroy", ["terraform_data.scratch"], 3600, {}),
         ),
+        (
+            "Terraform apply aws_instance.web in staging Workspace EU_west.",
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "EU_west"}),
+        ),
+        (
+            "terraform destroy aws_instance.web[2] and aws_instance.db in staging.",
+            (
+                "sys-infra",
+                "terraform.destroy",
+                ["aws_instance.web[2]", "aws_instance.db"],
+                3600,
+                {},
+            ),
+        ),
     ],
 )
 def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> None:
@@ -95,6 +109,10 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform apply everything in staging",
         "terraform plan and apply aws_instance.web in staging",
         "terraform fix aws_instance.web in staging",
+        # An instance key the rules can't read must not widen to the whole resource.
+        "terraform destroy aws_instance.web[x] in staging",
+        'terraform destroy aws_instance.web["a]"] in staging',
+        "terraform destroy aws_instance.web.extra in staging",
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:

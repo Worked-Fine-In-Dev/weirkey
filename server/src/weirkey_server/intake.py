@@ -75,8 +75,13 @@ _TF_VERBS = {
 _TF_ADDRESS = re.compile(
     r'(?<![\w.\-"\[])((?:module\.[A-Za-z_][\w-]*(?:\[(?:\d+|"[^"\]]*")\])?\.)*'
     r'[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:\[(?:\d+|"[^"\]]*")\])?)'
+    # An address followed by more address characters (an unsupported instance key) is not
+    # taken in part: aws_instance.web[x] must not become aws_instance.web.
+    r"(?![\w\[-]|\.\w)"
 )
-_WORKSPACE = re.compile(_START + r"workspace\s+" + _NAME)
+# Workspace names are case-sensitive and may contain underscores, so read them from the
+# original text.
+_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([A-Za-z0-9_-]{1,90})(?![\w/-]|\.\w)")
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
@@ -149,8 +154,8 @@ class RuleBasedProposer:
     def _terraform(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
         addresses = list(dict.fromkeys(_TF_ADDRESS.findall(text)))
-        workspace = _WORKSPACE.search(t)
-        prose = _WORKSPACE.sub(" ", _TF_ADDRESS.sub(" ", text).lower())
+        workspace = _TF_WORKSPACE.search(text)
+        prose = _TF_WORKSPACE.sub(" ", _TF_ADDRESS.sub(" ", text)).lower()
         system = self._pick_system(prose, [s for s in systems if s.kind == "terraform"])
         if system is None:
             return NoProposal("could not tell which Terraform system is meant", self.model)
