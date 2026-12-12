@@ -11,6 +11,10 @@ env:
     WEIRKEY_RUNNER_TOKEN: weirkey/runner-token
 
 phases:
+  install:
+    runtime-versions:
+      # The image's default Python is older than the 3.12 Weirkey needs.
+      python: 3.12
   build:
     commands:
       - |
