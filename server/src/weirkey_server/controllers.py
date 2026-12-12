@@ -468,7 +468,9 @@ def _arm_within(arm_id: Any, scope: str) -> bool:
 
 KCC_PROJECT = "cnrm.cloud.google.com/project-id"
 KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
-KCC_SCOPE_FIELDS = ("projectRef", "folderRef", "organizationRef")
+KCC_SCOPE_FIELDS = ("folderRef", "organizationRef")
+KCC_SCOPE_KINDS = ("Folder", "Organization")
+KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/]*)")
 
 
 class KccExecutor(ControllerExecutor):
@@ -501,15 +503,17 @@ class KccExecutor(ControllerExecutor):
                 f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
             )
         spec = plan.get("spec") or {}
-        # Some resources take their project only from projectRef, so this project's is allowed.
-        own = [{"external": project}, {"external": f"projects/{project}"}]
-        named = [
-            f for f in KCC_SCOPE_FIELDS if f in spec and not (f == "projectRef" and spec[f] in own)
-        ]
+        named = _kcc_escapes(spec, "", project, plan["namespace"], ref=None)
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
                 f"only in project {project}"
+            )
+        if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
+            # Names the cloud resource apart from the object, so a create could adopt any of them.
+            raise InvalidInputError(
+                f"spec can't set resourceID on {grant.system_name}: the cloud name is the "
+                "object's name, so approvers see it; set config.allow_resource_id to allow it"
             )
         return plan
 
@@ -522,3 +526,48 @@ class KccExecutor(ControllerExecutor):
         ):
             return ready
         return None
+
+
+def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -> list[str]:
+    """Where a spec points outside the system's project, namespace or into a folder or org.
+
+    `ref` is the field holding `node` when that is a reference (`resourceRef`, `networkRefs`).
+    """
+    found: list[str] = []
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _kcc_escapes(v, f"{path}[{i}]", project, ns, ref)
+        return found
+    if not isinstance(node, dict):
+        return found
+    is_ref = ref is not None or isinstance(node.get("external"), str)
+    if is_ref and _kcc_ref_escapes(node, ref or "", project, ns):
+        return [path or "spec"]
+    for k, v in node.items():
+        here = f"{path}.{k}" if path else k
+        if k in KCC_SCOPE_FIELDS:
+            found.append(here)
+        else:
+            found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
+    return found
+
+
+def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> bool:
+    if ref.get("namespace", ns) != ns or ref.get("kind") in KCC_SCOPE_KINDS:
+        return True
+    names_project = field == "projectRef" or ref.get("kind") == "Project"
+    external = ref.get("external")
+    if external is None:
+        # A Project object in the namespace could stand for any project.
+        return names_project
+    if not isinstance(external, str):
+        return True
+    scopes = KCC_SCOPE_SEGMENT.findall(external)
+    if any(kind != "projects" or name != project for kind, name in scopes):
+        return True
+    if names_project:
+        # Some resources take their project only from projectRef, so this project's is allowed.
+        return external not in (project, f"projects/{project}")
+    # IAM grants on a resource named only by its global name (a bucket, say) could reach any
+    # project, so they must name an object in the namespace, created in this project.
+    return field == "resourceRef" and not scopes

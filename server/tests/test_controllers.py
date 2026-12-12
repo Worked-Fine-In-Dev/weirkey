@@ -884,6 +884,102 @@ def test_kcc_plan_allows_the_systems_own_project_ref(ref: str) -> None:
     assert KccExecutor(api_client=no_cluster).plan(g)["spec"] == spec
 
 
+IAM_MEMBERS = "iampolicymembers.iam.cnrm.cloud.google.com"
+
+
+def kcc_plan(spec: dict[str, Any], **config: Any) -> dict[str, Any]:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{IAM_MEMBERS}/grant"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, "kinds": [GCS, IAM_MEMBERS], **config},
+    )
+    return KccExecutor(api_client=no_cluster).plan(g)
+
+
+MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        ({"resourceRef": {"kind": "Project", "external": "acme-prod"}}, "can't set resourceRef:"),
+        (
+            {"resourceRef": {"kind": "Project", "external": "projects/acme-prod"}},
+            "can't set resourceRef:",
+        ),
+        ({"resourceRef": {"kind": "Project", "name": "acme-weirkey"}}, "can't set resourceRef:"),
+        ({"resourceRef": {"kind": "Folder", "external": "folders/1"}}, "can't set resourceRef:"),
+        ({"resourceRef": {"kind": "Organization", "external": "2"}}, "can't set resourceRef:"),
+        (
+            {"resourceRef": {"kind": "StorageBucket", "external": "acme-prod-data"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {
+                "resourceRef": {
+                    "kind": "StorageBucket",
+                    "external": "//storage.googleapis.com/projects/_/buckets/acme-prod-data",
+                }
+            },
+            "can't set resourceRef:",
+        ),
+        (
+            {"resourceRef": {"kind": "StorageBucket", "name": "logs", "namespace": "prod"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {
+                "resourceRef": {
+                    "kind": "PubSubTopic",
+                    "external": "projects/acme-weirkey/topics/t",
+                },
+                "memberFrom": {
+                    "serviceAccountRef": {"external": "projects/acme-prod/serviceAccounts/x"}
+                },
+            },
+            "can't set memberFrom.serviceAccountRef:",
+        ),
+        (
+            {"network": {"subnetworkRefs": [{"external": "projects/acme-prod/regions/r/s"}]}},
+            r"can't set network.subnetworkRefs\[0\]:",
+        ),
+        ({"parent": {"folderRef": {"external": "folders/1"}}}, "can't set parent.folderRef:"),
+        ({"x": {"external": "organizations/2"}}, "can't set x:"),
+        ({"resourceRef": {"kind": "Project", "external": 1}}, "can't set resourceRef:"),
+        ({"resourceID": "acme-prod-data"}, "can't set resourceID"),
+    ],
+)
+def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        kcc_plan({**MEMBER, **spec})
+
+
+@pytest.mark.parametrize(
+    ("spec", "config"),
+    [
+        ({"resourceRef": {"kind": "Project", "external": "projects/acme-weirkey"}}, {}),
+        ({"resourceRef": {"kind": "StorageBucket", "name": "logs"}}, {}),
+        ({"resourceRef": {"kind": "StorageBucket", "name": "logs", "namespace": "cloud"}}, {}),
+        (
+            {
+                "resourceRef": {
+                    "kind": "PubSubTopic",
+                    "external": "projects/acme-weirkey/topics/t",
+                }
+            },
+            {},
+        ),
+        ({"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}}, {}),
+        ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
+    ],
+)
+def test_kcc_plan_allows_refs_within_the_project(
+    spec: dict[str, Any], config: dict[str, Any]
+) -> None:
+    assert kcc_plan({**MEMBER, **spec}, **config)["spec"] == {**MEMBER, **spec}
+
+
 def test_kcc_ready_from_status_observed_generation(fake: FakeCluster) -> None:
     out = kcc_run(fake, kcc_status("True", "UpToDate"))
     assert out["resources"] == {f"{GCS}/logs": {"generation": 1, "ready": True}}

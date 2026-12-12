@@ -314,9 +314,15 @@ weirkey request --system gcp-staging --action gcp.apply \
 Config, ownership, `wait_seconds` and RBAC work as for `ack`. Each system covers one Google
 project, set with the `cnrm.cloud.google.com/project-id` annotation in its `annotations`;
 Weirkey refuses systems without one. Requests can't name another project, folder or
-organization: specs with `folderRef` or `organizationRef` are refused, as is a `projectRef`
-other than `{"external": "<the system's project>"}`, and so are folder or organization
-annotations in the system's config. Some resources, such as `BigQueryConnectionConnection`,
+organization anywhere in the spec: `folderRef` and `organizationRef` are refused at any depth,
+as is any reference (`*Ref`, `*Refs`, or anything with an `external`) whose `external` names
+another project, a folder or an organization, or whose `namespace` is another namespace, and
+so are folder or organization annotations in the system's config. A `projectRef`, or a
+reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
+`resourceRef` must name an object in the namespace, or carry an `external` with the system's
+project in it; a bare global name, such as a bucket's, could be in any project. `resourceID`
+is refused unless the system's config sets `"allow_resource_id": true`, so the cloud name is
+the object's name. Some resources, such as `BigQueryConnectionConnection`,
 ignore the annotation and take their project from `projectRef` or, without one, from the
 namespace; so give those a `projectRef`, and annotate the namespace with the same project. Use a Google project that holds only
 what Weirkey creates. Config Connector takes over an existing resource with the same name, so
