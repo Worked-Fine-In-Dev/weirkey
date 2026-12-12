@@ -115,7 +115,9 @@ train().after(gpus)
 
 The step fails unless the request is approved (or completed, with `execute=True`), and
 cancels it if no one decides within `timeout_seconds`. Its output is only the request ID, so
-no credential is stored as a pipeline artifact. The step installs the same `weirkey` version
+no credential is stored as a pipeline artifact. The step is never cached, so every run asks
+again. Give `params` literal values: KFP turns a pipeline parameter inside it into text. The
+step installs the same `weirkey` version
 from PyPI. Full pipeline:
 [examples/kubeflow](examples/kubeflow/training_pipeline.py).
 

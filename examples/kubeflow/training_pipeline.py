@@ -15,13 +15,13 @@ def train() -> None:
 
 
 @dsl.pipeline(name="training")
-def training(weirkey_system_id: str, replicas: int = 8) -> None:
+def training(weirkey_system_id: str) -> None:
     gpus = request_access(
         text="scale the GPU pool for training",
         system=weirkey_system_id,
         action="kubernetes.scale",
         resources=["deployment/gpu-pool"],
-        params={"replicas": replicas},
+        params={"replicas": 8},  # literals: KFP turns a pipeline parameter here into text
         justification=dsl.PIPELINE_JOB_NAME_PLACEHOLDER,
         execute=True,
         timeout_seconds=2 * 3600,

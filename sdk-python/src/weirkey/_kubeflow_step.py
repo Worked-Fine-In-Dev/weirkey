@@ -26,6 +26,15 @@ def request_access(
 
     from weirkey.cli import app
 
+    def whole(v: Any) -> Any:  # KFP passes every number in a dict as a float
+        if isinstance(v, float) and v.is_integer():
+            return int(v)
+        if isinstance(v, dict):
+            return {k: whole(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [whole(x) for x in v]
+        return v
+
     args = ["gate", text, "--json", "--timeout", str(timeout_seconds)]
     if system:
         args += ["--system", system]
@@ -35,7 +44,9 @@ def request_access(
         args += ["--action", action, "--duration", str(duration_seconds)]
         args += [arg for r in resources or [] for arg in ("--resource", r)]
         args += [
-            arg for k, v in (params or {}).items() for arg in ("--param", f"{k}={json.dumps(v)}")
+            arg
+            for k, v in whole(params or {}).items()
+            for arg in ("--param", f"{k}={json.dumps(v)}")
         ]
     if execute:
         args.append("--execute")

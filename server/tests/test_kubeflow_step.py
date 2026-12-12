@@ -26,7 +26,7 @@ def scale(staging: dict[str, Any], **kw: Any) -> Callable[[], str]:
         system=staging["id"],
         action="kubernetes.scale",
         resources=["deployment/web"],
-        params={"replicas": 3},
+        params={"replicas": 3.0},
         justification="pipeline run 7",
         **kw,
     )
@@ -43,7 +43,7 @@ def test_approved_returns_only_the_id(  # type: ignore[no-untyped-def]
     request_id = scale(staging)()
     req = client.get(f"/v1/requests/{request_id}").json()
     assert req["status"] == "approved"
-    assert req["scope"]["params"] == {"replicas": 3}
+    assert req["scope"]["params"] == {"replicas": 3}  # KFP's 3.0, back to a whole number
     assert req["scope"]["resources"] == ["deployment/web"]
     assert req["justification"] == "pipeline run 7"
     assert request_id in capsys.readouterr().out
