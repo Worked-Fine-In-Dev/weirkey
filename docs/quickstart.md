@@ -10,13 +10,14 @@ last step also needs [kind](https://kind.sigs.k8s.io/) and `kubectl`.
 ## 1. Start the server
 
 ```bash
+cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
 ```
 
-`uvx` downloads and runs the server; it keeps its data in `./weirkey.db`. API docs are at
+`uvx` downloads and runs the server; it keeps its data in `weirkey.db` in that new directory. API docs are at
 <http://localhost:8000/docs>.
 
 ## 2. Add a system, two people and an agent
