@@ -240,6 +240,28 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
             "outside the ARM scopes",
         ),
         (aso_spec({"xReference": {"armId": 1}}, arm_scopes=[STAGING]), "outside the ARM scopes"),
+        (
+            aso_spec(
+                {"controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}x/id"}}},
+                arm_scopes=[STAGING],
+            ),
+            r"spec.controlPlaneOperatorsReferences.op.armId .* outside",
+        ),
+        (
+            aso_spec({"controlPlaneOperatorsReferences": {"op": {"armId": "/providers/x"}}}),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec(
+                {"identity": {"ids": ["/SUBSCRIPTIONS/1111/resourceGroups/prod/id"]}},
+                arm_scopes=[STAGING],
+            ),
+            r"spec.identity.ids\[0\] .* outside",
+        ),
+        (
+            aso_spec({"properties": {"source": f"see {STAGING}/x"}}),
+            r"spec.properties.source .* outside",
+        ),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
@@ -274,6 +296,14 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_grant(action="azure.delete", params={}),
         aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
         aso_spec({"xReference": {"name": "vnet"}}),
+        aso_spec({"Tags": {"source": "/subscriptions/1111/resourceGroups/prod"}}),
+        aso_spec(
+            {
+                "controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}/id"}},
+                "identity": {"ids": [f"{STAGING.upper()}/id"]},
+            },
+            arm_scopes=[STAGING],
+        ),
     ],
 )
 def test_aso_plan_allows_specs_within_the_system(g: Grant) -> None:

@@ -35,6 +35,9 @@ APPLY = "application/apply-patch+yaml"
 POLL_SECONDS = 5.0
 DEFAULT_WAIT_SECONDS = 600
 PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
+# Maps whose keys and values are free text, not fields the controller reads.
+FREE_FORM = ("labels", "tags", "annotations")
+ARM_PATH = re.compile(r"/subscriptions/[^\s\"',;]*", re.IGNORECASE)
 log = logging.getLogger(__name__)
 
 
@@ -444,15 +447,26 @@ class AsoExecutor(ControllerExecutor):
 
 
 def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
-    """Every `armId` of a resource reference (ASO names those fields `...Reference`) in a spec,
-    with where it is. Free-form maps such as tags may use `armId` as a key; it means nothing."""
+    """Every ARM ID a spec points at, with where it is: the `armId` of each resource reference
+    (ASO names those fields `...Reference`, or `...References` for a list or map of them), and
+    every `/subscriptions/...` path in any string. Free-form maps (tags, labels, annotations)
+    mean nothing to ASO, so they are skipped."""
     found: list[tuple[str, Any]] = []
-    if isinstance(node, dict):
-        if ref and "armId" in node:
-            found.append((f"{path}.armId", node["armId"]))
+    if isinstance(node, str):
+        found += [(path, m) for m in ARM_PATH.findall(node)]
+    elif isinstance(node, dict):
         for k, v in node.items():
-            is_ref = k.lower().endswith(("reference", "references"))
-            found += _arm_ids(v, f"{path}.{k}", is_ref)
+            here, low = f"{path}.{k}", k.lower()
+            if low in FREE_FORM:
+                continue
+            if ref and k == "armId":
+                found.append((here, v))
+            elif low.endswith("references") and isinstance(v, dict):
+                # A map of references, e.g. operator name -> reference.
+                for name, r in v.items():
+                    found += _arm_ids(r, f"{here}.{name}", True)
+            else:
+                found += _arm_ids(v, here, low.endswith(("reference", "references")))
     elif isinstance(node, list):
         for i, v in enumerate(node):
             found += _arm_ids(v, f"{path}[{i}]", ref)
