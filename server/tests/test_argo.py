@@ -266,6 +266,20 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
+def test_the_same_template_on_another_cluster_is_locked_separately() -> None:
+    scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
+    argo = Argo(None, None, None)
+
+    def repository(config: dict[str, Any]) -> str:
+        return str(
+            argo.describe(Grant("r", "infra", {**CONFIG, **config}, scope, utcnow()))["repository"]
+        )
+
+    assert repository({}) == "ci/weirkey"
+    assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
+    assert repository({"context": "prod"}) != repository({"context": "staging"})
+
+
 def test_the_example_template() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/argo/workflow-template.yaml").read_text())

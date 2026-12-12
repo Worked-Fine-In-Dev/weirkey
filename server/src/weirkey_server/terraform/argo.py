@@ -32,15 +32,20 @@ class Argo(Tekton):
             )
         if not isinstance(ref, str) or not BRANCH.match(ref):
             raise InvalidInputError(f"{grant.system_name} has an invalid config.ref")
+        context, in_cluster = cfg.get("context"), bool(cfg.get("in_cluster"))
+        # Locks are per repository: the same namespace and template on two clusters are two.
+        cluster = context if isinstance(context, str) else "in-cluster" if in_cluster else None
         return {
-            "repository": f"{ns}/{template}",
+            "repository": f"{cluster}/{ns}/{template}" if cluster else f"{ns}/{template}",
+            "namespace": ns,
+            "template": template,
             "ref": ref,
-            "in_cluster": bool(cfg.get("in_cluster")),
-            "context": cfg.get("context"),
+            "in_cluster": in_cluster,
+            "context": context,
         }
 
     def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
-        ns, template = plan["repository"].split("/")
+        ns, template = plan["namespace"], plan["template"]
         self._call(
             plan,
             f"reading Argo WorkflowTemplate {template}",
@@ -86,7 +91,7 @@ class Argo(Tekton):
     def _cancel(self, plan: dict[str, Any], pipeline: dict[str, Any]) -> None:
         # Best effort: Weirkey closed the run, so the Workflow can no longer apply anyway. Stop,
         # unlike Terminate, still runs the template's exit handlers.
-        ns = plan["repository"].split("/")[0]
+        ns = plan["namespace"]
         with contextlib.suppress(ExecutorError):
             self._call(
                 plan,
