@@ -371,6 +371,10 @@ which works as on GitHub Actions. Start from
 `RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`. Make
 `ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
 protected, masked variables, so pipelines on other branches and from forks never get them.
+GitLab gives protected variables to every protected branch and tag, so make `ref` the
+project's only protected ref, or keep the configuration in a project used only by Weirkey. On
+GitLab Premium, you can instead scope the variables to the job's `weirkey` environment and
+protect that environment so only `ref`'s maintainers can deploy to it.
 
 ## Policy
 

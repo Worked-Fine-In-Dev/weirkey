@@ -29,7 +29,10 @@ weirkey:
   resource_group: weirkey-$WEIRKEY_WORKSPACE
   interruptible: false
   # WEIRKEY_API_URL, and WEIRKEY_RUNNER_TOKEN and the cloud credentials as protected, masked
-  # variables, so only pipelines on protected branches (config.ref) get them.
+  # variables. GitLab gives those to every protected branch and tag, so keep config.ref the only
+  # protected ref, or scope them to this protected environment (GitLab Premium).
+  environment:
+    name: weirkey
   script:
     - apk add --no-cache python3 >/dev/null
     - python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
