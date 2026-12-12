@@ -257,15 +257,19 @@ def test_an_entra_token_is_a_bearer_token() -> None:
     assert AzureDevOps(jwt, URL, None)._headers() == {"Authorization": f"Bearer {jwt}"}
 
 
+HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/azure-devops/weirkey.azure-pipelines.yml").read_text())
     assert doc["trigger"] == "none" and doc["pr"] == "none"
     assert [p["name"] for p in doc["parameters"]] == ["weirkey_run", "workspace"]
     assert {"group": "weirkey"} in doc["variables"]
-    sdk = next(v for v in doc["variables"] if v.get("name") == "WEIRKEY_SDK")
-    assert sdk["value"] == "weirkey==RELEASE_VERSION", "pin a release"
     (step,) = [s for s in doc["jobs"][0]["steps"] if "script" in s]
+    lines = [line.strip() for line in step["script"].splitlines()]
+    assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert "weirkey==" not in step["script"]
     assert "${{" not in step["script"] and "$(" not in step["script"].replace(
         "$(lsb_release -cs)", ""
     ), "parameters go through env, never into the script"

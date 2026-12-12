@@ -229,6 +229,8 @@ class RunClaim(BaseModel):
     branch: str | None = Field(default=None, max_length=255)
     workspace: str | None = Field(default=None, max_length=200)
     head_repository: str | None = Field(default=None, max_length=200)
+    pull_num: str | None = Field(default=None, max_length=20)
+    commit: Commit | None = None
 
 
 class PlannedResourceChange(BaseModel):
@@ -257,6 +259,7 @@ class StepReport(BaseModel):
 class StepResult(StepReport):
     ok: bool
     detail: str | None = Field(default=None, max_length=2000)
+    apply_token: str | None = Field(default=None, max_length=100)
 
 
 class RunOut(_Out):
@@ -271,3 +274,9 @@ class RunOut(_Out):
 
 class PlanVerdict(RunOut):
     apply: bool
+
+
+class ApplyStarted(RunOut):
+    """The apply may start; report its outcome with `apply_token`."""
+
+    apply_token: str

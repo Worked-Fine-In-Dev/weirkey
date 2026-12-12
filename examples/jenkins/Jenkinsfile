@@ -13,9 +13,6 @@ pipeline {
   }
   environment {
     WEIRKEY_API_URL = 'https://weirkey.example.com'
-    // This job gets the runner token: pin an exact release, which PyPI never changes. Replace
-    // RELEASE_VERSION with a release that has `weirkey terraform run` before use.
-    WEIRKEY_SDK = 'weirkey==RELEASE_VERSION'
   }
   stages {
     stage('weirkey terraform run') {
@@ -39,7 +36,10 @@ pipeline {
                   echo "invalid weirkey_run or weirkey_workspace"; exit 1
                 fi
                 venv="$PWD/.weirkey-venv"
-                python3 -m venv "$venv" && "$venv/bin/pip" install -q "$WEIRKEY_SDK"
+                # This job gets the runner token: install only the hashed versions in the
+                # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+                python3 -m venv "$venv"
+                "$venv/bin/pip" install -q --require-hashes --no-deps -r weirkey-requirements.txt
                 cd "$WEIRKEY_WORKSPACE"
                 terraform init -input=false
                 # The saved plan holds Terraform's values: keep it out of the browsable workspace.
