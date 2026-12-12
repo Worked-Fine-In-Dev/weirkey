@@ -11,6 +11,9 @@ A run moves dispatched -> planned -> applying -> applied, or ends refused, faile
 so one pipeline project serves one request at a time.
 """
 
+import hashlib
+import hmac
+import secrets
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -122,6 +125,8 @@ def claim(
     branch: str | None,
     head_repository: str | None = None,
     workspace: str | None = None,
+    pull_num: str | None = None,
+    commit: str | None = None,
 ) -> TerraformRun:
     if run_id:
         run = session.get(TerraformRun, run_id)
@@ -129,12 +134,14 @@ def claim(
         # can't take the run over to apply the approved addresses there.
         if run is not None and run.workspace != workspace:
             run = None
-    elif runner and repository and project:
+    elif runner == "atlantis" and repository and project:
+        # Only Atlantis runs are found by project; a CI run needs its ID and directory.
         key = lock_key(runner, repository, project)
         run = session.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
-        # A fork's branch of the same name can't take over the run either.
+        # A fork's branch of the same name can't take over the run either, nor can a pull
+        # request's plan: only Atlantis's run for Weirkey's API call.
         fork = head_repository is not None and head_repository.lower() != repository.lower()
-        if run is not None and fork:
+        if run is not None and (fork or not _api_run(run, pull_num, commit)):
             run = None
     else:
         raise NotFoundError("name the run, or the runner, repository and project")
@@ -144,6 +151,24 @@ def claim(
     if run is None or run.state not in OPEN:
         raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
     return run
+
+
+def _api_run(run: TerraformRun, pull_num: str | None, commit: str | None) -> bool:
+    """Whether Atlantis runs this step for Weirkey's API call, not for a pull request.
+
+    Atlantis numbers an API run's pull request 0 and gives it the requested ref as its commit;
+    newer versions use a negative number and the checked-out commit. A pull request from the
+    approved branch has a positive number.
+    """
+    try:
+        num = int(pull_num or "")
+    except ValueError:
+        return False
+    return num < 0 or (num == 0 and commit == run.ref)
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _locked(session: Session, run_id: str) -> TerraformRun:
@@ -199,7 +224,8 @@ def submit_plan(
     return run, run.action != "terraform.plan"
 
 
-def start_apply(session: Session, run_id: str, commit: str | None) -> TerraformRun:
+def start_apply(session: Session, run_id: str, commit: str | None) -> tuple[TerraformRun, str]:
+    """Start the apply; returns the run and the token its outcome must be reported with."""
     run = _locked(session, run_id)
     _same_commit(run, commit)
     if run.action == "terraform.plan":
@@ -212,19 +238,30 @@ def start_apply(session: Session, run_id: str, commit: str | None) -> TerraformR
         raise ConflictError(f"the request is {status}; nothing was applied")
     if utcnow() >= _as_utc(run.expires_at):
         raise ConflictError("the request's window has ended; nothing was applied")
-    run.state = "applying"
+    token = secrets.token_urlsafe(32)
+    run.state, run.apply_token_hash = "applying", _token_hash(token)
     _record(session, run, "applying")
     session.commit()
-    return run
+    return run, token
 
 
 def finish(
-    session: Session, run_id: str, commit: str | None, ok: bool, detail: str | None
+    session: Session,
+    run_id: str,
+    commit: str | None,
+    ok: bool,
+    detail: str | None,
+    apply_token: str | None = None,
 ) -> TerraformRun:
     """The step's outcome: an apply that finished, or a plan or apply that failed."""
     run = _locked(session, run_id)
     if run.state != "dispatched":
         _same_commit(run, commit)
+    # Only the step that started an apply can say how it ended.
+    if run.state == "applying" and not hmac.compare_digest(
+        _token_hash(apply_token or ""), run.apply_token_hash or ""
+    ):
+        raise ConflictError("only the step that started this apply can report its outcome")
     if run.state not in OPEN or (ok and run.state != "applying"):
         raise ConflictError(f"this run is {run.state}")
     run.state = "applied" if ok else "failed"
