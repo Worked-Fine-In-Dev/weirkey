@@ -31,7 +31,7 @@ spec:
             default: "3600"
           # Empty when the image already has weirkey installed.
           - name: weirkey-package
-            default: weirkey==0.2.0
+            default: weirkey==0.1.1
       outputs:
         parameters:
           - name: request-id
