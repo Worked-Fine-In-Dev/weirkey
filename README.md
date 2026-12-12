@@ -637,8 +637,8 @@ connectors of a project only this pipeline uses, and protect `ref` so only admin
 For Terraform run by Flux's [Tofu Controller](https://flux-iac.github.io/tofu-controller/),
 Weirkey approves the controller's plan instead of starting a run. `terraform` names a
 `Terraform` object (`infra.contrib.fluxcd.io/v1alpha2`) in `namespace`, whose `spec.path` must
-be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto` or
-`force`, so the controller holds each plan until it's approved. After approval, Weirkey:
+be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto`,
+`disable` or `force`, so the controller plans and holds each plan until it's approved. After approval, Weirkey:
 1. Clears any earlier `spec.approvePlan`, requests a reconcile and waits for the controller to
    finish planning.
 2. Reads the pending plan's JSON from the `tfplan-<workspace>-<name>.json` Secret and checks

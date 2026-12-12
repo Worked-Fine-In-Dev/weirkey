@@ -223,6 +223,8 @@ class _Run:
         except Exception as exc:  # connection failures
             raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
         spec = tf.get("spec") or {}
+        if spec.get("approvePlan") == "disable":
+            raise ExecutorError(f"{self._ref} only detects drift (approvePlan: disable)")
         if spec.get("approvePlan") == "auto" or spec.get("force"):
             raise ExecutorError(
                 f"{self._ref} applies plans without approval (approvePlan: auto or force); "
@@ -301,9 +303,14 @@ def _applied(tf: dict[str, Any], pending: str) -> str | None:
     """None while the apply runs, "" once it succeeded, else the controller's message."""
     status = tf.get("status") or {}
     applied = _condition(tf, "Apply")
-    if (status.get("plan") or {}).get("lastApplied") == pending and applied.get(
-        "reason"
-    ) == APPLIED:
+    plan = status.get("plan") or {}
+    # A plan ID names a revision, so lastApplied can already hold it from an earlier apply;
+    # the controller clears pending once it applied this one.
+    if (
+        plan.get("pending") != pending
+        and plan.get("lastApplied") == pending
+        and applied.get("reason") == APPLIED
+    ):
         return ""
     # Ready waits for the approval until the controller takes it up, so False is this pass's.
     ready = _condition(tf, "Ready")

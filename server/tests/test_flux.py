@@ -254,6 +254,19 @@ def test_still_applying(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None
     assert tofu.spec["approvePlan"] == PLAN
 
 
+def test_earlier_apply_of_the_revision_is_not_this_one(
+    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tofu.status["plan"]["lastApplied"] = PLAN
+    tofu._condition("Apply", "True", "TerraformAppliedSucceed")
+    tofu.applies = False
+    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
+    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
+    result = run(tofu)
+    assert result["status"] == "applying" and result["applied"] is False
+    assert tofu.spec["approvePlan"] == PLAN
+
+
 def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:
     tofu.conflicts = 1
     tofu.replan_on_conflict = [change("aws_iam_role.admin", "create")]
@@ -278,6 +291,7 @@ def test_window_ends_before_the_controller_plans(tofu: FakeTofu) -> None:
     ("spec", "match"),
     [
         ({"approvePlan": "auto"}, "without approval"),
+        ({"approvePlan": "disable"}, "only detects drift"),
         ({"force": True}, "without approval"),
         ({"storeReadablePlan": "human"}, "storeReadablePlan: json"),
         ({"storeReadablePlan": None}, "storeReadablePlan: json"),
