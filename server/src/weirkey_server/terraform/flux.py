@@ -35,7 +35,6 @@ GROUP, VERSION, PLURAL = "infra.contrib.fluxcd.io", "v1alpha2", "terraforms"
 TIMEOUT = 30
 REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
 APPLIED = "TerraformAppliedSucceed"
-PLANNED = "TerraformPlannedWithChanges"
 
 
 def plan_id(revision: str) -> str:
@@ -178,38 +177,40 @@ class _Run:
             except ApiException as exc:
                 if exc.status == 409:
                     continue  # the controller moved on; check the plan it has now
+                if (exc.status or 500) < 500:  # refused, so nothing was approved
+                    raise self._refused("approving the plan of", exc) from None
                 self._withdraw_approval()  # the patch may have been applied anyway
-                raise self._refused("approving the plan of", exc) from None
+                return _unknown(result, self._ref, f"approving its plan failed ({exc.status})")
             except Exception as exc:  # connection failures
                 self._withdraw_approval()
-                raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
+                why = f"approving its plan failed ({type(exc).__name__})"
+                return _unknown(result, self._ref, why)
             break
 
         # From here the apply is the controller's; Weirkey reports it but never cancels it.
-        withdrawn = False
+        # An earlier apply of this revision leaves the same plan ID; this run's apply moves the
+        # Apply condition (to Progressing and back), which gives it a new transition time.
+        before = _condition(tf, "Apply").get("lastTransitionTime")
+        why = "before the apply ended"
         try:
             left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
-            tf = self._wait(lambda t: _applied(t, pending) is not None, left)
+            done: dict[str, Any] | None = self._wait(
+                lambda t: _applied(t, pending, before) is not None, left
+            )
+        except ExecutorError as exc:
+            done, why = None, f"after a failed read: {exc.detail}"
         finally:
             # On every exit, even a timeout or a failed read: the approval is never left for a
             # later plan at this revision. An apply the controller already started goes on.
-            withdrawn = self._withdraw_approval()
-        if tf is None:
-            tf = self._get()
-            if _applied(tf, pending) is None:
-                if withdrawn and _awaits_approval(tf, pending):
-                    raise ExecutorError(
-                        f"the Tofu Controller didn't take up the approval of {pending} before "
-                        f"Weirkey stopped watching {self._ref}; the approval was withdrawn and "
-                        "nothing was applied"
-                    )
-                return {**result, "status": "applying"}
-        failed = _applied(tf, pending)
+            self._withdraw_approval()
+        if done is None:
+            return _unknown(result, self._ref, f"Weirkey stopped watching {why}")
+        failed = _applied(done, pending, before)
         if failed:
             raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
         return {**result, "applied": True}
 
-    def _withdraw_approval(self) -> bool:
+    def _withdraw_approval(self) -> None:
         """Clear spec.approvePlan once Weirkey stops watching, so no later plan can reuse it."""
         try:
             self._objects.patch_namespaced_custom_object(
@@ -227,8 +228,6 @@ class _Run:
                 self._ref,
                 type(exc).__name__,
             )
-            return False
-        return True
 
     def _get(self) -> dict[str, Any]:
         try:
@@ -319,15 +318,18 @@ def _handled(tf: dict[str, Any], requested: str) -> bool:
     return (tf.get("status") or {}).get("lastHandledReconcileAt") == requested
 
 
-def _awaits_approval(tf: dict[str, Any], pending: str) -> bool:
-    """The controller still holds `pending` for approval; taking it up resets Ready."""
-    status = tf.get("status") or {}
-    return (status.get("plan") or {}).get("pending") == pending and _condition(tf, "Ready").get(
-        "reason"
-    ) == PLANNED
+def _unknown(result: dict[str, Any], ref: str, why: str) -> dict[str, Any]:
+    """The controller may or may not apply the approved plan; only its status can tell."""
+    return {
+        **result,
+        "applied": False,
+        "status": "unknown",
+        "detail": f"{why}; the approval was withdrawn, but the Tofu Controller may have taken "
+        f"it up: check the status of {ref}",
+    }
 
 
-def _applied(tf: dict[str, Any], pending: str) -> str | None:
+def _applied(tf: dict[str, Any], pending: str, before: Any) -> str | None:
     """None while the apply runs, "" once it succeeded, else the controller's message."""
     status = tf.get("status") or {}
     applied = _condition(tf, "Apply")
@@ -338,6 +340,7 @@ def _applied(tf: dict[str, Any], pending: str) -> str | None:
         plan.get("pending") != pending
         and plan.get("lastApplied") == pending
         and applied.get("reason") == APPLIED
+        and applied.get("lastTransitionTime") not in (None, before)
     ):
         return ""
     # Ready waits for the approval until the controller takes it up, so False is this pass's.

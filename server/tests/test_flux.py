@@ -45,7 +45,8 @@ class FakeTofu:
         self.handles = True  # the controller reconciles when asked
         self.apply_fails = False
         self.applies = True
-        self.takes_up = True  # with applies False: the apply runs on, else it's never taken up
+        self.drops_pending = False  # with applies False: drop the plan, else apply on
+        self.clock = 0
         self.conflicts = 0
         self.replan_on_conflict: list[dict[str, Any]] | None = None
         self.error: ApiException | None = None
@@ -85,8 +86,22 @@ class FakeTofu:
         return self._obj()
 
     def _condition(self, kind: str, status: str, reason: str, message: str = "") -> None:
+        old = [c for c in self.status["conditions"] if c["type"] == kind]
+        if old and old[0]["status"] == status and "lastTransitionTime" in old[0]:
+            moved = old[0]["lastTransitionTime"]
+        else:
+            self.clock += 1
+            moved = f"2026-12-12T00:00:{self.clock:02}Z"
         conds = [c for c in self.status["conditions"] if c["type"] != kind]
-        conds.append({"type": kind, "status": status, "reason": reason, "message": message})
+        conds.append(
+            {
+                "type": kind,
+                "status": status,
+                "reason": reason,
+                "message": message,
+                "lastTransitionTime": moved,
+            }
+        )
         self.status["conditions"] = conds
 
     def _plan(self) -> None:
@@ -103,7 +118,11 @@ class FakeTofu:
     def patch_namespaced_custom_object(self, group, version, ns, plural, name, body, **kw):  # type: ignore[no-untyped-def]
         self.patches.append(body)
         if self.approval_error and body.get("spec", {}).get("approvePlan"):
-            self.spec["approvePlan"] = body["spec"]["approvePlan"]  # applied, but the reply failed
+            if (
+                not isinstance(self.approval_error, ApiException)
+                or self.approval_error.status >= 500
+            ):
+                self.spec["approvePlan"] = body["spec"]["approvePlan"]  # applied; the reply failed
             raise self.approval_error
         rv = body.get("metadata", {}).get("resourceVersion")
         if rv is not None and rv != str(self.rv):
@@ -134,15 +153,19 @@ class FakeTofu:
             self.status["lastHandledReconcileAt"] = annotations["reconcile.fluxcd.io/requestedAt"]
         pending = self.status["plan"].get("pending")
         approved = bool(pending) and self.spec.get("approvePlan") == pending
-        if approved and not self.applies and self.takes_up:
-            self._condition("Ready", "Unknown", "Progressing", "Applying")
-            self._condition("Apply", "Unknown", "Progressing", "Apply started")
+        if approved and not self.applies:
+            if self.drops_pending:
+                self.status["plan"].pop("pending")
+            else:
+                self._condition("Ready", "Unknown", "Progressing", "Applying")
+                self._condition("Apply", "Unknown", "Progressing", "Apply started")
         if approved and self.applies:
             if self.apply_fails:
                 self._condition("Apply", "False", "TerraformAppliedFail", "AccessDenied: s3")
                 self._condition("Ready", "False", "TFExecApplyFailed", "AccessDenied: s3")
                 self.status["plan"].pop("pending")
             else:
+                self._condition("Apply", "Unknown", "Progressing", "Apply started")
                 self.status["plan"] = {"lastApplied": pending}
                 self.status["lastAppliedRevision"] = self.revision
                 self._condition("Apply", "True", "TerraformAppliedSucceed")
@@ -257,91 +280,80 @@ def test_failed_apply_reports_the_controller(tofu: FakeTofu) -> None:
     assert "approvePlan" not in tofu.spec
 
 
-def test_still_applying(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
-    tofu.applies = False
+@pytest.fixture
+def short_watch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
     monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
-    result = run(tofu)
-    assert result["status"] == "applying" and result["applied"] is False
+
+
+def assert_unknown(result: dict[str, Any], tofu: FakeTofu, why: str) -> None:
+    assert result["status"] == "unknown" and result["applied"] is False
+    assert why in result["detail"] and "check the status of" in result["detail"]
     assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
     assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
 
 
-def test_earlier_apply_of_the_revision_is_not_this_one(
-    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("short_watch")
+def test_still_applying(tofu: FakeTofu) -> None:
+    tofu.applies = False
+    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+
+
+@pytest.mark.usefixtures("short_watch")
+def test_earlier_apply_of_the_revision_is_not_this_one(tofu: FakeTofu) -> None:
     tofu.status["plan"]["lastApplied"] = PLAN
     tofu._condition("Apply", "True", "TerraformAppliedSucceed")
     tofu.applies = False
-    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
-    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
-    result = run(tofu)
-    assert result["status"] == "applying" and result["applied"] is False
-    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
-    assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
+    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+
+
+@pytest.mark.usefixtures("short_watch")
+def test_dropped_plan_is_not_an_earlier_apply(tofu: FakeTofu) -> None:
+    tofu.status["plan"]["lastApplied"] = PLAN
+    tofu._condition("Apply", "True", "TerraformAppliedSucceed")
+    tofu.applies, tofu.drops_pending = False, True
+    assert_unknown(run(tofu), tofu, "stopped watching before the apply ended")
+
+
+def test_applies_a_revision_applied_before(tofu: FakeTofu) -> None:
+    tofu.status["plan"]["lastApplied"] = PLAN
+    tofu._condition("Apply", "True", "TerraformAppliedSucceed")
+    assert run(tofu)["applied"] is True
 
 
 @pytest.mark.parametrize(
-    ("error", "match"),
+    ("error", "why"),
     [
-        (ApiException(status=500, reason="boom"), r"\(500\): boom"),
+        (ApiException(status=500, reason="boom"), r"(500): boom"),
         (RuntimeError("secret-ish detail"), "Kubernetes request failed: RuntimeError"),
     ],
 )
-def test_failed_read_after_approval_withdraws_it(
-    tofu: FakeTofu, error: Exception, match: str
-) -> None:
+def test_failed_read_after_approval_is_unknown(tofu: FakeTofu, error: Exception, why: str) -> None:
     tofu.applies = False
     tofu.fail_after_approval = error
-    with pytest.raises(ExecutorError, match=match):
-        run(tofu)
-    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
-    assert "approvePlan" not in tofu.spec
+    result = run(tofu)
+    assert_unknown(result, tofu, "stopped watching after a failed read: ")
+    assert why in result["detail"] and "secret-ish" not in result["detail"]
 
 
 @pytest.mark.parametrize(
-    ("error", "match"),
+    ("error", "why"),
     [
-        (ApiException(status=500, reason="boom"), r"approving the plan of .*\(500\)"),
-        (TimeoutError(), "Kubernetes request failed: TimeoutError"),
+        (ApiException(status=500, reason="boom"), "approving its plan failed (500)"),
+        (TimeoutError(), "approving its plan failed (TimeoutError)"),
     ],
 )
-def test_failed_approval_is_withdrawn(tofu: FakeTofu, error: Exception, match: str) -> None:
+def test_failed_approval_is_unknown(tofu: FakeTofu, error: Exception, why: str) -> None:
     tofu.applies = False
     tofu.approval_error = error
-    with pytest.raises(ExecutorError, match=match):
-        run(tofu)
-    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
-    assert "approvePlan" not in tofu.spec
+    assert_unknown(run(tofu), tofu, why)
 
 
-def test_approval_never_taken_up_is_withdrawn_and_fails(
-    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tofu.applies = tofu.takes_up = False
-    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
-    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
-    with pytest.raises(ExecutorError, match="didn't take up the approval .*nothing was applied"):
+def test_refused_approval_approves_nothing(tofu: FakeTofu) -> None:
+    tofu.approval_error = ApiException(status=403, reason="Forbidden")
+    with pytest.raises(ExecutorError, match=r"refused Weirkey approving the plan of .*\(403\)"):
         run(tofu)
     assert "approvePlan" not in tofu.spec
-
-
-def test_unwithdrawn_approval_is_still_applying(
-    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    tofu.applies = tofu.takes_up = False
-    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
-    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
-    real = tofu.patch_namespaced_custom_object
-
-    def patch(*args: Any, **kw: Any) -> Any:
-        if args[5] == {"spec": {"approvePlan": None}} and tofu.spec.get("approvePlan"):
-            raise TimeoutError
-        return real(*args, **kw)
-
-    monkeypatch.setattr(tofu, "patch_namespaced_custom_object", patch)
-    result = run(tofu)  # the controller may still take up the approval left on the object
-    assert result["status"] == "applying" and result["applied"] is False
 
 
 def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:

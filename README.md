@@ -652,10 +652,10 @@ be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approveP
    that doesn't match stays pending and unapproved. `terraform.plan` never approves.
 4. Reports the controller's apply, which it never cancels, and clears `spec.approvePlan` once
    the apply ends, so no later plan at the same revision can reuse the approval. It also clears
-   it when it stops watching first or a request fails; an apply the controller already started
-   goes on (`"status": "applying"`), and a plan it hadn't taken up yet fails with nothing
-   applied. If the Weirkey server stops while watching, the approval
-   stays until the next request for that system clears it.
+   it when it stops watching first or a request fails, but an apply the controller already
+   started goes on, so Weirkey then records `"status": "unknown"` and a `detail` saying to
+   check the object's status. If the Weirkey server stops while watching, the approval stays
+   until the next request for that system clears it.
 
 The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
 and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).
