@@ -238,6 +238,49 @@ jobs:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
           WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
 
+  typescript:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24", "26"]
+    env:
+      WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ci-bootstrap-token-0123456789abcdef0123456789abcdef
+      WEIRKEY_EVIDENCE_KEY: ci-evidence-key-0123456789abcdef0123456789abcdef
+      WEIRKEY_DATABASE_URL: sqlite:////tmp/ts.db
+      WEIRKEY_OPA_URL: http://127.0.0.1:8181
+    defaults:
+      run:
+        working-directory: sdk-typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+        with:
+          version: 1.23.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Generated types match server/openapi.json
+        run: npm run generate && git diff --exit-code src/schema.ts
+      - run: npm run build
+      - name: Start OPA and Weirkey
+        working-directory: .
+        run: |
+          uv sync --frozen
+          opa run --server --addr=127.0.0.1:8181 policies &
+          uv run alembic -c server/alembic.ini upgrade head
+          uv run uvicorn weirkey_server.main:app --port 8000 &
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+      - run: npm test
+        env:
+          WEIRKEY_TEST_URL: http://127.0.0.1:8000
+          WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+
   kubernetes:
     name: kubernetes (${{ matrix.k8s }})
     runs-on: ubuntu-latest
