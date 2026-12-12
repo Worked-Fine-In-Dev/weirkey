@@ -94,6 +94,38 @@ const req = await wk.request("restart the payments pods in staging", { wait: tru
 if (req.status === "approved") await wk.execute(req.id);
 ```
 
+## Airflow
+
+`weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a
+GPU pool, a bucket or short-lived access once someone approves it. It works on Apache Airflow
+3 and 2.10+, and so on Amazon MWAA, Google Cloud Composer and Astronomer. Install `weirkey` in
+the Airflow environment and add a connection `weirkey_default` whose host is the Weirkey URL
+and whose password is the DAG's agent token. Example: [examples/airflow](examples/airflow).
+
+```python
+from weirkey.airflow import WeirkeyRequestOperator
+
+gpus = WeirkeyRequestOperator(
+    task_id="gpus",
+    system="{{ var.value.weirkey_ml_prod_system_id }}",
+    action="kubernetes.scale",
+    scope_resources=["deployment/gpu-pool"],
+    scope_params={"replicas": 8},
+    justification="nightly training run {{ run_id }}",
+)
+```
+
+`system` takes the system's ID, kept here in an Airflow Variable. Or ask in plain language
+with `text="..."`. The task waits in the triggerer, not a worker slot
+(`deferrable=False` polls from the worker instead). It fails unless the request is approved,
+and cancels the request if no one decides within `decision_timeout` seconds or the task is
+killed. Clearing the task or marking it failed while it waits in the triggerer doesn't cancel
+the request: Airflow stops the wait without running the task's cleanup. The request stays
+pending until someone decides it or it expires, and only this DAG's token can use an approval;
+cancel it with `weirkey cancel <id>` to be sure. `execute_change=True` also has Weirkey make the approved change. The task returns only
+the request's id and status, so no credential reaches XCom; a later task can collect one with
+`WeirkeyHook().credentials(request_id)`.
+
 ## MCP server
 
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
