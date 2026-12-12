@@ -56,13 +56,15 @@ export function WeirkeyPage() {
   }, [load]);
 
   const act = useCallback(
-    async (key: string, fn: () => Promise<unknown>) => {
+    async (key: string, fn: () => Promise<unknown>): Promise<boolean> => {
       setBusy(key);
       try {
         await fn();
         await load();
+        return true;
       } catch (err) {
         setError((err as Error).message);
+        return false;
       } finally {
         setBusy(undefined);
       }
@@ -136,7 +138,7 @@ export function WeirkeyPage() {
 function AskForm(props: {
   systems: System[];
   busy: boolean;
-  onSubmit: (input: { text: string; systemId?: string; justification?: string }) => void;
+  onSubmit: (input: { text: string; systemId?: string; justification?: string }) => Promise<boolean>;
 }) {
   const [text, setText] = useState("");
   const [systemId, setSystemId] = useState<string>();
@@ -171,14 +173,17 @@ function AskForm(props: {
           variant="primary"
           isDisabled={!text.trim()}
           isPending={props.busy}
-          onPress={() => {
-            props.onSubmit({
+          onPress={async () => {
+            const sent = await props.onSubmit({
               text: text.trim(),
               systemId,
               justification: justification.trim() || undefined,
             });
-            setText("");
-            setJustification("");
+            // Keep the draft if Weirkey refused it, so it can be fixed.
+            if (sent) {
+              setText("");
+              setJustification("");
+            }
           }}
         >
           Ask
