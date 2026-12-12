@@ -178,7 +178,7 @@ def test_apply_runs_only_the_checked_targeted_plan(client, fake, ask) -> None:  
     assert fake.terraform_calls() == ["plan", "show", "apply"]
     result = r.json()["execution"]["result"]
     assert result["applied"] is True and result["url"] == RESULT_URL
-    assert fake.body["spec"]["timeouts"] == {"pipeline": "24h0m0s"}
+    assert fake.body["spec"]["timeouts"] == {"pipeline": "24h0m0s", "tasks": "24h0m0s"}
     assert fake.body["metadata"]["annotations"] == {"weirkey.dev/run": result["run"]}
     planned = next(e for e in events(client, rid) if e["event_type"] == "terraform.run_planned")
     assert planned["payload"]["commit"] == "abc123"
@@ -275,6 +275,7 @@ def test_the_example_pipeline() -> None:
         "weirkey-workspace",
     ]
     (task,) = doc["spec"]["tasks"]
+    assert task["timeout"] == "24h0m0s"
     (step,) = task["taskSpec"]["steps"]
     env = {e["name"]: e for e in step["env"]}
     assert env["WEIRKEY_RUN_ID"]["value"] == "$(params.weirkey-run-id)"

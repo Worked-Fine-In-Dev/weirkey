@@ -121,8 +121,9 @@ class Tekton(CiRunner):
                     {"name": "weirkey-workspace", "value": plan["workspace"]},
                 ],
                 "taskRunTemplate": {"serviceAccountName": plan["service_account"]},
-                # Tekton's default stops a run after an hour, which could cut off a slow apply.
-                "timeouts": {"pipeline": "24h0m0s"},
+                # Tekton's default stops a run, and each of its TaskRuns, after an hour, which
+                # could cut off a slow apply.
+                "timeouts": {"pipeline": "24h0m0s", "tasks": "24h0m0s"},
             },
         }
         created = self._call(

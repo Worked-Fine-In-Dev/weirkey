@@ -11,6 +11,8 @@ spec:
     - name: weirkey-workspace
   tasks:
     - name: weirkey
+      # Tekton stops a TaskRun after an hour by default, which could cut off a slow apply.
+      timeout: 24h0m0s
       params:
         - name: revision
           value: $(params.revision)
