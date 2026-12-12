@@ -14,17 +14,16 @@ trim() {
 args=(gate --timeout "$INPUT_TIMEOUT" --json)
 if [[ -n "$INPUT_JUSTIFICATION" ]]; then args+=(--justification "$INPUT_JUSTIFICATION"); fi
 if [[ -n "$INPUT_SYSTEM" ]]; then args+=(--system "$INPUT_SYSTEM"); fi
-if [[ -n "$INPUT_ACTION" ]]; then
-  args+=(--action "$INPUT_ACTION" --duration "$INPUT_DURATION")
-  while IFS= read -r line; do
-    line=$(trim "$line")
-    if [[ -n "$line" ]]; then args+=(--resource "$line"); fi
-  done <<<"$INPUT_RESOURCES"
-  while IFS= read -r line; do
-    line=$(trim "$line")
-    if [[ -n "$line" ]]; then args+=(--param "$line"); fi
-  done <<<"$INPUT_PARAMS"
-fi
+if [[ -n "$INPUT_ACTION" ]]; then args+=(--action "$INPUT_ACTION" --duration "$INPUT_DURATION"); fi
+# Passed even without `action`, so the CLI rejects them instead of the gate silently dropping them.
+while IFS= read -r line; do
+  line=$(trim "$line")
+  if [[ -n "$line" ]]; then args+=(--resource "$line"); fi
+done <<<"$INPUT_RESOURCES"
+while IFS= read -r line; do
+  line=$(trim "$line")
+  if [[ -n "$line" ]]; then args+=(--param "$line"); fi
+done <<<"$INPUT_PARAMS"
 if [[ "$INPUT_EXECUTE" == "true" ]]; then args+=(--execute); fi
 # `--` so request text starting with a dash (e.g. "--help") is never read as an option.
 args+=(-- "$INPUT_REQUEST")
