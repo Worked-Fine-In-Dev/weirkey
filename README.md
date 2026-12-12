@@ -295,7 +295,7 @@ that already exists. So specs can't point anywhere the approver doesn't see: `sp
 be `{"name": ...}`, an object in the request's namespace (never an `armId`); `spec.azureName` is
 refused unless the system's config sets `"allow_azure_name": true`, so the Azure name is the
 object's name; and the `armId` of any other reference (a `...Reference` field, or a list or
-map in a `...References` field), and any `/subscriptions/...` path in any string outside
+map in a `...References` field), and any ARM ID (`/subscriptions/<GUID>/...`) in any string outside
 `tags`, `labels` and `annotations`, must lie under one of the ARM IDs in the system's
 `config.arm_scopes`, each naming at least a subscription, e.g.
 `["/subscriptions/<id>/resourceGroups/staging"]` (none are allowed without it). Give ASO an identity that reaches only the subscription or resource groups

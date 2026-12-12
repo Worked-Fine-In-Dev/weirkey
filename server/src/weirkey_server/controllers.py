@@ -37,7 +37,13 @@ DEFAULT_WAIT_SECONDS = 600
 PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
 # Maps whose keys and values are free text, not fields the controller reads.
 FREE_FORM = ("labels", "tags", "annotations")
-ARM_PATH = re.compile(r"/subscriptions/[^\s\"',;]*", re.IGNORECASE)
+# An ARM ID in free text: a GUID subscription, starting the value, a token or an ARM URL's path,
+# and ending at the first character that can't be in an ARM path.
+ARM_PATH = re.compile(
+    r"(?:^|(?<=[\s\"'(\[{<=,;:])|(?<=management\.azure\.com))/subscriptions/"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/[^\s\"'()\[\]{}<>,;|\\?#]*)?",
+    re.IGNORECASE,
+)
 log = logging.getLogger(__name__)
 
 
