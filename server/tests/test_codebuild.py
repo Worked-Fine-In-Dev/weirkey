@@ -249,7 +249,9 @@ def test_config_is_checked(config: dict[str, str]) -> None:
         ex.plan(g)
 
 
-HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+HASHED_INSTALL = (
+    "/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt"
+)
 
 
 def test_the_example_buildspec() -> None:
@@ -261,6 +263,7 @@ def test_the_example_buildspec() -> None:
     (script,) = doc["phases"]["build"]["commands"]
     lines = [line.strip() for line in script.splitlines()]
     assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert any("-m venv --clear " in line for line in lines), "fresh venv"
     assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r"WEIRKEY_API_URL=https://\S+ /tmp/weirkey/bin/weirkey terraform run", last)
