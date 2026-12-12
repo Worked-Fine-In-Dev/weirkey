@@ -628,7 +628,7 @@ runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey'
 and Pipeline Edit only to admins. Keep the runner token and cloud credentials in secrets and
 connectors of a project only this pipeline uses, and protect `ref` so only admins can push to it.
 
-### Flux (Tofu Controller)
+### Flux (Tofu Controller) (experimental)
 
 ```json
 {"runner": "flux", "namespace": "flux-system", "terraform": "payments", "workspace": "live/payments", "in_cluster": true}
@@ -655,6 +655,12 @@ and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.f
 Anyone else who can patch the object, or push to its source, can approve or change what is
 planned; give that only to admins. Plans over 1 MB, which the controller splits across Secrets,
 are refused.
+
+**Experimental: weaker guarantee.** The controller makes a new plan just before it applies,
+and a plan ID names the source revision, not the plan's content. If the cloud changes between
+Weirkey's check and that last plan, the controller applies the new plan under the approval.
+Weirkey can't close this gap from outside the controller. Use this runner only where the
+resources aren't changed outside Terraform, or use another runner for "only what was approved".
 
 ## Policy
 
