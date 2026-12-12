@@ -41,6 +41,7 @@ NOT_JENKINS = dict.fromkeys(
         "BUILD_SOURCEBRANCH",
         "BUILD_SOURCEVERSION",
         "WEIRKEY_PIPELINE_URL",
+        "BASE_REPO_OWNER",
     ]
 )
 
@@ -181,6 +182,13 @@ def test_apply_runs_only_the_checked_targeted_plan(client, fake, ask) -> None:  
     assert result["repository"] == "infra/weirkey" and "url" not in result
     planned = next(e for e in events(client, rid) if e["event_type"] == "terraform.run_planned")
     assert planned["payload"]["url"] == BUILD_URL and planned["payload"]["commit"] == "abc123"
+
+
+def test_the_checkout_path_is_not_a_terraform_workspace(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.env["WORKSPACE"] = "/var/jenkins_home/workspace/infra/weirkey"
+    assert ask.execute(ask()).json()["status"] == "completed"
+    logged = [json.loads(line) for line in fake.log.read_text().splitlines()]
+    assert [args[-1] for args in logged] == ["ws="] * 3
 
 
 def test_plan_only_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]

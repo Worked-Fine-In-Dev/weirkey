@@ -134,6 +134,11 @@ def _binary(terraform: str | None) -> str:
     return f"{os.environ.get('ATLANTIS_TERRAFORM_DISTRIBUTION') or 'terraform'}{version}"
 
 
+def _atlantis_workspace() -> str | None:
+    """Atlantis's Terraform workspace. Jenkins also sets WORKSPACE, to its checkout path."""
+    return os.environ.get("WORKSPACE") if os.environ.get("BASE_REPO_OWNER") else None
+
+
 def _env() -> dict[str, str]:
     """Atlantis's project workspace, whatever workspace the checkout was left in.
 
@@ -141,8 +146,9 @@ def _env() -> dict[str, str]:
     own workspace rejects TF_WORKSPACE=default.
     """
     env = dict(os.environ)
-    if env.get("WORKSPACE") not in (None, "", "default") and "TF_WORKSPACE" not in env:
-        env["TF_WORKSPACE"] = env["WORKSPACE"]
+    workspace = _atlantis_workspace()
+    if workspace not in (None, "", "default") and "TF_WORKSPACE" not in env:
+        env["TF_WORKSPACE"] = workspace
     return env
 
 
@@ -184,7 +190,7 @@ def _plan(
     args = [terraform, "plan", "-input=false", f"-out={planfile}"]
     args += ["-destroy"] if action == "terraform.destroy" else []
     args += [f"-target={t}" for t in claimed["targets"]]
-    workspace = os.environ.get("WORKSPACE")
+    workspace = _atlantis_workspace()
     if workspace and os.path.isfile(f"env/{workspace}.tfvars"):
         # Atlantis's own plan step uses this file too.
         args += ["-var-file", f"env/{workspace}.tfvars"]
