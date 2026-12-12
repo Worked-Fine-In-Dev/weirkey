@@ -114,6 +114,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Auth Config
+         * @description How people can sign in. Needs no token, so `weirkey login` can find the provider.
+         */
+        get: operations["auth_config_v1_auth_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/evidence": {
         parameters: {
             query?: never;
@@ -424,6 +444,10 @@ export interface components {
          * @enum {string}
          */
         ApprovalVerdict: "approve" | "deny";
+        /** AuthConfigOut */
+        AuthConfigOut: {
+            oidc: components["schemas"]["OidcConfigOut"] | null;
+        };
         /** CredentialOut */
         CredentialOut: {
             /**
@@ -476,6 +500,15 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** OidcConfigOut */
+        OidcConfigOut: {
+            /** Client Id */
+            client_id: string;
+            /** Issuer */
+            issuer: string;
+            /** User Claim */
+            user_claim: string;
         };
         /** PolicyDecisionOut */
         PolicyDecisionOut: {
@@ -877,6 +910,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    auth_config_v1_auth_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthConfigOut"];
                 };
             };
         };
