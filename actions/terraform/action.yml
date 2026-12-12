@@ -45,7 +45,7 @@ runs:
       run: |
         root="$GITHUB_ACTION_PATH/../.."
         export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/weirkey-venv"
-        uv sync --quiet --frozen --no-dev --no-build --package weirkey --no-install-project \
-          --python '>=3.12' --project "$root"
+        uv sync --quiet --frozen --no-dev --no-build --reinstall --package weirkey \
+          --no-install-project --python '>=3.12' --project "$root"
         PYTHONPATH="$root/sdk-python/src" uv run --no-sync --frozen --package weirkey --project "$root" \
           python -P -m weirkey terraform run
