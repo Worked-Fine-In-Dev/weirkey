@@ -404,6 +404,20 @@ def test_failed_cancel_check_discards_the_run() -> None:
     assert fake.actions == ["discard"]
 
 
+def test_window_ending_during_cancel_check_discards_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def slow_check() -> bool:
+        later = utcnow() + timedelta(hours=1)
+        monkeypatch.setattr("weirkey_server.terraform.hcp.utcnow", lambda: later)
+        return False
+
+    fake = FakeHcp()
+    with pytest.raises(ExecutorError, match="window ended before Weirkey finished"):
+        run(fake, dataclasses.replace(grant(), cancelled=slow_check))
+    assert fake.actions == ["discard"]
+
+
 def test_imports_and_moves_count_as_changes() -> None:
     found = changes(
         {
