@@ -505,7 +505,11 @@ KCC_PROJECT = "cnrm.cloud.google.com/project-id"
 KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
 KCC_SCOPE_FIELDS = ("folderRef", "organizationRef")
 KCC_SCOPE_KINDS = ("Folder", "Organization")
-KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/\s]*)")
+KCC_PROJECT_SEGMENT = re.compile(r"(?:^|/)projects/([^/\s]*)")
+# Folders and organizations have numeric IDs; `folders/404.html` in a bucket is just a path.
+KCC_FOLDER_SEGMENT = re.compile(r"(?:^|/)(?:folders|organizations)/\d+(?![^/\s])")
+# Public images, such as debian-cloud's, are read-only sources any project can use.
+KCC_PUBLIC_IMAGE = re.compile(r"(?:^|/)projects/[^/\s]+/global/images/(?:family/)?[^/\s]+(?!\S)")
 
 
 class KccExecutor(ControllerExecutor):
@@ -537,8 +541,14 @@ class KccExecutor(ControllerExecutor):
             raise InvalidInputError(
                 f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
             )
+        number = grant.system_config.get("project_number")
+        if number is not None and not (isinstance(number, int | str) and str(number).isdigit()):
+            raise InvalidInputError(
+                'config.project_number must be the project\'s number, e.g. "123"'
+            )
+        projects = (project,) if number is None else (project, str(number))
         spec = plan.get("spec") or {}
-        named = _kcc_escapes(spec, "", project, plan["namespace"], ref=None)
+        named = _kcc_escapes(spec, "", projects, plan["namespace"], ref=None)
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
@@ -563,24 +573,27 @@ class KccExecutor(ControllerExecutor):
         return None
 
 
-def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -> list[str]:
+def _kcc_escapes(
+    node: Any, path: str, projects: tuple[str, ...], ns: str, ref: str | None
+) -> list[str]:
     """Where a spec points outside the system's project, namespace or into a folder or org.
 
     `ref` is the field holding `node` when that is a reference: Config Connector names every
     reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
     labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
-    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say) must name this project.
+    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say) must name this project,
+    by ID or by `config.project_number`; public images are allowed.
     """
     found: list[str] = []
     if isinstance(node, str):
-        return [path] if _kcc_names_other_scope(node, project) else []
+        return [path] if _kcc_names_other_scope(node, projects) else []
     if isinstance(node, list):
         for i, v in enumerate(node):
-            found += _kcc_escapes(v, f"{path}[{i}]", project, ns, ref)
+            found += _kcc_escapes(v, f"{path}[{i}]", projects, ns, ref)
         return found
     if not isinstance(node, dict):
         return found
-    if ref is not None and _kcc_ref_escapes(node, ref, project, ns):
+    if ref is not None and _kcc_ref_escapes(node, ref, projects, ns):
         return [path]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
@@ -589,16 +602,19 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
         if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
             found.append(here)
         else:
-            found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
+            found += _kcc_escapes(v, here, projects, ns, k if k.endswith(("Ref", "Refs")) else None)
     return found
 
 
-def _kcc_names_other_scope(value: str, project: str) -> bool:
-    scopes = KCC_SCOPE_SEGMENT.findall(value)
-    return any(kind != "projects" or name != project for kind, name in scopes)
+def _kcc_names_other_scope(value: str, projects: tuple[str, ...], images: bool = True) -> bool:
+    if images:
+        value = KCC_PUBLIC_IMAGE.sub(" ", value)
+    if KCC_FOLDER_SEGMENT.search(value):
+        return True
+    return any(p not in projects for p in KCC_PROJECT_SEGMENT.findall(value))
 
 
-def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> bool:
+def _kcc_ref_escapes(ref: dict[str, Any], field: str, projects: tuple[str, ...], ns: str) -> bool:
     if ref.get("namespace", ns) != ns or ref.get("kind") in KCC_SCOPE_KINDS:
         return True
     names_project = field == "projectRef" or ref.get("kind") == "Project"
@@ -608,12 +624,12 @@ def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> 
         return names_project
     if not isinstance(external, str):
         return True
-    scopes = KCC_SCOPE_SEGMENT.findall(external)
-    if _kcc_names_other_scope(external, project):
+    # An IAM grant on another project's image is still a grant there.
+    if _kcc_names_other_scope(external, projects, images=field != "resourceRef"):
         return True
     if names_project:
         # Some resources take their project only from projectRef, so this project's is allowed.
-        return external not in (project, f"projects/{project}")
+        return not any(external in (p, f"projects/{p}") for p in projects)
     # IAM grants on a resource named only by its global name (a bucket, say) could reach any
     # project, so they must name an object in the namespace, created in this project.
-    return field == "resourceRef" and not scopes
+    return field == "resourceRef" and not KCC_PROJECT_SEGMENT.search(external)

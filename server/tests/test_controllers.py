@@ -1021,6 +1021,18 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             r"can't set secretPaths\[0\]:",
         ),
         ({"x": {"source": "//pubsub.googleapis.com/folders/1"}}, "can't set x.source:"),
+        (
+            {"resourceRef": {"external": "projects/debian-cloud/global/images/family/debian-12"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {"x": {"image": "projects/debian-cloud/global/images/x/../../../projects/acme-prod/s"}},
+            "can't set x.image:",
+        ),
+        (
+            {"x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"}},
+            "can't set x.pool:",
+        ),
     ],
 )
 def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
@@ -1062,6 +1074,25 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
             },
             {},
         ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "bootDisk": {
+                    "sourceImageRef": {"external": "projects/debian-cloud/global/images/family/d"},
+                    "image": "https://www.googleapis.com/compute/v1/projects/cos-cloud/global/images/c",
+                },
+                "website": {"notFoundPage": "folders/404.html", "x": "site/organizations/a1"},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"external": "projects/123456789/locations/global/p"},
+                "x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"},
+                "projectRef": {"external": "projects/123456789"},
+            },
+            {"project_number": "123456789"},
+        ),
     ],
 )
 def test_kcc_plan_allows_refs_within_the_project(
@@ -1097,3 +1128,9 @@ def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
     }
     out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
     assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+@pytest.mark.parametrize("number", ["12a", "", True, ["1"]])
+def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.project_number"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, project_number=number)
