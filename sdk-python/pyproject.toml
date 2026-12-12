@@ -27,9 +27,14 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3,<3"]
+databricks = ["databricks-sdk>=0.20"]
 
 [project.scripts]
 weirkey = "weirkey.cli:main"
+
+# Databricks runs a Python wheel task by entry point name.
+[project.entry-points.databricks]
+request_access = "weirkey.databricks:main"
 
 [project.urls]
 Homepage = "https://github.com/Worked-Fine-In-Dev/weirkey"
