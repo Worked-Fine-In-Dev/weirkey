@@ -188,6 +188,9 @@ deployment. Weirkey makes only the approved change and records it (`action.execu
 | `kubernetes.rollout_restart` | `deployment/<name>` |                     | sets `kubectl.kubernetes.io/restartedAt`, like `kubectl rollout restart` |
 | `kubernetes.scale`           | `deployment/<name>` | `replicas` (needed) | sets the replica count; policy can cap it via `input.request.scope.params.replicas` |
 
+Cancelling a request while it changes several deployments stops it before the next one: the
+evidence records which were changed (`deployments`) and which were left (`not_started`).
+
 Read access gets a short-lived credential instead:
 
 ```bash
