@@ -171,6 +171,12 @@ class _Run:
                 "Spacelift won't let Weirkey confirm the run (an approval policy may need "
                 f"more reviews); Weirkey discarded it and nothing was applied ({result['url']})"
             )
+        if grant.cancelled():
+            self._discard(rid)
+            raise ExecutorError(
+                "the request was cancelled before Weirkey confirmed the run; Weirkey discarded "
+                f"it and nothing was applied ({result['url']})"
+            )
         self._mutate("runConfirm", rid)
 
         # From here the apply is the runner's; Weirkey reports it but never stops it.
