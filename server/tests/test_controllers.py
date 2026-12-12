@@ -1042,6 +1042,11 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             "can't set x.image:",
         ),
         (
+            {"x": {"imageRef": {"external": "projects/acme-prod/global/images/private"}}},
+            "can't set x.imageRef:",
+        ),
+        ({"x": {"image": "projects/my-images/global/images/family/base"}}, "can't set x.image:"),
+        (
             {"x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"}},
             "can't set x.pool:",
         ),
@@ -1099,6 +1104,14 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
         ),
         (
             {
+                "resourceRef": {"name": "logs"},
+                "imageRef": {"external": "projects/my-images/global/images/family/base"},
+                "image": "projects/windows-cloud/global/images/family/windows-2022",
+            },
+            {"image_projects": ["my-images"]},
+        ),
+        (
+            {
                 "resourceRef": {"external": "projects/123456789/locations/global/p"},
                 "x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"},
                 "projectRef": {"external": "projects/123456789"},
@@ -1146,3 +1159,9 @@ def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
 def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
     with pytest.raises(InvalidInputError, match="config.project_number"):
         kcc_plan({"resourceRef": {"name": "logs"}}, project_number=number)
+
+
+@pytest.mark.parametrize("projects", ["my-images", [""], ["a/b"], [1]])
+def test_kcc_plan_refuses_bad_image_projects(projects: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.image_projects"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, image_projects=projects)
