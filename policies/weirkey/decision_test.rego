@@ -44,6 +44,12 @@ test_unlisted_write_needs_approval if {
 	weirkey.decision.outcome == "require_approval" with input as req("terraform.apply", "dev", "human")
 }
 
+test_prod_terraform_plan_needs_approval if {
+	d := weirkey.decision with input as req("terraform.plan", "prod", "human")
+	d.outcome == "require_approval"
+	"production Terraform runs need human approval" in d.reasons
+}
+
 test_wildcard_is_denied if {
 	pin := json.patch(req("kubernetes.rollout_restart", "staging", "human"), [{"op": "replace", "path": "/request/scope/resources", "value": ["deployment/*"]}])
 	weirkey.decision.outcome == "deny" with input as pin

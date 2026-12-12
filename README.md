@@ -81,6 +81,19 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## TypeScript SDK
+
+`npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
+(Node.js 22+, Deno, Bun). See [sdk-typescript](sdk-typescript/README.md).
+
+```ts
+import { Client } from "weirkey";
+
+const wk = new Client(); // WEIRKEY_API_URL and WEIRKEY_TOKEN
+const req = await wk.request("restart the payments pods in staging", { wait: true });
+if (req.status === "approved") await wk.execute(req.id);
+```
+
 ## MCP server
 
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
@@ -198,6 +211,9 @@ deployment. Weirkey makes only the approved change and records it (`action.execu
 | `kubernetes.rollout_restart` | `deployment/<name>` |                     | sets `kubectl.kubernetes.io/restartedAt`, like `kubectl rollout restart` |
 | `kubernetes.scale`           | `deployment/<name>` | `replicas` (needed) | sets the replica count; policy can cap it via `input.request.scope.params.replicas` |
 
+Cancelling a request while it changes several deployments stops it before the next one: the
+evidence records which were changed (`deployments`) and which were left (`not_started`).
+
 Read access gets a short-lived credential instead:
 
 ```bash
@@ -247,7 +263,7 @@ The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
 | Rule                                                          | Outcome            |
 |---------------------------------------------------------------|--------------------|
 | No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
-| Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
+| Production write or Terraform run (including `plan`), agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
 | Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
 
 A system counts as production unless its environment is one of `dev`, `development`, `test`,
@@ -448,7 +464,7 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
-6. Python SDK, MCP server, Helm chart and release pipeline — *done*
+6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
 8. Terraform executor
 9. Backstage plugin and thin web UI
@@ -456,6 +472,8 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 ## License
 
 [Apache License 2.0](LICENSE), except files under `ee/`, which use the
-[Weirkey Enterprise License](ee/LICENSE). Contributions need the [CLA](CLA.md); see
+[Weirkey Enterprise License](ee/LICENSE). [ee/README.md](ee/README.md) lists which features are
+free and which are Enterprise. Contributions need the [CLA](CLA.md), plus the
+[corporate CLA](CCLA.md) if your employer owns your work; see
 [CONTRIBUTING.md](CONTRIBUTING.md). "Weirkey" is a trademark of Worked Fine In Dev LLC
 ([TRADEMARKS.md](TRADEMARKS.md)).
