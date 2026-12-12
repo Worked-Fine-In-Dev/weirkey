@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import shutil
@@ -153,6 +154,7 @@ def test_no_credentials_are_issued() -> None:
 
 
 RGS = "resourcegroups.resources.azure.com"
+POLICY = "serviceoperator.azure.com/reconcile-policy"
 
 
 def aso_grant(**kw: Any) -> Grant:
@@ -172,6 +174,13 @@ def test_aso_plan() -> None:
         "azure.apply",
         [f"{RGS}/payments"],
     )
+    assert plan["annotations"] == {POLICY: "manage"}
+
+
+def test_aso_config_can_choose_the_reconcile_policy() -> None:
+    cfg = {"annotations": {POLICY: "detach-on-delete", "serviceoperator.azure.com/x": "y"}}
+    plan = AsoExecutor(api_client=no_cluster).plan(aso_grant(config=cfg))
+    assert plan["annotations"] == cfg["annotations"]
 
 
 @pytest.mark.parametrize(
@@ -402,6 +411,21 @@ def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
     assert fake.objects == {}
 
 
+def test_cancel_skips_deletes_not_started(fake: FakeCluster) -> None:
+    fake.objects["a"] = {"metadata": {**MINE, "uid": "u1"}}
+    fake.objects["b"] = {"metadata": {**MINE, "uid": "u2"}}
+    checks = iter([False, True])
+    g = grant(action="aws.delete", resources=[f"{BUCKETS}/a", f"{BUCKETS}/b"], params={})
+    g = dataclasses.replace(g, cancelled=lambda: next(checks))
+    assert run(g) == {
+        "namespace": "cloud",
+        "resources": {f"{BUCKETS}/a": {"deleted": True}},
+        "cancelled": True,
+        "not_started": [f"{BUCKETS}/b"],
+    }
+    assert list(fake.objects) == ["b"]
+
+
 def test_delete_says_when_ack_keeps_the_aws_resource(fake: FakeCluster) -> None:
     retain = {"services.k8s.aws/deletion-policy": "retain"}
     fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1", "annotations": retain}}
@@ -620,6 +644,7 @@ def aso_ready(status: str, severity: str) -> Any:
 def test_aso_ready(fake: FakeCluster) -> None:
     out = aso_run(fake, aso_ready("True", ""))
     assert out["resources"] == {f"{RGS}/payments": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}
     assert fake.applied[0]["apiVersion"] == "resources.azure.com/v1alpha1"
     assert fake.applied[0]["kind"] == "ResourceGroup"
 
@@ -645,6 +670,24 @@ def test_aso_delete_says_when_azure_keeps_the_resource(fake: FakeCluster) -> Non
     }
 
 
+def test_aso_update_keeps_a_policy_someone_set(fake: FakeCluster) -> None:
+    detach = {POLICY: "detach-on-delete"}
+    fake.objects["payments"] = {
+        "metadata": {
+            **MINE,
+            "generation": 1,
+            "uid": "u1",
+            "resourceVersion": "1",
+            "annotations": detach,
+        }
+    }
+    aso_run(fake, aso_ready("True", ""))
+    assert fake.applied[0]["metadata"]["annotations"] == detach
+    fake.applied.clear()
+    aso_run(fake, aso_ready("True", ""), config={"annotations": {POLICY: "manage"}})
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}  # admin's choice
+
+
 def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
     skip = {"serviceoperator.azure.com/reconcile-policy": "skip"}
     with pytest.raises(ExecutorError, match="won't apply its spec"):
@@ -657,7 +700,34 @@ def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
     assert fake.applied == []
 
 
+def test_aso_delete_records_azure_deletion(fake: FakeCluster) -> None:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    manage = {POLICY: "manage"}
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1", "annotations": manage}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    assert ex.run(g, ex.plan(g))["resources"] == {f"{RGS}/payments": {"deleted": True}}
+
+
+def test_aso_delete_refuses_objects_without_a_policy(fake: FakeCluster) -> None:
+    # ASO's cluster-wide default decides, so "deleted" might not be true in Azure.
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1"}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    with pytest.raises(ExecutorError, match="no serviceoperator.azure.com/reconcile-policy"):
+        ex.run(g, ex.plan(g))
+    assert "payments" in fake.objects
+
+
 GCS = "storagebuckets.storage.cnrm.cloud.google.com"
+
+
+KCC_CONFIG = {
+    "namespace": "cloud",
+    "kinds": [GCS],
+    "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+}
 
 
 def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
@@ -672,7 +742,7 @@ def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
         action=kw.pop("action", "gcp.apply"),
         resources=[f"{GCS}/logs"],
         params=kw.pop("params", {"spec": {"location": "EU"}}),
-        system_config={"namespace": "cloud", "kinds": [GCS], **kw.pop("config", {})},
+        system_config={**KCC_CONFIG, **kw.pop("config", {})},
     )
     return ex.run(g, ex.plan(g))
 
@@ -688,6 +758,47 @@ def kcc_status(status: str, reason: str) -> Any:
 def test_kcc_plan_refuses_other_clouds() -> None:
     g = grant(action="gcp.apply", resources=[f"{BUCKETS}/logs"], system_config={"kinds": [GCS]})
     with pytest.raises(InvalidInputError, match="cnrm.cloud.google.com, e.g. storagebuckets"):
+        KccExecutor(api_client=no_cluster).plan(g)
+
+
+def test_kcc_plan_binds_the_system_project() -> None:
+    g = grant(action="gcp.apply", resources=[f"{GCS}/logs"], system_config=KCC_CONFIG)
+    plan = KccExecutor(api_client=no_cluster).plan(g)
+    assert plan["annotations"] == {"cnrm.cloud.google.com/project-id": "acme-weirkey"}
+
+
+@pytest.mark.parametrize(
+    ("config", "spec", "match"),
+    [
+        ({"annotations": {}}, {}, "names no Google project"),
+        (
+            {"annotations": {"cnrm.cloud.google.com/folder-id": "123"}},
+            {},
+            "names no Google project",
+        ),
+        (
+            {
+                "annotations": {
+                    "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                    "cnrm.cloud.google.com/organization-id": "456",
+                }
+            },
+            {},
+            "can't set cnrm.cloud.google.com/organization-id",
+        ),
+        ({}, {"projectRef": {"external": "prod"}}, "can't set projectRef"),
+        ({}, {"location": "EU", "folderRef": {"external": "1"}}, "can't set folderRef"),
+        ({}, {"organizationRef": {"external": "2"}}, "can't set organizationRef"),
+    ],
+)
+def test_kcc_plan_refuses_other_scopes(config: Any, spec: Any, match: str) -> None:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{GCS}/logs"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, **config},
+    )
+    with pytest.raises(InvalidInputError, match=match):
         KccExecutor(api_client=no_cluster).plan(g)
 
 

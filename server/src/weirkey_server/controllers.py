@@ -111,6 +111,9 @@ class ControllerExecutor:
     keeps_on_delete: dict[str, set[str]] = {}
     # Annotation values that make the controller leave the cloud resource as it is on apply.
     skips_apply: dict[str, set[str]] = {}
+    # Set on every object unless the system's config sets them, so the controller's cluster-wide
+    # defaults can't make the evidence wrong. Deletes refuse objects without them.
+    explicit_annotations: dict[str, str] = {}
 
     def __init__(
         self,
@@ -156,6 +159,8 @@ class ControllerExecutor:
             isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
         ):
             raise InvalidInputError("config.annotations must map strings to strings")
+        defaults = sorted(set(self.explicit_annotations) - set(annotations))
+        annotations = {**self.explicit_annotations, **annotations}
         wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
         if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
             raise InvalidInputError("config.wait_seconds must be a whole number >= 0")
@@ -169,6 +174,8 @@ class ControllerExecutor:
             "annotations": annotations,
             "wait_seconds": wait,
         }
+        if defaults:
+            plan["default_annotations"] = defaults
         if "gitops" in cfg:
             plan["gitops"] = gitops.parse_config(grant.system_name, cfg["gitops"])
             plan["request_id"] = grant.request_id
@@ -201,7 +208,15 @@ class ControllerExecutor:
         remaining = (grant.expires_at - utcnow()).total_seconds()
         deadline = time.monotonic() + max(0.0, min(float(plan["wait_seconds"]), remaining))
         done: dict[str, Any] = {}
-        for ref in plan["resources"]:
+        for i, ref in enumerate(plan["resources"]):
+            if grant.cancelled():
+                # Leaves a partial change, recorded exactly; the rest was never started.
+                return {
+                    "namespace": ns,
+                    "resources": done,
+                    "cancelled": True,
+                    "not_started": plan["resources"][i:],
+                }
             try:
                 plural, group, name = parse_resource(ref, self.group_suffix, self.example)
                 version, kind = self._discover(apis, objects, group, plural)
@@ -215,7 +230,7 @@ class ControllerExecutor:
                     done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
                 elif plan["action"].endswith(".apply"):
                     self._check_apply(ref, current, plan)
-                    body = self._manifest(plan, group, version, kind, name)
+                    body = self._manifest(plan, group, version, kind, name, current)
                     if current is not None:
                         # Fails if the object changed since it was checked, so a replacement
                         # Weirkey didn't create is never written.
@@ -236,16 +251,27 @@ class ControllerExecutor:
 
     def _check_apply(self, ref: str, current: dict[str, Any] | None, plan: dict[str, Any]) -> None:
         found = ((current or {}).get("metadata") or {}).get("annotations") or {}
-        effective = {**found, **plan["annotations"]}
-        if any(effective.get(k) in v for k, v in self.skips_apply.items()):
+        # An object someone set to be skipped stays skipped: Weirkey won't undo it.
+        if any(
+            a.get(k) in v for a in (found, plan["annotations"]) for k, v in self.skips_apply.items()
+        ):
             raise ExecutorError(
                 f"{ref} is annotated so the {self.kind} controller won't apply its "
                 "spec; refusing to report a change that won't happen"
             )
 
     def _manifest(
-        self, plan: dict[str, Any], group: str, version: str, kind: str, name: str
+        self,
+        plan: dict[str, Any],
+        group: str,
+        version: str,
+        kind: str,
+        name: str,
+        current: dict[str, Any] | None,
     ) -> dict[str, Any]:
+        found = ((current or {}).get("metadata") or {}).get("annotations") or {}
+        # A default the admin didn't configure never replaces a value someone set.
+        kept = {k: found[k] for k in plan.get("default_annotations", ()) if k in found}
         return {
             "apiVersion": f"{group}/{version}",
             "kind": kind,
@@ -253,7 +279,7 @@ class ControllerExecutor:
                 "name": name,
                 "namespace": plan["namespace"],
                 "labels": MANAGED_BY,
-                "annotations": plan["annotations"],
+                "annotations": {**plan["annotations"], **kept},
             },
             "spec": plan["spec"],
         }
@@ -280,7 +306,7 @@ class ControllerExecutor:
         content, digest = None, None
         if apply:
             self._check_apply(ref, current, plan)
-            manifest = self._manifest(plan, group, version, kind, name)
+            manifest = self._manifest(plan, group, version, kind, name, current)
             # Marks the live object as applied from this spec, so a stale one isn't taken for it.
             digest = hashlib.sha256(json.dumps(plan["spec"], sort_keys=True).encode()).hexdigest()
             manifest["metadata"]["annotations"] = {
@@ -334,6 +360,13 @@ class ControllerExecutor:
 
     def _kept(self, current: dict[str, Any]) -> bool:
         annotations = current["metadata"].get("annotations") or {}
+        missing = sorted(set(self.explicit_annotations) - set(annotations))
+        if missing:
+            name = current["metadata"].get("name", "the object")
+            raise ExecutorError(
+                f"{name} has no {', '.join(missing)} annotation, so Weirkey can't tell whether "
+                f"the {self.kind} controller will delete the cloud resource; set it and ask again"
+            )
         return any(annotations.get(k) in v for k, v in self.keeps_on_delete.items())
 
     def _discover(
@@ -483,6 +516,8 @@ class AsoExecutor(ControllerExecutor):
     example = "resourcegroups.resources.azure.com/payments"
     keeps_on_delete = {"serviceoperator.azure.com/reconcile-policy": {"detach-on-delete", "skip"}}
     skips_apply = {"serviceoperator.azure.com/reconcile-policy": {"skip"}}
+    # ASO can be configured to keep Azure resources by default; never rely on that setting.
+    explicit_annotations = {"serviceoperator.azure.com/reconcile-policy": "manage"}
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
@@ -490,6 +525,11 @@ class AsoExecutor(ControllerExecutor):
         if ready and ready.get("status") == "False" and ready.get("severity") == "Error":
             return ready
         return None
+
+
+KCC_PROJECT = "cnrm.cloud.google.com/project-id"
+KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
+KCC_SCOPE_FIELDS = ("projectRef", "folderRef", "organizationRef")
 
 
 class KccExecutor(ControllerExecutor):
@@ -503,6 +543,31 @@ class KccExecutor(ControllerExecutor):
     # Config Connector retries most failures (UpdateFailed, DependencyNotReady); these need a
     # different spec or another resource to give way first.
     terminal_reasons = frozenset({"ManagementConflict", "DependencyInvalid"})
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """Each system covers exactly one Google project, which only its admin picks. Config
+        Connector adopts an existing resource with the same name, so that project should hold
+        nothing but what Weirkey creates."""
+        plan = super().plan(grant)
+        annotations = plan["annotations"]
+        project = annotations.get(KCC_PROJECT)
+        if not project:
+            raise InvalidInputError(
+                f'{grant.system_name} names no Google project; set config.annotations["'
+                f'{KCC_PROJECT}"] to a project used only by Weirkey'
+            )
+        other = [a for a in KCC_OTHER_SCOPES if a in annotations]
+        if other:
+            raise InvalidInputError(
+                f"config.annotations can't set {', '.join(other)}: a kcc system covers one project"
+            )
+        named = [f for f in KCC_SCOPE_FIELDS if f in (plan.get("spec") or {})]
+        if named:
+            raise InvalidInputError(
+                f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
+                f"only in project {project}"
+            )
+        return plan
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         ready = conditions.get("Ready")
