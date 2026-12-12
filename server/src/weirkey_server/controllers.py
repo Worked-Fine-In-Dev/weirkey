@@ -178,7 +178,15 @@ class ControllerExecutor:
         remaining = (grant.expires_at - utcnow()).total_seconds()
         deadline = time.monotonic() + max(0.0, min(float(plan["wait_seconds"]), remaining))
         done: dict[str, Any] = {}
-        for ref in plan["resources"]:
+        for i, ref in enumerate(plan["resources"]):
+            if grant.cancelled():
+                # Leaves a partial change, recorded exactly; the rest was never started.
+                return {
+                    "namespace": ns,
+                    "resources": done,
+                    "cancelled": True,
+                    "not_started": plan["resources"][i:],
+                }
             try:
                 plural, group, name = parse_resource(ref, self.group_suffix, self.example)
                 version, kind = self._discover(apis, objects, group, plural)

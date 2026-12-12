@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import os
 import shutil
@@ -408,6 +409,21 @@ def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
         f"{BUCKETS}/logs": {"deleted": True},
     }
     assert fake.objects == {}
+
+
+def test_cancel_skips_deletes_not_started(fake: FakeCluster) -> None:
+    fake.objects["a"] = {"metadata": {**MINE, "uid": "u1"}}
+    fake.objects["b"] = {"metadata": {**MINE, "uid": "u2"}}
+    checks = iter([False, True])
+    g = grant(action="aws.delete", resources=[f"{BUCKETS}/a", f"{BUCKETS}/b"], params={})
+    g = dataclasses.replace(g, cancelled=lambda: next(checks))
+    assert run(g) == {
+        "namespace": "cloud",
+        "resources": {f"{BUCKETS}/a": {"deleted": True}},
+        "cancelled": True,
+        "not_started": [f"{BUCKETS}/b"],
+    }
+    assert list(fake.objects) == ["b"]
 
 
 def test_delete_says_when_ack_keeps_the_aws_resource(fake: FakeCluster) -> None:

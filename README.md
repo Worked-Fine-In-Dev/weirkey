@@ -249,7 +249,10 @@ resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition 
 request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
 approval window), the request still completes, recording `"ready": false`. If something else
 changes the spec before it's ready, it records `superseded_by_generation` instead. A delete of
-an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`.
+an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`. Cancelling
+a request while it deletes several objects stops it before the next one: the evidence records
+which were deleted (`resources`) and which were left (`not_started`). A delete already sent to
+Kubernetes isn't undone.
 
 Each system's `config`:
 
