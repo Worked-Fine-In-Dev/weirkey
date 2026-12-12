@@ -213,7 +213,9 @@ How it's secured:
   explicit `WEIRKEY_TOKEN`, so an agent started by a signed-in person never acts as them.
 - To link people by email instead, set `WEIRKEY_OIDC_USER_CLAIM=email`. Weirkey then accepts
   only tokens whose `email_verified` is true, which rules out Entra ID. Prefer `sub`: some
-  providers let users change their email.
+  providers let users change their email. On Entra ID, `WEIRKEY_OIDC_USER_CLAIM=oid` links
+  people by their object ID. Weirkey refuses to start with any other claim, such as
+  `preferred_username`, because users can often change it and sign in as a colleague.
 - The issuer and its signing-key URL must be `https://`.
 
 ## Kubernetes executor

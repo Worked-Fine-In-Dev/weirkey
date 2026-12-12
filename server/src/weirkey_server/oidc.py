@@ -24,6 +24,11 @@ ALGORITHMS = frozenset(
     {"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "EdDSA"}
 )
 
+# Claims the provider sets and users can't edit: `sub`, Entra ID's `oid`, and `email` once the
+# provider has verified it. Others, such as `preferred_username`, would let a user rename
+# themselves into a colleague.
+USER_CLAIMS = frozenset({"sub", "oid", "email"})
+
 
 def external_id(value: str) -> str:
     """The `external_id` an actor needs so Weirkey knows which provider user it is."""
@@ -42,6 +47,11 @@ class OidcAuth:
     ) -> None:
         if not issuer.startswith("https://"):
             raise ValueError("WEIRKEY_OIDC_ISSUER must be an https:// URL")
+        if user_claim not in USER_CLAIMS:
+            raise ValueError(
+                f"WEIRKEY_OIDC_USER_CLAIM must be one of {', '.join(sorted(USER_CLAIMS))}, "
+                f"not {user_claim!r}"
+            )
         # Compared exactly with the token's `iss`, so keep any trailing slash the provider uses.
         self.issuer = issuer
         self.client_id = client_id

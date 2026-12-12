@@ -165,6 +165,28 @@ def test_email_claim_must_not_be_unverified(settings: Settings) -> None:
     Base.metadata.drop_all(app.state.engine)
 
 
+def test_entra_object_id_claim(settings: Settings) -> None:
+    app = make_app(settings, OidcAuth(ISSUER, CLIENT_ID, "oid", jwks=StaticJWKS()))
+    with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
+        jane = c.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
+        link(c, jane, "6f1c-jane")
+        r = c.get("/v1/actors/me", headers=auth(id_token(oid="6f1c-jane")))
+        assert r.status_code == 200
+        assert r.json()["id"] == jane["id"]
+        assert c.get("/v1/actors/me", headers=auth(id_token())).status_code == 401
+    Base.metadata.drop_all(app.state.engine)
+
+
+@pytest.mark.parametrize("claim", ["preferred_username", "name", "upn", "EMAIL", ""])
+def test_user_editable_claims_are_refused(settings: Settings, claim: str) -> None:
+    with pytest.raises(ValueError, match="WEIRKEY_OIDC_USER_CLAIM"):
+        OidcAuth(ISSUER, CLIENT_ID, claim)
+    update = {"oidc_issuer": ISSUER, "oidc_client_id": CLIENT_ID, "oidc_user_claim": claim}
+    with pytest.raises(ValueError, match="WEIRKEY_OIDC_USER_CLAIM"):
+        create_app(settings.model_copy(update=update))
+
+
 def test_auth_config_is_public(client: TestClient) -> None:
     r = client.get("/v1/auth/config", headers={"Authorization": ""})
     assert r.status_code == 200
