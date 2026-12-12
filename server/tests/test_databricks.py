@@ -15,6 +15,7 @@ from weirkey import cli, databricks
 from weirkey.client import Client
 
 from .test_cli import FixedPolicy
+from .test_execution import FakeExecutor, fake  # noqa: F401
 
 EXAMPLE = Path(__file__).parents[2] / "examples" / "databricks" / "databricks.yml"
 
@@ -63,13 +64,18 @@ def test_denied_fails(app, as_dev: None, staging: dict[str, Any]) -> None:  # ty
 
 
 def test_failed_change_fails(  # type: ignore[no-untyped-def]
-    app, as_dev: None, staging: dict[str, Any], capsys: pytest.CaptureFixture[str]
+    app,
+    as_dev: None,
+    staging: dict[str, Any],
+    fake: FakeExecutor,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     app.state.policy = FixedPolicy("allow")
+    fake.fail_run = True
     with pytest.raises(SystemExit) as exc:
         databricks.main(scale(staging, "--execute"))
     assert exc.value.code == 1
-    assert "Kubernetes refused to change deployment web" in capsys.readouterr().err
+    assert "cluster said no" in capsys.readouterr().err
 
 
 def test_undecided_is_cancelled(as_dev: None, staging: dict[str, Any], client: TestClient) -> None:
