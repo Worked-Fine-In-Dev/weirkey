@@ -266,7 +266,7 @@ def test_the_example_pipeline() -> None:
     }
     ((stage,),) = [[s["stage"] for s in doc["stages"]]]
     (step,) = [s["step"] for s in stage["spec"]["execution"]["steps"]]
-    assert "uv venv -q --python 3.12" in step["spec"]["command"]
+    assert '/uv" venv -q --python 3.12' in step["spec"]["command"]
     assert step["timeout"] == "1d"
     env = step["spec"]["envVariables"]
     assert env["BRANCH_NAME"] == "<+codebase.branch>"
