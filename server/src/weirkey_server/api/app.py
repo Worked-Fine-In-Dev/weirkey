@@ -17,6 +17,8 @@ from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.k8s import KubernetesExecutor
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
+from weirkey_server.terraform import TerraformExecutor
+from weirkey_server.terraform.hcp import HcpTerraform
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +46,12 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 
 
 def default_executors(settings: Settings) -> dict[str, Executor]:
-    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+    token = settings.hcp_terraform_token
+    hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
+    return {
+        "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "terraform": TerraformExecutor({hcp.name: hcp}),
+    }
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:

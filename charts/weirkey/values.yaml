@@ -21,6 +21,8 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
+  # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
+  WEIRKEY_HCP_TERRAFORM_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
 existingSecret: ""

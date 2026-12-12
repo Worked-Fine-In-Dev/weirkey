@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
     kubeconfig: str | None = None
+    hcp_terraform_token: SecretStr | None = None
+    hcp_terraform_address: str = "https://app.terraform.io"
     sweep_interval_seconds: float = 30.0
 
     @field_validator("bootstrap_admin_token", "evidence_key")
