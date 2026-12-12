@@ -104,8 +104,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # Publishes the packed tarballs with npm trusted publishing (GitHub OIDC). It installs nothing
-  # and runs no package scripts. NPM_TOKEN (on the `release` environment) is only for the first
-  # publish, before npm lets you add a trusted publisher; delete it after that.
+  # and runs no package scripts. Each package needs a trusted publisher on npm before the first run.
   npm:
     needs: npm-pack
     runs-on: ubuntu-latest
@@ -131,8 +130,6 @@ jobs:
           printf '%s\n' 11.5.1 "$found" | sort -V -C \
             || { echo "::error::npm $found is older than 11.5.1"; exit 1; }
       - name: Publish, skipping versions already on npm so a re-run finishes the rest
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for tarball in npm/*.tgz; do
             spec=$(tar -xOzf "$tarball" package/package.json | jq -r '.name + "@" + .version')

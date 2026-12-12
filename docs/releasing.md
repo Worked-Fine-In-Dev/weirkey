@@ -40,16 +40,12 @@ in the `release` environment.
 6. **Artifact Hub.** Sign in at artifacthub.io, *Control Panel → Add repository*, kind *Helm
    charts*, URL `oci://ghcr.io/worked-fine-in-dev/charts/weirkey`. Optionally add a *Container
    images* repository for `oci://ghcr.io/worked-fine-in-dev/weirkey-server`.
-7. **npm trusted publishing.** npm only lets you add a trusted publisher to a package that
-   already exists, so the first release of `weirkey` and `backstage-plugin-weirkey` needs a token:
-   create a granular access token on npmjs.com with *Read and write* on *All Packages*, a short
-   expiry, and *Bypass two-factor authentication* checked if your account requires 2FA to publish.
-   Add it as the secret `NPM_TOKEN` on the `release` environment. After that
-   release, on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
+7. **npm trusted publishing** (no tokens). npm only accepts a trusted publisher on a package
+   that already exists, so publish a first version of `weirkey` and `backstage-plugin-weirkey` by
+   hand. Then on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
    organization `Worked-Fine-In-Dev`, repository `weirkey`, workflow `release.yml`, environment
-   `release`. Then delete the `NPM_TOKEN` secret, revoke the token, and under *Publishing access*
-   choose *Require two-factor authentication and disallow tokens*. Trusted publishing also adds
-   npm provenance to each version.
+   `release`. Under *Publishing access* choose *Require two-factor authentication and disallow
+   tokens*. Trusted publishing also adds npm provenance to each version.
 8. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
    grants the `io.github.Worked-Fine-In-Dev/*` namespace. The registry only accepts the listing if
    the `weirkey` PyPI description contains `<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->`
