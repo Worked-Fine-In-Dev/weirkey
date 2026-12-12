@@ -1,0 +1,120 @@
+# A step that asks Weirkey for access and waits for the decision. It fails unless the request
+# is approved (completed, with execute: "true"), and cancels it when no one decides within
+# `timeout` seconds or the workflow is stopped. Outputs: request-id and status, never a
+# credential. The Secret `weirkey` holds the Weirkey URL (`url`) and the workflow's token
+# (`token`). See training.yaml for its use.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: weirkey-request-access
+spec:
+  templates:
+    - name: request-access
+      inputs:
+        parameters:
+          - name: text
+          - name: system
+            default: ""
+          - name: action
+            default: ""
+          - name: resources # one per line
+            default: ""
+          - name: params # a JSON object
+            default: "{}"
+          - name: duration
+            default: "3600"
+          - name: justification
+            default: ""
+          - name: execute
+            default: "false"
+          - name: timeout
+            default: "3600"
+          # Empty when the image already has weirkey installed.
+          - name: weirkey-package
+            default: weirkey==0.1.1
+      outputs:
+        parameters:
+          - name: request-id
+            valueFrom:
+              path: /tmp/weirkey/request-id
+              default: ""
+          - name: status
+            valueFrom:
+              path: /tmp/weirkey/status
+              default: ""
+      script:
+        image: python:3.12-slim
+        command: [python]
+        env:
+          - name: WEIRKEY_API_URL
+            valueFrom:
+              secretKeyRef: { name: weirkey, key: url }
+          - name: WEIRKEY_TOKEN
+            valueFrom:
+              secretKeyRef: { name: weirkey, key: token }
+          # Inputs arrive as variables, never pasted into the source.
+          - { name: WK_TEXT, value: "{{inputs.parameters.text}}" }
+          - { name: WK_SYSTEM, value: "{{inputs.parameters.system}}" }
+          - { name: WK_ACTION, value: "{{inputs.parameters.action}}" }
+          - { name: WK_RESOURCES, value: "{{inputs.parameters.resources}}" }
+          - { name: WK_PARAMS, value: "{{inputs.parameters.params}}" }
+          - { name: WK_DURATION, value: "{{inputs.parameters.duration}}" }
+          - { name: WK_JUSTIFICATION, value: "{{inputs.parameters.justification}}" }
+          - { name: WK_EXECUTE, value: "{{inputs.parameters.execute}}" }
+          - { name: WK_TIMEOUT, value: "{{inputs.parameters.timeout}}" }
+          - { name: WK_PACKAGE, value: "{{inputs.parameters.weirkey-package}}" }
+          - { name: WK_OUT, value: /tmp/weirkey }
+        source: |
+          import contextlib, io, json, os, subprocess, sys
+
+          env = os.environ.get
+          if env("WK_PACKAGE"):
+              sdk = "/tmp/weirkey-sdk"
+              pip = [sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir"]
+              pip += ["--disable-pip-version-check", "--target", sdk, env("WK_PACKAGE")]
+              subprocess.run(pip, check=True)
+              sys.path.insert(0, sdk)
+          from weirkey.cli import app
+
+          params = json.loads(env("WK_PARAMS") or "{}")
+          if not isinstance(params, dict):
+              sys.exit("params must be a JSON object")
+          execute = (env("WK_EXECUTE") or "").lower() == "true"
+          args = ["gate", "--json", "--timeout", env("WK_TIMEOUT") or "3600"]
+          if env("WK_SYSTEM"):
+              args += ["--system", env("WK_SYSTEM")]
+          if env("WK_JUSTIFICATION"):
+              args += ["--justification", env("WK_JUSTIFICATION")]
+          if env("WK_ACTION"):
+              args += ["--action", env("WK_ACTION"), "--duration", env("WK_DURATION") or "3600"]
+          # Passed even without an action, so gate rejects them instead of dropping them.
+          for r in (env("WK_RESOURCES") or "").splitlines():
+              if r.strip():
+                  args += ["--resource", r.strip()]
+          for k, v in params.items():
+              args += ["--param", f"{k}={json.dumps(v)}"]
+          if execute:
+              args.append("--execute")
+          # `--` so request text starting with a dash is never read as an option.
+          args += ["--", env("WK_TEXT", "")]
+
+          # gate cancels the request on SIGTERM, which Argo sends when the workflow is stopped.
+          out = io.StringIO()
+          with contextlib.redirect_stdout(out):
+              code = app(args, prog_name="weirkey", standalone_mode=False)
+          req = json.loads(out.getvalue()) if out.getvalue().strip() else {}
+          # Anyone who can read the logs sees this; print only what the run needs.
+          if req:
+              last = (req.get("decisions") or [None])[-1]
+              shown = {k: req.get(k) for k in ("id", "status", "system_id", "scope")}
+              shown["policy"] = last and {"outcome": last["outcome"], "reasons": last["reasons"]}
+              print(json.dumps(shown, indent=2))
+          os.makedirs(env("WK_OUT"), exist_ok=True)
+          for name, value in (("request-id", req.get("id", "")), ("status", req.get("status", ""))):
+              with open(os.path.join(env("WK_OUT"), name), "w") as f:
+                  f.write(str(value))
+          if not req:
+              sys.exit("weirkey gate failed; its error is above")
+          if code:
+              want = "completed" if execute else "approved"
+              sys.exit(f"Weirkey request {req['id']} is {req['status']}, not {want}")
