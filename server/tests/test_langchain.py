@@ -6,6 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 
 from weirkey import Client, WeirkeyError
 from weirkey.langchain_tools import WEIRKEY_INSTRUCTIONS, weirkey_tools
@@ -111,3 +113,29 @@ def test_credentials_stay_out_of_the_model(
     out: dict[str, Any] = tools["get_credentials"].invoke({"request_id": "abcdef0123456789"})
     assert "SECRET" not in str(out)
     assert Path(out["kubeconfig_path"]).read_text() == "SECRET"
+
+
+def test_langgraph_tool_node(tools: dict[str, BaseTool]) -> None:
+    """A hand-built LangGraph graph: a model node's tool calls run through ToolNode."""
+
+    def model(state: MessagesState) -> dict[str, list[AIMessage]]:
+        if isinstance(state["messages"][-1], ToolMessage):
+            return {"messages": [AIMessage(content="done")]}
+        calls = [
+            {"name": "request_access", "args": {"request": "restart payments"}, "id": "c1"},
+            {"name": "get_credentials", "args": {"request_id": "abcdef01"}, "id": "c2"},
+        ]
+        return {"messages": [AIMessage(content="", tool_calls=calls)]}
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("model", model)
+    graph.add_node("tools", ToolNode(list(tools.values())))
+    graph.add_edge(START, "model")
+    graph.add_conditional_edges("model", tools_condition)
+    graph.add_edge("tools", "model")
+    out = graph.compile().invoke({"messages": [("user", "restart payments in staging")]})
+    results = {m.tool_call_id: m for m in out["messages"] if isinstance(m, ToolMessage)}
+    assert json.loads(str(results["c1"].content))["status"] == "pending_approval"
+    assert results["c2"].status == "error"
+    assert str(results["c2"].content).startswith("404")
+    assert out["messages"][-1].content == "done"
