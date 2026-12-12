@@ -133,6 +133,10 @@ def test_plan_refuses(g: Grant, match: str) -> None:
         AckExecutor(api_client=no_cluster).plan(g)
 
 
+def test_apply_plan_takes_an_empty_spec_for_defaults() -> None:
+    assert AckExecutor(api_client=no_cluster).plan(grant(params={"spec": {}}))["spec"] == {}
+
+
 def test_delete_plan_takes_several_resources_and_no_spec() -> None:
     g = grant(
         action="aws.delete", resources=[f"{BUCKETS}/b", f"{BUCKETS}/a", f"{BUCKETS}/a"], params={}

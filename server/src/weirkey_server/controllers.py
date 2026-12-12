@@ -146,7 +146,8 @@ class ControllerExecutor:
         }
         if verb == "apply":
             spec = params.get("spec")
-            if len(refs) != 1 or not isinstance(spec, dict) or not spec:
+            # An empty spec is allowed: CRD defaults can fill in every field.
+            if len(refs) != 1 or not isinstance(spec, dict):
                 raise InvalidInputError(f"{action} needs one resource and its params.spec")
             plan["spec"] = spec
         return plan
