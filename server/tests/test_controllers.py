@@ -654,6 +654,24 @@ def test_aso_delete_says_when_azure_keeps_the_resource(fake: FakeCluster) -> Non
     }
 
 
+def test_aso_update_keeps_a_policy_someone_set(fake: FakeCluster) -> None:
+    detach = {POLICY: "detach-on-delete"}
+    fake.objects["payments"] = {
+        "metadata": {
+            **MINE,
+            "generation": 1,
+            "uid": "u1",
+            "resourceVersion": "1",
+            "annotations": detach,
+        }
+    }
+    aso_run(fake, aso_ready("True", ""))
+    assert fake.applied[0]["metadata"]["annotations"] == detach
+    fake.applied.clear()
+    aso_run(fake, aso_ready("True", ""), config={"annotations": {POLICY: "manage"}})
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}  # admin's choice
+
+
 def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
     skip = {"serviceoperator.azure.com/reconcile-policy": "skip"}
     with pytest.raises(ExecutorError, match="won't apply its spec"):

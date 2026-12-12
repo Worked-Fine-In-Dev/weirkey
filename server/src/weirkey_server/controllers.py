@@ -139,6 +139,7 @@ class ControllerExecutor:
             isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
         ):
             raise InvalidInputError("config.annotations must map strings to strings")
+        defaults = sorted(set(self.explicit_annotations) - set(annotations))
         annotations = {**self.explicit_annotations, **annotations}
         wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
         if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
@@ -153,6 +154,8 @@ class ControllerExecutor:
             "annotations": annotations,
             "wait_seconds": wait,
         }
+        if defaults:
+            plan["default_annotations"] = defaults
         if verb == "apply":
             spec = params.get("spec")
             # An empty spec is allowed: CRD defaults can fill in every field.
@@ -197,6 +200,8 @@ class ControllerExecutor:
                             f"{ref} is annotated so the {self.kind} controller won't apply its "
                             "spec; refusing to report a change that won't happen"
                         )
+                    # A default the admin didn't configure never replaces a value someone set.
+                    kept = {k: found[k] for k in plan.get("default_annotations", ()) if k in found}
                     body: dict[str, Any] = {
                         "apiVersion": f"{group}/{version}",
                         "kind": kind,
@@ -204,7 +209,7 @@ class ControllerExecutor:
                             "name": name,
                             "namespace": ns,
                             "labels": MANAGED_BY,
-                            "annotations": plan["annotations"],
+                            "annotations": {**plan["annotations"], **kept},
                         },
                         "spec": plan["spec"],
                     }
