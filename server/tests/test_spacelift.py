@@ -384,6 +384,16 @@ def test_cancel_before_confirm_discards_the_run() -> None:
     assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
 
 
+def test_failed_cancel_check_discards_the_run() -> None:
+    def broken() -> bool:
+        raise RuntimeError("database unavailable")
+
+    fake = FakeSpacelift()
+    with pytest.raises(RuntimeError):
+        run(fake, dataclasses.replace(grant(), cancelled=broken))
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
 def test_refused_replan_discards_the_full_plan() -> None:
     fake = FakeSpacelift(replan_refused=True)
     with pytest.raises(ExecutorError, match="needs Business"):
