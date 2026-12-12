@@ -1,6 +1,6 @@
 [project]
 name = "weirkey"
-version = "0.1.1"
+version = "0.2.0"
 description = "Python client and CLI for Weirkey, the self-service control layer for AI agents and developers"
 readme = "README.md"
 requires-python = ">=3.12"

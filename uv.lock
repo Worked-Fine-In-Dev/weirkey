@@ -2697,7 +2697,7 @@ wheels = [
 
 [[package]]
 name = "weirkey"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "sdk-python" }
 dependencies = [
     { name = "httpx" },
@@ -2719,7 +2719,7 @@ provides-extras = ["mcp"]
 
 [[package]]
 name = "weirkey-server"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "server" }
 dependencies = [
     { name = "alembic" },
