@@ -286,8 +286,9 @@ is discarded rather than overridden.
 Spacelift can't start a targeted run, so Weirkey starts a tracked run, waits for its plan, then
 replans it with only the approved addresses. Targeted replans need Spacelift's Business plan
 or above. Stacks must have autodeploy off, or Spacelift would apply the full plan before
-Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` discards the run once
-the targeted plan is recorded. Spacelift has no targeted destroy either: on Spacelift,
+Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` starts a proposed run
+instead, which can't be applied and never triggers dependent stacks. It plans the whole stack,
+so Weirkey records only the approved addresses' changes and a count of the others. Spacelift has no targeted destroy either: on Spacelift,
 `terraform.destroy` applies the deletion of resources already removed from the stack's code,
 and fails if the targeted plan does anything else. A run that an approval policy keeps from
 being confirmed is discarded.
@@ -579,6 +580,11 @@ makes existing events fail verification.
 that actor instead of creating another. A token never approves a request whose requester
 issued it, even after rotation: whoever minted a token could also have rotated it. So an
 admin's own request needs an approver whose token another admin issued, or a Slack approval.
+
+**Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
+threads while it waits for the run, so a replica serves about 40 runs at once; further calls
+wait for a free thread. Add replicas to serve more. A run outlives a restart of the replica
+that started it: the runner keeps it, and Weirkey records `"status": "applying"` with its URL.
 
 ## Development
 
