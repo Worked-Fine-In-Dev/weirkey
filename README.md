@@ -224,6 +224,44 @@ Weirkey's own identity needs to get and patch
 deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
 create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
+## Cloud resources through Kubernetes (ACK)
+
+Systems of kind `ack` create, change and delete AWS resources through
+[AWS Controllers for Kubernetes](https://aws-controllers-k8s.github.io/community/). The ACK
+controller holds the AWS credentials; Weirkey writes its custom resources, exactly as approved,
+and hands out nothing:
+
+```bash
+weirkey request --system aws-staging --action aws.apply \
+  --resource buckets.s3.services.k8s.aws/payments-logs \
+  --param 'spec={"name": "acme-payments-logs"}'
+weirkey execute $REQ    # after approval; waits until ACK reports the bucket ready
+```
+
+| Action       | Resources                          | Params             | Weirkey does                                     |
+|--------------|------------------------------------|--------------------|--------------------------------------------------|
+| `aws.apply`  | one `<plural>.<group>/<name>`      | `spec` (needed)    | server-side applies the object with exactly that spec, then waits for `Ready` (or `ACK.ResourceSynced`) |
+| `aws.delete` | one or more `<plural>.<group>/<name>` |                 | deletes the objects, then waits for ACK to delete the AWS resources |
+
+Approvers see the whole spec, and policy can check it via `input.request.scope.params.spec`.
+Weirkey only changes objects it created (labelled `app.kubernetes.io/managed-by: weirkey`), so
+resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition fails the
+request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
+approval window), the request still completes, recording `"ready": false`.
+
+Each system's `config`:
+
+```json
+{"context": "kind-weirkey", "namespace": "cloud", "kinds": ["buckets.s3.services.k8s.aws"],
+ "annotations": {"services.k8s.aws/region": "eu-west-1"}, "wait_seconds": 600}
+```
+
+`kinds` lists the resource types requests may use; anything else is refused. `annotations` go on
+every object. Requests can't set annotations, since ACK reads them for the region, the AWS
+account and adopting existing resources. `context`, `in_cluster`, `namespace` and `namespaces`
+work as for `kubernetes` systems. Weirkey's own identity needs get, create, patch and delete on
+those resource types (the Helm chart's `rbac.cloudResources`).
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -402,9 +440,9 @@ WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/we
 # Policies, and the API against a local OPA server:
 opa test policies
 opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest server/tests/test_policy.py
-# The Kubernetes executor against a real cluster (kind):
+# The Kubernetes and cloud controller executors against a real cluster (kind):
 kind create cluster --name weirkey
-WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py
+WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py server/tests/test_controllers.py
 # New migration after changing models:
 uv run alembic -c server/alembic.ini revision --autogenerate -m "describe change"
 ```

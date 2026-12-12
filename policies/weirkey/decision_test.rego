@@ -88,3 +88,14 @@ test_unknown_env_labels_count_as_production if {
 test_non_production_labels_are_case_insensitive if {
 	weirkey.decision.outcome == "allow" with input as req("kubernetes.rollout_restart", " Staging", "human")
 }
+
+test_cloud_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.apply", "staging", "human")
+	d.outcome == "require_approval"
+	"unlisted write actions need human approval" in d.reasons
+}
+
+test_cloud_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}

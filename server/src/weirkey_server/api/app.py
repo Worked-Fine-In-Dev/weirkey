@@ -10,6 +10,7 @@ from weirkey_server import __version__
 from weirkey_server.api.routes import actors, evidence, requests, slack, systems
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
+from weirkey_server.controllers import AckExecutor
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import Executor, sweep
@@ -44,7 +45,10 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 
 
 def default_executors(settings: Settings) -> dict[str, Executor]:
-    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+    return {
+        "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "ack": AckExecutor(settings.kubeconfig),
+    }
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:

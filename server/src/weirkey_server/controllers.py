@@ -1,0 +1,307 @@
+"""Cloud resources through Kubernetes controllers: ACK (AWS Controllers for Kubernetes).
+
+The controller holds the cloud credentials and turns custom resources (a `Bucket` in
+`s3.services.k8s.aws`, say) into real cloud resources. Weirkey creates, updates and deletes those
+custom resources itself, exactly as approved, and hands out no credentials: a token that can write
+them could create anything the controller's cloud identity can.
+
+A request names one resource type the system allows and an object name. `apply` sends the
+approved spec with server-side apply; `delete` deletes the object, and the controller then deletes
+the cloud resource. Weirkey only touches objects it created, so it can't take over resources
+managed some other way (by GitOps, say). Annotations, which select regions, accounts or adoption
+of existing cloud resources, come only from the system's config, never from a request.
+"""
+
+import json
+import logging
+import re
+import time
+from collections.abc import Callable
+from typing import Any, cast
+
+from kubernetes import client
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import Credential, Grant
+from weirkey_server.k8s import MANAGED_BY, NAME, TIMEOUT, KubernetesExecutor, namespace_for
+from weirkey_server.models import utcnow
+
+TYPE = re.compile(
+    r"^([a-z0-9]+)\.([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+)$"
+)
+FIELD_MANAGER = "weirkey"
+APPLY = "application/apply-patch+yaml"
+POLL_SECONDS = 5.0
+DEFAULT_WAIT_SECONDS = 600
+PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
+log = logging.getLogger(__name__)
+
+
+def parse_resource(ref: str, group_suffix: str) -> tuple[str, str, str]:
+    """`<plural>.<group>/<name>`, e.g. `buckets.s3.services.k8s.aws/logs`, as its three parts."""
+    kind, sep, name = ref.partition("/")
+    m = TYPE.match(kind)
+    if not sep or not m or not m.group(2).endswith(group_suffix) or not NAME.match(name):
+        raise InvalidInputError(
+            f"unsupported resource {ref!r}; use <plural>.<group>/<name> with a group ending in "
+            f"{group_suffix}, e.g. buckets.s3.services.k8s.aws/logs"
+        )
+    return m.group(1), m.group(2), name
+
+
+def _conditions(obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    found = (obj.get("status") or {}).get("conditions") or []
+    return {c["type"]: c for c in found if isinstance(c, dict) and "type" in c}
+
+
+def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool:
+    """Whether a condition describes this generation of the spec, not an earlier one.
+
+    Controllers that report no observed generation at all are taken at their word.
+    """
+    seen = cond.get("observedGeneration", (obj.get("status") or {}).get("observedGeneration"))
+    return not isinstance(seen, int) or seen >= generation
+
+
+def _refusal(exc: ApiException) -> str:
+    try:
+        message = json.loads(exc.body or "{}").get("message")
+    except (ValueError, AttributeError):
+        message = None
+    return f"{exc.status} {message or exc.reason}"[:1000]
+
+
+class ControllerExecutor:
+    """Shared by every cloud controller; subclasses say which controller and how it reports."""
+
+    kind: str  # the system kind, e.g. "ack"
+    prefix: str  # actions are <prefix>.apply and <prefix>.delete
+    group_suffix: str  # API groups the controller serves end with this
+    ready_conditions: tuple[str, ...] = ("Ready",)
+
+    def __init__(
+        self,
+        kubeconfig: str | None = None,
+        api_client: Callable[[dict[str, Any]], client.ApiClient] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._k8s = KubernetesExecutor(kubeconfig, api_client)
+        self._sleep = sleep
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        """The condition that says the controller gave up on the current spec, if any."""
+        return None
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        action = grant.scope["action"]
+        verb = action.removeprefix(f"{self.prefix}.")
+        if verb not in PARAMS:
+            raise InvalidInputError(f"the {self.kind} executor does not support {action}")
+        params = grant.scope.get("params") or {}
+        unknown = sorted(set(params) - PARAMS[verb])
+        if unknown:
+            # Anything an approver sees in a request must mean what it says, so nothing is ignored.
+            raise InvalidInputError(f"{action} does not take params {', '.join(unknown)}")
+        cfg = grant.system_config
+        allowed = cfg.get("kinds")
+        if not isinstance(allowed, list) or not allowed:
+            raise InvalidInputError(
+                f"{grant.system_name} lists no resource types; set config.kinds, "
+                'e.g. ["buckets.s3.services.k8s.aws"]'
+            )
+        refs = sorted(set(grant.scope["resources"]))
+        for ref in refs:
+            plural, group, _ = parse_resource(ref, self.group_suffix)
+            if f"{plural}.{group}" not in allowed:
+                raise InvalidInputError(f"{plural}.{group} is not allowed on {grant.system_name}")
+        annotations = cfg.get("annotations") or {}
+        if not isinstance(annotations, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
+        ):
+            raise InvalidInputError("config.annotations must map strings to strings")
+        wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
+        if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
+            raise InvalidInputError("config.wait_seconds must be a whole number >= 0")
+        plan: dict[str, Any] = {
+            "executor": self.kind,
+            "mode": "run",
+            "action": action,
+            "namespace": namespace_for(grant),
+            "system_config": {k: cfg.get(k) for k in ("context", "in_cluster")},
+            "resources": refs,
+            "annotations": annotations,
+            "wait_seconds": wait,
+        }
+        if verb == "apply":
+            spec = params.get("spec")
+            if len(refs) != 1 or not isinstance(spec, dict) or not spec:
+                raise InvalidInputError(f"{action} needs one resource and its params.spec")
+            plan["spec"] = spec
+        return plan
+
+    def issue(self, grant: Grant, plan: dict[str, Any]) -> Credential:
+        raise InvalidInputError(f"{self.kind} requests are run by Weirkey; use execute")
+
+    def revoke(self, plan: dict[str, Any]) -> None:
+        return  # nothing was handed out
+
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        api = self._k8s._client(plan)
+        objects = client.CustomObjectsApi(api)
+        apis = client.ApisApi(api)
+        ns = plan["namespace"]
+        remaining = (grant.expires_at - utcnow()).total_seconds()
+        deadline = time.monotonic() + max(0.0, min(float(plan["wait_seconds"]), remaining))
+        done: dict[str, Any] = {}
+        for ref in plan["resources"]:
+            try:
+                plural, group, name = parse_resource(ref, self.group_suffix)
+                version, kind = self._discover(apis, objects, group, plural)
+                obj = _Object(objects, group, version, ns, plural, name)
+                current = obj.get()
+                if current is not None and not _ours(current):
+                    raise ExecutorError(
+                        f"{ref} exists and was not created by Weirkey; refusing to change it"
+                    )
+                if plan["action"].endswith(".apply"):
+                    body = {
+                        "apiVersion": f"{group}/{version}",
+                        "kind": kind,
+                        "metadata": {
+                            "name": name,
+                            "namespace": ns,
+                            "labels": MANAGED_BY,
+                            "annotations": plan["annotations"],
+                        },
+                        "spec": plan["spec"],
+                    }
+                    done[ref] = self._wait_ready(obj, obj.apply(body), deadline)
+                else:
+                    done[ref] = self._delete(obj, current is not None, deadline)
+            except Exception as exc:
+                what = f"; already changed: {', '.join(done)}" if done else ""
+                if isinstance(exc, ExecutorError):
+                    raise ExecutorError(f"{exc.detail}{what}") from exc
+                if isinstance(exc, ApiException):
+                    raise ExecutorError(
+                        f"Kubernetes refused to change {ref}: {_refusal(exc)}{what}"
+                    ) from exc
+                raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
+        return {"namespace": ns, "resources": done}
+
+    def _discover(
+        self, apis: client.ApisApi, objects: client.CustomObjectsApi, group: str, plural: str
+    ) -> tuple[str, str]:
+        groups: Any = apis.get_api_versions(_request_timeout=TIMEOUT)
+        found = next((g for g in groups.groups if g.name == group), None)
+        if found is None:
+            raise ExecutorError(
+                f"the cluster has no API group {group}; is the controller installed?"
+            )
+        version = found.preferred_version.version
+        listing: Any = objects.get_api_resources(group, version, _request_timeout=TIMEOUT)
+        res = next((r for r in listing.resources if r.name == plural), None)
+        if res is None or not res.namespaced:
+            raise ExecutorError(f"{group}/{version} has no namespaced resource {plural}")
+        return version, res.kind
+
+    def _wait_ready(
+        self, obj: "_Object", applied: dict[str, Any], deadline: float
+    ) -> dict[str, Any]:
+        generation = applied["metadata"]["generation"]
+        result: dict[str, Any] = {"generation": generation, "ready": False}
+        current: dict[str, Any] | None = applied
+        while True:
+            if current is not None:
+                conds = _conditions(current)
+                failed = self.failure(conds)
+                if failed and _current(current, failed, generation):
+                    reason = failed.get("message") or failed.get("reason") or failed["type"]
+                    raise ExecutorError(f"the {self.kind} controller could not apply it: {reason}")
+                ready = [conds[t] for t in self.ready_conditions if t in conds]
+                if any(
+                    c.get("status") == "True" and _current(current, c, generation) for c in ready
+                ):
+                    result["ready"] = True
+                    return result
+            if time.monotonic() >= deadline:
+                # The change is in; the controller is still working on it.
+                return result
+            self._sleep(POLL_SECONDS)
+            current = obj.get()
+
+    def _delete(self, obj: "_Object", exists: bool, deadline: float) -> dict[str, Any]:
+        if not exists:
+            return {"deleted": True, "already_gone": True}
+        obj.delete()
+        # Finalizers keep the object until the controller has deleted the cloud resource.
+        while obj.get() is not None:
+            if time.monotonic() >= deadline:
+                return {"deleted": False}
+            self._sleep(POLL_SECONDS)
+        return {"deleted": True}
+
+
+def _ours(obj: dict[str, Any]) -> bool:
+    labels = (obj.get("metadata") or {}).get("labels") or {}
+    return all(labels.get(k) == v for k, v in MANAGED_BY.items())
+
+
+class _Object:
+    def __init__(
+        self,
+        api: client.CustomObjectsApi,
+        group: str,
+        version: str,
+        ns: str,
+        plural: str,
+        name: str,
+    ) -> None:
+        self._api, self._args = api, (group, version, ns, plural, name)
+
+    def get(self) -> dict[str, Any] | None:
+        try:
+            found = cast(
+                dict[str, Any],
+                self._api.get_namespaced_custom_object(*self._args, _request_timeout=TIMEOUT),
+            )
+        except ApiException as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return found
+
+    def apply(self, body: dict[str, Any]) -> dict[str, Any]:
+        # The client doesn't decode replies to apply patches, so read the JSON itself.
+        resp: Any = self._api.patch_namespaced_custom_object(
+            *self._args,
+            body,
+            field_manager=FIELD_MANAGER,
+            _content_type=APPLY,
+            _preload_content=False,
+            _request_timeout=TIMEOUT,
+        )
+        applied: dict[str, Any] = json.loads(resp.data)
+        return applied
+
+    def delete(self) -> None:
+        try:
+            self._api.delete_namespaced_custom_object(*self._args, _request_timeout=TIMEOUT)
+        except ApiException as exc:
+            if exc.status != 404:
+                raise
+
+
+class AckExecutor(ControllerExecutor):
+    """AWS Controllers for Kubernetes: systems of kind `ack`, actions `aws.apply`/`aws.delete`."""
+
+    kind = "ack"
+    prefix = "aws"
+    group_suffix = ".services.k8s.aws"
+    # Older ACK runtimes report only ACK.ResourceSynced; newer ones add Ready, which means the same.
+    ready_conditions = ("Ready", "ACK.ResourceSynced")
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        terminal = conditions.get("ACK.Terminal")
+        return terminal if terminal and terminal.get("status") == "True" else None

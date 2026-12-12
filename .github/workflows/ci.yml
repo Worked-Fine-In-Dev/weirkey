@@ -200,10 +200,10 @@ jobs:
           cluster_name: weirkey
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
-      - name: Executor against a kind cluster
+      - name: Executors against a kind cluster
         env:
           WEIRKEY_TEST_KUBECONFIG: /home/runner/.kube/config
-        run: uv run pytest -q server/tests/test_k8s.py
+        run: uv run pytest -q server/tests/test_k8s.py server/tests/test_controllers.py
 
   helm:
     name: helm (${{ matrix.k8s }})
