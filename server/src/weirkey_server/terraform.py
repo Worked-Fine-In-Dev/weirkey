@@ -227,7 +227,7 @@ class TerraformExecutor:
                     tf("apply", "-input=false", "-no-color", LOCK_TIMEOUT, planfile)
                 except ExecutorError as exc:
                     if (workdir / ERRORED_STATE).exists():
-                        _push_errored_state(tf, grant, changes, exc)
+                        _push_errored_state(tf, grant, changes, exc, workdir / ERRORED_STATE)
                     raise
         return {"workspace": plan["workspace"], "changes": changes, "applied": applied}
 
@@ -245,9 +245,22 @@ def _seconds_left(expires_at: datetime) -> float:
 
 
 def _push_errored_state(
-    tf: Callable[..., str], grant: Grant, changes: list[dict[str, Any]], failure: ExecutorError
+    tf: Callable[..., str],
+    grant: Grant,
+    changes: list[dict[str, Any]],
+    failure: ExecutorError,
+    errored: Path,
 ) -> None:
     """Terraform applied changes but couldn't save the state; push it to the backend."""
+    addresses = ", ".join(c["address"] for c in changes)
+    if _encrypted(errored):
+        log.error("encrypted Terraform state for %s could not be saved", grant.request_id)
+        raise ExecutorError(
+            "Terraform applied changes but could not save the new state to the backend. The "
+            "state is encrypted, which state push can't read, so Weirkey couldn't push it and "
+            f"keeps no copy. The backend may be missing changes to: {addresses}. Import or "
+            "reconcile them (tofu import) before anything else runs against this state"
+        ) from failure
     delay = PUSH_BACKOFF
     for attempt in range(PUSH_ATTEMPTS):
         if attempt:
@@ -263,13 +276,20 @@ def _push_errored_state(
             f"backend on retry, so the state is up to date. Check the changes: {failure}"
         ) from failure
     log.error("Terraform state for %s could not be saved to the backend", grant.request_id)
-    addresses = ", ".join(c["address"] for c in changes)
     raise ExecutorError(
         "Terraform applied changes but could not save the new state to the backend, and "
         "Weirkey's retries failed too. Weirkey keeps no copy of state, so the backend may be "
         f"missing changes to: {addresses}. Import or reconcile them (terraform import) before "
         "anything else runs against this state"
     ) from failure
+
+
+def _encrypted(state: Path) -> bool:
+    # OpenTofu state encryption replaces the resources with this field.
+    try:
+        return "encrypted_data" in json.loads(state.read_text())
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _writable_copy(src: Path, dst: Path) -> None:

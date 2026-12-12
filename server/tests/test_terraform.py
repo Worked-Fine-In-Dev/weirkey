@@ -436,6 +436,23 @@ def test_state_is_pushed_after_the_window_ends(root: Path, monkeypatch: pytest.M
     assert timeouts == [terraform.PUSH_TIMEOUT]
 
 
+def test_encrypted_state_is_reported_without_pushing(root: Path) -> None:
+    class Encrypted(FakeTerraform):
+        def __call__(self, args: list[str], cwd: Path, env: dict[str, str], t: float) -> str:
+            out = super().__call__(args, cwd, env, t) if args[1] != "apply" else ""
+            if args[1] == "apply":
+                (cwd / "errored.tfstate").write_text('{"encrypted_data": "x", "meta": {}}')
+                raise ExecutorError("Failed to persist state to backend")
+            return out
+
+    fake = Encrypted([("aws_instance.web", ["create"])])
+    tf = executor(root, fake)
+    g = grant()
+    with pytest.raises(ExecutorError, match="encrypted.*aws_instance.web"):
+        tf.run(g, tf.plan(g))
+    assert "state" not in fake.commands()
+
+
 def test_execute_through_the_api(client: TestClient, app, make_actor, root: Path) -> None:  # type: ignore[no-untyped-def]
     fake = FakeTerraform([("aws_instance.web", ["update"])])
     app.state.executors = {"terraform": executor(root, fake)}
