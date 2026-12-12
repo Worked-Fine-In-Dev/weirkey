@@ -137,6 +137,12 @@ class _Run:
             raise
         if not _confirmable(run):
             return result  # plan-only, or nothing to change
+        if grant.cancelled():
+            self._discard(rid)
+            raise ExecutorError(
+                "the request was cancelled before Weirkey confirmed the run; Weirkey discarded "
+                f"it and nothing was applied ({result['url']})"
+            )
         comment = f"Approved in Weirkey request {grant.request_id}"
         self._call("POST", f"/runs/{rid}/actions/apply", json={"comment": comment})
 
