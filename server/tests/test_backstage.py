@@ -6,11 +6,13 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from jwt.algorithms import ECAlgorithm
+from sqlalchemy import update
 
 from weirkey_server.api.app import create_app
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
+from weirkey_server.models import Actor
 
 from .conftest import ADMIN_TOKEN, auth
 
@@ -177,3 +179,30 @@ def test_admin_cannot_approve_a_request_from_a_backstage_login_they_linked(
     r = client.post(approve, json={"verdict": "approve"})
     assert r.status_code == 403, r.text
     assert "linked the sign-in" in r.json()["detail"]
+
+
+def test_a_backstage_link_with_an_unknown_linker_fails_closed(
+    client: TestClient,
+    make_actor,  # type: ignore[no-untyped-def]
+) -> None:
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    token = client.post(f"/v1/actors/{ops['id']}/tokens").json()["token"]
+    lee = make_actor("lee")
+    link(client, lee, "user:default/lee")
+    with client.app.state.session_factory() as s:  # type: ignore[attr-defined]
+        s.execute(update(Actor).where(Actor.id == lee["id"]).values(external_id_set_by_id=None))
+        s.commit()
+    prod = client.post(
+        "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
+    ).json()
+    req = client.post(
+        "/v1/requests",
+        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
+        headers=auth(token),
+    ).json()
+    approve = f"/v1/requests/{req['id']}/approvals"
+    lee_login = auth(user_token("user:default/lee"))
+    assert client.post(approve, json={"verdict": "approve"}, headers=lee_login).status_code == 403
+    link(client, lee, "user:default/lee")
+    r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
+    assert r.status_code == 200, r.text

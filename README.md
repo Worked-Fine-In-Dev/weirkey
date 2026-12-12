@@ -442,8 +442,12 @@ makes existing events fail verification.
 `external_id` on that actor instead of creating another. Whoever minted a token, or last set an actor's
 `external_id`, can act as that actor, even after rotation. So a request can't be approved by
 the admin who issued the token or linked the login it was submitted or scoped with, nor with
-a token or Slack login that the requester (or the agent's owner) issued or linked. An admin's
-own request needs an approver whose token or link another admin set up.
+a token or sign-in that the requester (or the agent's owner) issued or linked. An admin's
+own request needs an approver whose token or link another admin set up. Links made before
+Weirkey recorded who set them, and requests submitted before then, count as set up by any
+admin: an admin's request can't be approved through such a link, and such a request needs a
+non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
+current `external_id` (`PATCH /v1/actors/{id}`).
 
 ## Development
 
