@@ -1,0 +1,62 @@
+{
+  "name": "backstage-plugin-weirkey",
+  "version": "0.2.0",
+  "description": "Backstage plugin for Weirkey: ask for infrastructure access in plain language and approve teammates' requests, signed in as yourself.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Worked-Fine-In-Dev/weirkey.git",
+    "directory": "backstage-plugin"
+  },
+  "keywords": [
+    "backstage",
+    "backstage-plugin",
+    "weirkey",
+    "access",
+    "approval"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "backstage": {
+    "role": "frontend-plugin",
+    "pluginId": "weirkey"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@backstage/frontend-plugin-api": "^1.0.0",
+    "@backstage/ui": "^0.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.18.7",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  },
+  "overrides": {
+    "react-router-dom": "$react-router-dom"
+  }
+}

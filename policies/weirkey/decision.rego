@@ -45,6 +45,11 @@ approval_reasons contains "production changes need human approval" if {
 	not read_only
 }
 
+approval_reasons contains "production Terraform runs need human approval" if {
+	prod
+	startswith(action, "terraform.")
+}
+
 approval_reasons contains "agents acting in production need human approval" if {
 	prod
 	input.requester.kind == "agent"
