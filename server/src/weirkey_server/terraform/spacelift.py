@@ -156,15 +156,16 @@ class _Run:
         try:
             result["changes"] = changes = self._changes(rid)
             check(changes, plan["targets"], plan["action"])
-            if plan["action"] != "terraform.plan" and utcnow() >= grant.expires_at:
-                raise ExecutorError(
-                    "the window ended before Weirkey finished checking the plan; nothing was "
-                    f"applied ({result['url']})"
-                )
             if grant.cancelled():
                 raise ExecutorError(
                     "the request was cancelled before Weirkey confirmed the run; Weirkey "
                     f"discarded it and nothing was applied ({result['url']})"
+                )
+            # Checked last: the cancel check reads the database and can outlast the window.
+            if plan["action"] != "terraform.plan" and utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    f"applied ({result['url']})"
                 )
         except Exception:
             # An unconfirmed run blocks every later run on the stack.
