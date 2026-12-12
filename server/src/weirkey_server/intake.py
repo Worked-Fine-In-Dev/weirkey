@@ -85,6 +85,7 @@ _TF_ADDRESS = re.compile(
 # Workspace names are case-sensitive, so read them from the original text: the whole word after
 # "workspace", checked once a sentence's final "." is dropped.
 _TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([^\s,;:!?()\"'`]+)")
+_QUOTED = re.compile(r'"[^"]*"')
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
@@ -159,8 +160,13 @@ class RuleBasedProposer:
 
     def _terraform(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
-        workspace = _TF_WORKSPACE.search(text)
-        rest = _TF_WORKSPACE.sub(" ", text)
+        # "workspace" inside a quoted instance key (aws_instance.web["workspace blue"]) is not one.
+        masked = _QUOTED.sub(lambda m: "_" * len(m.group()), text)
+        found = list(_TF_WORKSPACE.finditer(masked))
+        workspace = found[0] if found else None
+        rest = text
+        for m in reversed(found):
+            rest = rest[: m.start()] + " " + rest[m.end() :]
         addresses = list(dict.fromkeys(_TF_ADDRESS.findall(rest)))
         prose = _TF_ADDRESS.sub(" ", rest).lower()
         system = self._pick_system(prose, [s for s in systems if s.kind == "terraform"])
