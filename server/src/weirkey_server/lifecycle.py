@@ -15,6 +15,7 @@ from weirkey_server.models import (
     Actor,
     ActorKind,
     AIProposal,
+    ApiToken,
     Approval,
     ApprovalVerdict,
     DecisionOutcome,
@@ -131,6 +132,21 @@ def load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRe
     return req
 
 
+def credential_controller(actor: Actor, token: ApiToken | None) -> str | None:
+    """Who besides the actor could use this credential.
+
+    For an API token, the admin who minted it. For a Slack, OIDC or Backstage sign-in (no
+    token), the admin who last set the actor's external_id, since they chose which login it is.
+    """
+    return token.issued_by_id if token is not None else actor.external_id_set_by_id
+
+
+def _add_controller(req: AccessRequest, controlled_by: str | None) -> None:
+    controllers = list(req.credential_controller_ids or [])
+    if controlled_by is not None and controlled_by not in controllers:
+        req.credential_controller_ids = [*controllers, controlled_by]
+
+
 def submit(
     session: Session,
     actor: Actor,
@@ -138,7 +154,9 @@ def submit(
     policy: PolicyEngine,
     settings: Settings,
     proposer: Proposer | None = None,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
+    """``controlled_by`` is ``credential_controller`` of the credential used to submit."""
     on_behalf_of_id = body.on_behalf_of_id
     if actor.kind is ActorKind.AGENT:
         if on_behalf_of_id not in (None, actor.owner_id):
@@ -163,6 +181,7 @@ def submit(
         system_id=body.system_id,
         status=S.SUBMITTED,
     )
+    _add_controller(req, controlled_by)
     session.add(req)
     session.flush()
     decision = None
@@ -180,6 +199,7 @@ def submit(
             "justification": body.justification,
             "system_id": body.system_id,
             "on_behalf_of_id": on_behalf_of_id,
+            "credential_controller_id": controlled_by,
         },
     )
     proposal_id = _record_intake(session, req, intake) if intake is not None else None
@@ -255,13 +275,22 @@ def set_scope(
     scope: Scope,
     policy: PolicyEngine,
     settings: Settings,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
     if actor.id != req.requester_id:
         raise ForbiddenError("only the requester can set the scope")
     _check_scope(scope, settings)
     _get_system(session, system_id)
     decision = _evaluate_scope(session, req, system_id, scope, policy, "requester")
-    _record_scope(session, req, actor.id, *decision, source="requester")
+    _add_controller(req, controlled_by)
+    _record_scope(
+        session,
+        req,
+        actor.id,
+        *decision,
+        source="requester",
+        credential_controller_id=controlled_by,
+    )
     return req
 
 
@@ -362,21 +391,27 @@ def approve(
     verdict: ApprovalVerdict,
     comment: str | None,
     via: str = "api",
-    token_issued_by: str | None = None,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
-    """Record a human's verdict. ``token_issued_by`` is who minted the API token in use."""
+    """Record a human's verdict. ``controlled_by`` is ``credential_controller`` of the
+    approver's credential: who minted their API token or linked their sign-in."""
     if req.status is not S.PENDING_APPROVAL:
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
         raise ForbiddenError("only humans can approve requests")
     requester = session.get(Actor, req.requester_id)
-    conflicted = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
-    if approver.id in conflicted:
+    involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
+    if approver.id in involved:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
-    if token_issued_by not in (None, approver.id) and token_issued_by in conflicted:
+    if approver.id in (req.credential_controller_ids or []):
         raise ForbiddenError(
-            "segregation of duties: this token was issued by someone this request involves; "
-            "approve in Slack, or use a token another admin issued you"
+            "segregation of duties: you issued the token or linked the sign-in this request "
+            "was made with"
+        )
+    if controlled_by not in (None, approver.id) and controlled_by in involved:
+        raise ForbiddenError(
+            "segregation of duties: someone this request involves issued your token or linked "
+            "your sign-in; ask another admin to issue your token or link your sign-in"
         )
     if not (approver.is_approver or approver.is_admin):
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")

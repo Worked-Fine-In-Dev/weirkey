@@ -37,7 +37,7 @@ def notify_if_pending(
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=RequestOut)
 def submit_request(
     body: RequestCreate,
-    actor: ActorDep,
+    caller: CallerDep,
     session: SessionDep,
     policy: PolicyDep,
     proposer: ProposerDep,
@@ -45,7 +45,9 @@ def submit_request(
     notifier: NotifierDep,
     background: BackgroundTasks,
 ) -> AccessRequest:
-    req = lifecycle.submit(session, actor, body, policy, settings, proposer)
+    actor = caller.actor
+    controlled_by = lifecycle.credential_controller(actor, caller.token)
+    req = lifecycle.submit(session, actor, body, policy, settings, proposer, controlled_by)
     session.commit()
     session.refresh(req)
     notify_if_pending(background, notifier, req)
@@ -83,15 +85,19 @@ def get_request(request_id: str, actor: ActorDep, session: SessionDep) -> Access
 def set_scope(
     request_id: str,
     body: ScopeUpdate,
-    actor: ActorDep,
+    caller: CallerDep,
     session: SessionDep,
     policy: PolicyDep,
     settings: SettingsDep,
     notifier: NotifierDep,
     background: BackgroundTasks,
 ) -> AccessRequest:
+    actor = caller.actor
     req = lifecycle.load_for_update(session, actor, request_id)
-    lifecycle.set_scope(session, actor, req, body.system_id, body.scope, policy, settings)
+    controlled_by = lifecycle.credential_controller(actor, caller.token)
+    lifecycle.set_scope(
+        session, actor, req, body.system_id, body.scope, policy, settings, controlled_by
+    )
     session.commit()
     session.refresh(req)
     notify_if_pending(background, notifier, req)
@@ -104,9 +110,8 @@ def approve(
 ) -> AccessRequest:
     actor = caller.actor
     req = lifecycle.load_for_update(session, actor, request_id)
-    # A Backstage sign-in is the person's own; only an API token can be minted by someone else.
-    issued_by = caller.token.issued_by_id if caller.token else None
-    lifecycle.approve(session, actor, req, body.verdict, body.comment, token_issued_by=issued_by)
+    controlled_by = lifecycle.credential_controller(actor, caller.token)
+    lifecycle.approve(session, actor, req, body.verdict, body.comment, controlled_by=controlled_by)
     session.commit()
     session.refresh(req)
     return req

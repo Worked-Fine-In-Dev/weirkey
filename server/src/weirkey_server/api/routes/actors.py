@@ -26,7 +26,7 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
             raise InvalidInputError("owner_id must reference a human actor")
-    actor = Actor(**body.model_dump())
+    actor = Actor(**body.model_dump(), external_id_set_by_id=admin.id if body.external_id else None)
     session.add(actor)
     session.flush()
     token = issue_token(session, actor, issued_by=admin)
@@ -71,6 +71,7 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
     changes = body.model_dump(exclude_unset=True)
     if "external_id" in changes and changes["external_id"] != actor.external_id:
         _check_external_id_free(session, changes["external_id"])
+        actor.external_id_set_by_id = admin.id if changes["external_id"] else None
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:

@@ -443,3 +443,39 @@ def test_slack_link_on_existing_actor_keeps_segregation(sc: TestClient, fake: Fa
     _click(sc, "ULEAD", req["id"])
     assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
     assert "slack:ULEAD" in fake.replies()[1]["text"]
+
+
+def test_admin_cannot_link_their_slack_to_an_approver(sc: TestClient, fake: FakeSlack) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    lead = _actor(sc, "lead")
+    req = _submit(sc, ops["token"], _system(sc))
+    linked = sc.patch(
+        f"/v1/actors/{lead['id']}", json={"external_id": "slack:UOPS"}, headers=auth(ops["token"])
+    )
+    assert linked.status_code == 200, linked.text
+    _click(sc, "UOPS", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+    assert "segregation of duties" in fake.replies()[0]["text"]
+
+    # Linked again by an admin the request doesn't involve, the approver can act.
+    sc.patch(f"/v1/actors/{lead['id']}", json={"external_id": "slack:ULEAD"})
+    _click(sc, "ULEAD", req["id"])
+    assert sc.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"
+
+
+def test_admin_cannot_approve_a_slack_request_from_a_login_they_linked(
+    sc: TestClient, fake: FakeSlack
+) -> None:
+    ops = sc.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    dev = _actor(sc, "dev")
+    sc.patch(
+        f"/v1/actors/{dev['id']}", json={"external_id": "slack:UDEV"}, headers=auth(ops["token"])
+    )
+    _system(sc)
+    form = {"text": "restart the payments pods in staging", "user_id": "UDEV"}
+    _post(sc, "/v1/slack/commands", {**form, "response_url": RESPONSE_URL})
+    (req,) = sc.get("/v1/requests").json()
+    assert req["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = sc.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
