@@ -113,7 +113,9 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
 
 
 def _get(session: Session, actor_id: str, for_update: bool = False) -> Actor:
-    actor = session.get(Actor, actor_id, with_for_update=for_update, populate_existing=for_update)
+    # FOR NO KEY UPDATE: rows that reference the actor (tokens, evidence) can still be inserted.
+    lock = {"key_share": True} if for_update else None
+    actor = session.get(Actor, actor_id, with_for_update=lock, populate_existing=for_update)
     if actor is None:
         raise NotFoundError("actor not found")
     return actor
