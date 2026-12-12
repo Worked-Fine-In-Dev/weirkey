@@ -53,4 +53,8 @@ def weirkey_tools(
     if unknown := set(names) - set(AccessTools.NAMES):
         raise ValueError(f"unknown Weirkey tools: {', '.join(sorted(unknown))}")
     tools = AccessTools(make_client)
-    return [tool(name)(_as_json(getattr(tools, name))) for name in names]
+    made = [tool(name)(_as_json(getattr(tools, name))) for name in names]
+    for t in made:
+        # Requests change state and their status changes, so a cached answer would be wrong.
+        t.cache_function = lambda _args, _result: False
+    return made

@@ -158,3 +158,20 @@ def test_agent_requests_access(tools: dict[str, BaseTool]) -> None:
     )
     result = Crew(agents=[agent], tasks=[task]).kickoff()
     assert json.loads(result.raw)["status"] == "pending_approval"
+
+
+def test_results_are_never_cached(api: FakeWeirkey, tools: dict[str, BaseTool]) -> None:
+    agent = Agent(
+        role="ops",
+        goal="Restart payments in staging",
+        backstory=WEIRKEY_INSTRUCTIONS,
+        tools=list(tools.values()),
+        llm=Scripted(model="scripted"),
+    )
+    task = Task(
+        description="Restart payments in staging", expected_output="the request", agent=agent
+    )
+    crew = Crew(agents=[agent], tasks=[task], cache=True)
+    assert json.loads(crew.kickoff().raw)["status"] == "pending_approval"
+    api.status = "approved"
+    assert json.loads(crew.kickoff().raw)["status"] == "approved"
