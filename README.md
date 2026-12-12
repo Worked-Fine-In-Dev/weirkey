@@ -368,14 +368,26 @@ self-managed GitLab.
 Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
 (GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
 which works as on GitHub Actions. Start from
-[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml) and set
-`RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`. Make
+[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml) and
+commit a `weirkey-requirements.txt` (below). Make
 `ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
 protected, masked variables, so pipelines on other branches and from forks never get them.
 GitLab gives protected variables to every protected branch and tag, so make `ref` the
 project's only protected ref, or keep the configuration in a project used only by Weirkey. On
 GitLab Premium, you can instead scope the variables to the job's `weirkey` environment and
 protect that environment so only `ref`'s maintainers can deploy to it.
+
+The job that gets `WEIRKEY_RUNNER_TOKEN` installs the SDK from PyPI, so the example pipelines
+install only the exact versions and hashes in a `weirkey-requirements.txt` at the root of the
+repository (`pip install --require-hashes --no-deps`). A new release of the SDK or any of its
+dependencies then never runs with the token. Generate the file for an exact Weirkey release
+that has `weirkey terraform run`, commit it, and review its diff whenever you change the
+release:
+
+```sh
+echo 'weirkey==RELEASE_VERSION' |
+  uv pip compile --universal --generate-hashes --python-version 3.12 - -o weirkey-requirements.txt
+```
 
 ### Azure DevOps Pipelines
 
@@ -393,7 +405,7 @@ Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and
 Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
 Start from
 [`examples/azure-devops/weirkey.azure-pipelines.yml`](examples/azure-devops/weirkey.azure-pipelines.yml)
-and set `RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`.
+and commit `weirkey-requirements.txt` as for GitLab CI.
 Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the `weirkey` variable group and
 service connections, and give each a Branch control check that allows only `ref`: anyone who
 can edit a pipeline on another branch could otherwise use them. Azure DevOps passes secret
