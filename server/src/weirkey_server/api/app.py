@@ -26,6 +26,7 @@ from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
+from weirkey_server.terraform.circleci import CircleCi
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.hcp import HcpTerraform
@@ -100,6 +101,10 @@ def default_executors(
         settings.bitbucket_api_url,
         runs,
     )
+    circle_token = settings.circleci_token
+    circleci = CircleCi(
+        circle_token.get_secret_value() if circle_token else None, settings.circleci_url, runs
+    )
     runners: list[Runner] = [
         hcp,
         spacelift,
@@ -109,6 +114,7 @@ def default_executors(
         azure_devops,
         jenkins,
         bitbucket,
+        circleci,
     ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(

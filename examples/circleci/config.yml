@@ -1,0 +1,63 @@
+# .circleci/config.yml (or merge into yours): the pipeline Weirkey triggers for an approved
+# Terraform request. Ordinary pipelines leave weirkey_run empty, so the weirkey workflow doesn't
+# run in them.
+version: 2.1
+
+parameters:
+  weirkey_run:
+    type: string
+    default: ""
+  workspace:
+    type: string
+    default: "."
+
+jobs:
+  weirkey:
+    docker:
+      - image: cimg/python:3.13
+    environment:
+      # Set here, not as a parameter, so a run can't send the runner token elsewhere.
+      WEIRKEY_API_URL: https://weirkey.example.com
+      # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
+      # Replace RELEASE_VERSION with a release that has `weirkey terraform run` before use.
+      WEIRKEY_SDK: weirkey==RELEASE_VERSION
+      # Parameters go through the environment, never into a command.
+      WEIRKEY_RUN_ID: << pipeline.parameters.weirkey_run >>
+      WEIRKEY_WORKSPACE: << pipeline.parameters.workspace >>
+    steps:
+      - checkout
+      - run:
+          name: weirkey terraform run
+          # Long enough for a slow apply; Weirkey cancels a pipeline only before its apply starts.
+          no_output_timeout: 6h
+          command: |
+            set -eu
+            if ! printf '%s' "$WEIRKEY_RUN_ID" | grep -Eqx '[0-9a-f-]{36}' ||
+               ! printf '%s' "$WEIRKEY_WORKSPACE" | grep -Eqx '\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+               printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
+              echo "invalid weirkey_run or workspace"; exit 1
+            fi
+            # Or use an image with your own Terraform.
+            wget -qO- https://apt.releases.hashicorp.com/gpg |
+              sudo gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
+            echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
+              sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+            sudo apt-get update -qq && sudo apt-get install -qq -y terraform >/dev/null
+            python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
+            export WEIRKEY_PIPELINE_URL="$CIRCLE_BUILD_URL"
+            cd "$WEIRKEY_WORKSPACE"
+            terraform init -input=false
+            /tmp/weirkey/bin/weirkey terraform run
+
+workflows:
+  weirkey:
+    when:
+      and:
+        - equal: [api, << pipeline.trigger_source >>]
+        - not:
+            equal: ["", << pipeline.parameters.weirkey_run >>]
+    jobs:
+      - weirkey:
+          # Holds WEIRKEY_RUNNER_TOKEN and the cloud credentials. Restrict it to this project and
+          # to config.ref with an expression restriction, like: pipeline.git.branch == "main"
+          context: weirkey
