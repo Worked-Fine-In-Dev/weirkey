@@ -52,6 +52,7 @@ class FakeGitLab:
             "FAKE_TF_LOG": str(self.log),
             "PLANFILE": str(tmp / "plan.tfplan"),
             "CI_COMMIT_SHA": "abc123",
+            "WEIRKEY_WORKSPACE": "live/pay",
             "CI_JOB_URL": JOB_URL,
         }
         monkeypatch.setattr(
