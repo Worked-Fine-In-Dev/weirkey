@@ -30,6 +30,8 @@ mcp = ["mcp>=2.3,<3"]
 langchain = ["langchain-core>=1.2.5,<2"]
 openai-agents = ["openai-agents>=0.27,<1"]
 agent-framework = ["agent-framework-core>=1.27,<2"]
+# google-adk holds opentelemetry-api, tenacity and websockets a little older in the shared
+# lockfile; none of those versions lacks a security fix, so it stays in the lockfile.
 google-adk = ["google-adk>=2.16,<3"]
 llama-index = ["llama-index-core>=0.14.25,<0.15"]
 azure-ai-foundry = ["azure-ai-projects>=2.12,<3"]
