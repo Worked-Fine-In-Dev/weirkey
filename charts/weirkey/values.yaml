@@ -23,6 +23,9 @@ secrets:
   WEIRKEY_SLACK_BOT_TOKEN: ""
   # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
   WEIRKEY_HCP_TERRAFORM_TOKEN: ""
+  # A Spacelift API key that can trigger, replan, confirm and discard runs on the configured stacks.
+  WEIRKEY_SPACELIFT_API_KEY_ID: ""
+  WEIRKEY_SPACELIFT_API_KEY_SECRET: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
 existingSecret: ""

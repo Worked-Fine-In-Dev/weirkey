@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     kubeconfig: str | None = None
     hcp_terraform_token: SecretStr | None = None
     hcp_terraform_address: str = "https://app.terraform.io"
+    spacelift_endpoint: str | None = None
+    spacelift_api_key_id: str | None = None
+    spacelift_api_key_secret: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
     @field_validator("bootstrap_admin_token", "evidence_key")

@@ -17,8 +17,9 @@ from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.k8s import KubernetesExecutor
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
-from weirkey_server.terraform import TerraformExecutor
+from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.hcp import HcpTerraform
+from weirkey_server.terraform.spacelift import Spacelift
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +49,16 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 def default_executors(settings: Settings) -> dict[str, Executor]:
     token = settings.hcp_terraform_token
     hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
+    secret = settings.spacelift_api_key_secret
+    spacelift = Spacelift(
+        settings.spacelift_endpoint,
+        settings.spacelift_api_key_id,
+        secret.get_secret_value() if secret else None,
+    )
+    runners: list[Runner] = [hcp, spacelift]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
-        "terraform": TerraformExecutor({hcp.name: hcp}),
+        "terraform": TerraformExecutor({r.name: r for r in runners}),
     }
 
 
