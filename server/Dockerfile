@@ -1,4 +1,4 @@
-FROM python:3.12-slim AS build
+FROM python:3.12-alpine AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /usr/local/bin/uv
 
@@ -19,12 +19,12 @@ COPY server/alembic.ini server/
 RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
 
 # Runtime image: no uv or pip, OS packages patched at build time.
-FROM python:3.12-slim
+FROM python:3.12-alpine
 
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+RUN apk upgrade --no-cache \
     && python -m pip uninstall -y pip \
-    && groupadd --system --gid 10001 weirkey \
-    && useradd --system --uid 10001 --gid 10001 --no-create-home weirkey \
+    && addgroup -S -g 10001 weirkey \
+    && adduser -S -D -H -u 10001 -G weirkey weirkey \
     && mkdir -p /app/data && chown weirkey:weirkey /app/data
 
 COPY --from=build /app/.venv /app/.venv
