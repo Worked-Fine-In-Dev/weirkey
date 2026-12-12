@@ -286,8 +286,9 @@ is discarded rather than overridden.
 Spacelift can't start a targeted run, so Weirkey starts a tracked run, waits for its plan, then
 replans it with only the approved addresses. Targeted replans need Spacelift's Business plan
 or above. Stacks must have autodeploy off, or Spacelift would apply the full plan before
-Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` discards the run once
-the targeted plan is recorded. Spacelift has no targeted destroy either: on Spacelift,
+Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` starts a proposed run
+instead, which can't be applied and never triggers dependent stacks. It plans the whole stack,
+so Weirkey records only the approved addresses' changes and a count of the others. Spacelift has no targeted destroy either: on Spacelift,
 `terraform.destroy` applies the deletion of resources already removed from the stack's code,
 and fails if the targeted plan does anything else. A run that an approval policy keeps from
 being confirmed is discarded.
