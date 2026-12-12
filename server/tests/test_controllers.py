@@ -196,6 +196,75 @@ def test_aso_plan_refuses(g: Grant, match: str) -> None:
         AsoExecutor(api_client=no_cluster).plan(g)
 
 
+ACCOUNTS = "storageaccounts.storage.azure.com"
+STAGING = "/subscriptions/0000/resourceGroups/staging"
+
+
+def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
+    return aso_grant(
+        resources=[f"{ACCOUNTS}/acme"],
+        params={"spec": spec},
+        config={"kinds": [RGS, ACCOUNTS], **config},
+    )
+
+
+@pytest.mark.parametrize(
+    ("g", "match"),
+    [
+        (aso_grant(params={"spec": {"azureName": "prod-rg"}}), "can't set azureName"),
+        (
+            aso_spec({"owner": {"armId": "/subscriptions/0000/resourceGroups/prod"}}),
+            "spec.owner must be",
+        ),
+        (aso_spec({"owner": {"name": "payments", "armId": STAGING}}), "spec.owner must be"),
+        (aso_spec({"owner": {}}), "spec.owner must be"),
+        (aso_spec({"owner": "payments"}), "spec.owner must be"),
+        (aso_spec({"owner": {"name": "Not_A_Name"}}), "spec.owner must be"),
+        (
+            aso_spec({"networkAcls": {"virtualNetworkRules": [{"reference": {"armId": STAGING}}]}}),
+            r"spec.networkAcls.virtualNetworkRules\[0\].reference.armId .* outside",
+        ),
+        (
+            aso_spec(
+                {"x": {"armId": "/subscriptions/0000/resourceGroups/prod"}}, arm_scopes=[STAGING]
+            ),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec({"x": {"armId": f"{STAGING}-old"}}, arm_scopes=[STAGING]),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec({"x": {"armId": f"{STAGING}/../prod"}}, arm_scopes=[STAGING]),
+            "outside the ARM scopes",
+        ),
+        (aso_spec({"x": {"armId": 1}}, arm_scopes=[STAGING]), "outside the ARM scopes"),
+        (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=STAGING), "config.arm_scopes must list ARM IDs"),
+    ],
+)
+def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        AsoExecutor(api_client=no_cluster).plan(g)
+
+
+@pytest.mark.parametrize(
+    "g",
+    [
+        aso_spec({"owner": {"name": "payments"}, "location": "westeurope"}),
+        aso_spec({"owner": {"name": "payments", "group": "resources.azure.com", "kind": "X"}}),
+        aso_grant(params={"spec": {"azureName": "payments"}}, config={"allow_azure_name": True}),
+        aso_spec(
+            {"x": [{"armId": STAGING.upper() + "/providers/Microsoft.Network/virtualNetworks/v"}]},
+            arm_scopes=[STAGING],
+        ),
+        aso_grant(action="azure.delete", params={}),
+    ],
+)
+def test_aso_plan_allows_specs_within_the_system(g: Grant) -> None:
+    AsoExecutor(api_client=no_cluster).plan(g)
+
+
 class FakeCluster:
     """Just enough of CustomObjectsApi and ApisApi; `react` plays the controller."""
 
