@@ -168,3 +168,28 @@ def test_sagemaker_example() -> None:
     timeout = int(re.search(r"timeout=(\d+)", ask)[1])  # type: ignore[index]
     assert ast.literal_eval(steps["request_gpus"]["max_runtime_in_seconds"]) > timeout
     assert "train(request_gpus())" in src
+
+
+def test_runs_off_the_main_thread(app, as_dev: None, staging: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
+    from concurrent.futures import ThreadPoolExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    with ThreadPoolExecutor(1) as pool:  # how Prefect runs submitted tasks
+        shown = pool.submit(request_access, "scale web", **scale(staging)).result()
+    assert shown["status"] == "approved"
+
+
+def test_cancelled_when_the_orchestrator_stops_the_step(
+    as_dev: None, staging: dict[str, Any], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stopped(BaseException):  # like Dagster's DagsterExecutionInterruptedError
+        pass
+
+    def stop(seconds: float) -> None:
+        raise Stopped
+
+    monkeypatch.setattr("weirkey.client.time.sleep", stop)
+    with pytest.raises(Stopped):
+        request_access("scale web", **scale(staging))
+    (req,) = client.get("/v1/requests").json()
+    assert req["status"] == "cancelled"

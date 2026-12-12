@@ -140,6 +140,22 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
   with Python 3.12, the same version you build the pipeline with.
 - **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
 
+## Dagster and Prefect
+
+`weirkey.dagster.request_access` and `weirkey.prefect.request_access` take the same arguments
+as the [SageMaker step](#sagemaker-pipelines) and fail unless the request is approved (or done,
+with `execute=True`). A request still undecided after `timeout`, or when the run is stopped, is
+cancelled.
+
+- **Dagster:** call it from an asset or op, and make the next asset depend on it. It raises
+  `dagster.Failure` without retries. Install `weirkey[dagster]`.
+  [examples/dagster](examples/dagster/definitions.py)
+- **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
+  Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
+  [examples/prefect](examples/prefect/flow.py)
+- **Token:** set `WEIRKEY_API_URL` and `WEIRKEY_TOKEN`, or `WEIRKEY_TOKEN_SECRET` with the
+  matching cloud extra, on the code location or work pool.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
