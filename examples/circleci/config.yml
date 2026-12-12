@@ -61,4 +61,5 @@ workflows:
       - weirkey:
           # Holds WEIRKEY_RUNNER_TOKEN and the cloud credentials. Restrict it to this project and
           # to config.ref with an expression restriction, like: pipeline.git.branch == "main"
+          # GitHub App projects also need: and pipeline.config.ref == "refs/heads/main"
           context: weirkey
