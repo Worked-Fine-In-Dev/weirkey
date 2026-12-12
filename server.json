@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Worked-Fine-In-Dev/weirkey",
+  "title": "Weirkey",
+  "description": "Ask for infrastructure access in plain language: policy-checked, human-approved, short-lived.",
+  "repository": {
+    "url": "https://github.com/Worked-Fine-In-Dev/weirkey",
+    "source": "github",
+    "subfolder": "sdk-python"
+  },
+  "websiteUrl": "https://github.com/Worked-Fine-In-Dev/weirkey",
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "weirkey",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "mcp>=2.3,<3",
+          "description": "Installs the MCP extra (weirkey[mcp])"
+        }
+      ],
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "WEIRKEY_API_URL",
+          "description": "URL of your Weirkey control plane, e.g. https://weirkey.example.com",
+          "isRequired": true
+        },
+        {
+          "name": "WEIRKEY_TOKEN",
+          "description": "Agent token from `weirkey actors add <name> --kind agent`; agents can request access but never approve it",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

@@ -85,6 +85,8 @@ stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
 Cursor and other MCP clients can ask for access with no code. Setup: [examples/mcp](examples/mcp).
+It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
+`io.github.Worked-Fine-In-Dev/weirkey`.
 
 | Tool | What it does |
 |---|---|

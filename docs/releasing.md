@@ -7,12 +7,14 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | SDK, CLI and MCP server | PyPI `weirkey` |
 | Control plane | PyPI `weirkey-server` |
 | Container image (amd64, arm64) | `ghcr.io/worked-fine-in-dev/weirkey-server:X.Y.Z` and `:latest` |
-| Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` |
+| Container image mirror (optional) | Docker Hub `$DOCKERHUB_IMAGE:X.Y.Z` and `:latest` |
+| Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
+| MCP server listing | MCP Registry `io.github.Worked-Fine-In-Dev/weirkey` |
 | Release notes | GitHub Releases |
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
-`sdk-python/pyproject.toml`, `server/pyproject.toml`, and `version`/`appVersion` in
-`charts/weirkey/Chart.yaml`, and a reviewer approves the run in the `release` environment.
+`sdk-python/pyproject.toml`, `server/pyproject.toml`, `version`/`appVersion` and the
+`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, and both versions in `server.json`, and a reviewer approves the run in the `release` environment.
 
 ## One-time setup
 
@@ -27,6 +29,17 @@ Nothing is published unless the tagged commit is on `main`, the tag matches the 
    update and deletion to maintainers, so nobody else can push or move a release tag.
 4. **GHCR visibility.** After the first release, set the `weirkey-server` and `charts/weirkey`
    packages to public in the organization's package settings, and link them to this repository.
+5. **Docker Hub mirror (optional).** Create the repository on hub.docker.com and an access token
+   with *Read & Write*. On the `release` environment add the variable `DOCKERHUB_IMAGE` (e.g.
+   `weirkey/weirkey-server`) and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Without
+   the variable the mirror is skipped.
+6. **Artifact Hub.** Sign in at artifacthub.io, *Control Panel → Add repository*, kind *Helm
+   charts*, URL `oci://ghcr.io/worked-fine-in-dev/charts/weirkey`. Optionally add a *Container
+   images* repository for `oci://ghcr.io/worked-fine-in-dev/weirkey-server`.
+7. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
+   grants the `io.github.Worked-Fine-In-Dev/*` namespace. The registry only accepts the listing if
+   the `weirkey` PyPI description contains `<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->`
+   (kept at the end of `sdk-python/README.md`).
 
 ## Rehearsing on TestPyPI
 
@@ -50,7 +63,7 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 ## Cutting a release
 
 ```bash
-# bump the four versions above, merge to main, then:
+# bump the versions above (and regenerate server/openapi.json), merge to main, then:
 git tag v0.1.0 && git push origin v0.1.0
 # then approve the run under Actions → release → Review deployments
 ```
