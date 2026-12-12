@@ -230,7 +230,7 @@ def test_the_example_build() -> None:
     kts = (root / "settings.kts").read_text()
     assert 'scriptContent = "sh .teamcity/weirkey.sh"' in kts
     assert 'password("env.WEIRKEY_RUNNER_TOKEN", "credentialsJSON:' in kts
-    assert "executionTimeoutMin = 0" in kts
+    assert "executionTimeoutMin = 1440" in kts
     script = (root / "weirkey.sh").read_text()
     assert "%" not in script.replace("'%s'", ""), "TeamCity would substitute %parameters%"
     assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"

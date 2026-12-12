@@ -33,8 +33,9 @@ object Weirkey : BuildType({
         }
     }
 
-    // Weirkey cancels a build only before its apply starts: never time out a slow apply.
+    // Weirkey cancels a build only before its apply starts, so don't stop a slow apply. 0 would
+    // fall back to the server's default build timeout; set a limit longer than any apply.
     failureConditions {
-        executionTimeoutMin = 0
+        executionTimeoutMin = 1440
     }
 })
