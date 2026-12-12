@@ -73,6 +73,8 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
     if "external_id" in changes and changes["external_id"] != actor.external_id:
         _check_external_id_free(session, changes["external_id"])
         actor.external_id_set_by_id = admin.id if changes["external_id"] else None
+    elif changes.get("external_id") and actor.external_id_set_by_id is None:
+        actor.external_id_set_by_id = admin.id  # re-linked: it was linked before we recorded who
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:
