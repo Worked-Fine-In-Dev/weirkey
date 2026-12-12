@@ -73,6 +73,16 @@ class TokenOut(BaseModel):
     token: str
 
 
+class OidcConfigOut(BaseModel):
+    issuer: str
+    client_id: str
+    user_claim: str
+
+
+class AuthConfigOut(BaseModel):
+    oidc: OidcConfigOut | None
+
+
 class RevokedOut(BaseModel):
     revoked: int
 

@@ -424,6 +424,25 @@
         "title": "ApprovalVerdict",
         "type": "string"
       },
+      "AuthConfigOut": {
+        "properties": {
+          "oidc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OidcConfigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "oidc"
+        ],
+        "title": "AuthConfigOut",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "expires_at": {
@@ -540,6 +559,29 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "OidcConfigOut": {
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "user_claim": {
+            "title": "User Claim",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "client_id",
+          "user_claim"
+        ],
+        "title": "OidcConfigOut",
         "type": "object"
       },
       "PlanReport": {
@@ -1799,6 +1841,28 @@
         "summary": "Create Token",
         "tags": [
           "actors"
+        ]
+      }
+    },
+    "/v1/auth/config": {
+      "get": {
+        "description": "How people can sign in. Needs no token, so `weirkey login` can find the provider.",
+        "operationId": "auth_config_v1_auth_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Auth Config",
+        "tags": [
+          "auth"
         ]
       }
     },
