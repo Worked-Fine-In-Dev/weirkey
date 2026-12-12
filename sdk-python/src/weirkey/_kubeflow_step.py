@@ -22,7 +22,6 @@ def request_access(
     import contextlib
     import io
     import json
-    import sys
 
     from weirkey.cli import app
 
@@ -35,30 +34,34 @@ def request_access(
             return [whole(x) for x in v]
         return v
 
-    args = ["gate", text, "--json", "--timeout", str(timeout_seconds)]
+    args = ["gate", "--json", "--timeout", str(timeout_seconds)]
     if system:
         args += ["--system", system]
     if justification:
         args += ["--justification", justification]
     if action:
         args += ["--action", action, "--duration", str(duration_seconds)]
-        args += [arg for r in resources or [] for arg in ("--resource", r)]
-        args += [
-            arg
-            for k, v in whole(params or {}).items()
-            for arg in ("--param", f"{k}={json.dumps(v)}")
-        ]
+    # Passed even without an action, so gate rejects them instead of dropping them.
+    args += [arg for r in resources or [] for arg in ("--resource", r)]
+    args += [
+        arg for k, v in whole(params or {}).items() for arg in ("--param", f"{k}={json.dumps(v)}")
+    ]
     if execute:
         args.append("--execute")
+    # `--` so request text starting with a dash is never read as an option.
+    args += ["--", text]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         code = app(args, prog_name="weirkey", standalone_mode=False)
-    shown = out.getvalue()
-    sys.stdout.write(shown)
-    req = json.loads(shown) if shown.strip() else {}
-    if code or not req:
-        raise RuntimeError(
-            f"Weirkey request {req.get('id', '(not created)')} is {req.get('status', 'failed')}, "
-            f"not {'completed' if execute else 'approved'}"
-        )
+    req = json.loads(out.getvalue()) if out.getvalue().strip() else {}
+    if not req:
+        raise RuntimeError("weirkey gate failed; its error is above")
+    # Anyone who can read the logs sees this; print only what the run needs.
+    last = (req.get("decisions") or [None])[-1]
+    shown = {k: req.get(k) for k in ("id", "status", "system_id", "scope")}
+    shown["policy"] = last and {"outcome": last["outcome"], "reasons": last["reasons"]}
+    print(json.dumps(shown, indent=2))
+    if code:
+        want = "completed" if execute else "approved"
+        raise RuntimeError(f"Weirkey request {req['id']} is {req['status']}, not {want}")
     return str(req["id"])
