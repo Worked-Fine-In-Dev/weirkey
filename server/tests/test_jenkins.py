@@ -256,7 +256,10 @@ def test_job_names_with_spaces_are_quoted() -> None:
     assert Jenkins(URL, "u", TOKEN, None)._job(plan) == URL + "/job/Platform%20Team/job/weirkey"
 
 
-HASHED_INSTALL = '/bin/pip" install -q --require-hashes --no-deps -r weirkey-requirements.txt'
+HASHED_INSTALL = (
+    '/bin/pip" install -q --require-hashes --only-binary :all: --no-deps'
+    " -r weirkey-requirements.txt"
+)
 
 
 def test_the_example_jenkinsfile() -> None:
@@ -265,6 +268,7 @@ def test_the_example_jenkinsfile() -> None:
     script = text[text.index("sh '''") + 6 : text.rindex("'''")]
     lines = [line.strip() for line in script.splitlines()]
     assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert any("-m venv --clear " in line for line in lines), "fresh venv"
     assert "weirkey==" not in text
     assert "${" not in script, "parameters go through env, never into sh"
     assert script.rstrip().endswith('"$venv/bin/weirkey" terraform run')
