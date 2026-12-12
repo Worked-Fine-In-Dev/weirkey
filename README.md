@@ -525,8 +525,8 @@ Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substituti
 `_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
-and set `RELEASE_VERSION`, `WEIRKEY_API_URL` and the runner token's secret in it. Turn off the
-trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
 Application Default Credentials, such as Workload Identity on its service account, which need
 `roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
 account; set `WEIRKEY_RUNNER_TOKEN` too.
@@ -546,8 +546,8 @@ trigger rather than one that runs on pushes, and protect `ref`.
 `repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
 `ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
 runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), and set `RELEASE_VERSION`
-and `WEIRKEY_API_URL` in it. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
+and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
 used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
 
 Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
@@ -574,8 +574,8 @@ could use them.
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
 build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, and set
-`RELEASE_VERSION` and `WEIRKEY_API_URL` in `weirkey.sh`. Give the VCS root a branch
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
 specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
 `WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
 and `WEIRKEY_RUNNER_TOKEN`.
