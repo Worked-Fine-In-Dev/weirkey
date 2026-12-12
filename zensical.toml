@@ -1,0 +1,73 @@
+[project]
+site_name = "Weirkey"
+site_description = "Policy-checked, human-approved, short-lived infrastructure access for AI agents and developers"
+site_url = "https://worked-fine-in-dev.github.io/weirkey/"
+repo_url = "https://github.com/Worked-Fine-In-Dev/weirkey"
+repo_name = "Worked-Fine-In-Dev/weirkey"
+edit_uri = "edit/main/docs/"
+copyright = "Copyright &copy; Worked Fine In Dev LLC. Weirkey is a trademark of Worked Fine In Dev LLC."
+nav = [
+  { "Home" = "index.md" },
+  { "Quickstart" = "quickstart.md" },
+  { "How it works" = "concepts.md" },
+  { "Guides" = [
+    { "AI intake" = "guides/intake.md" },
+    { "Policy" = "guides/policy.md" },
+    { "MCP server" = "guides/mcp.md" },
+    { "Python SDK" = "guides/sdk-python.md" },
+    { "CLI" = "guides/cli.md" },
+    { "GitHub Action" = "guides/github-action.md" },
+    { "Slack approvals" = "guides/slack.md" },
+    { "Kubernetes executor" = "guides/kubernetes.md" },
+  ] },
+  { "Deploy" = [
+    { "Install" = "deploy/install.md" },
+    { "Configuration" = "reference/configuration.md" },
+  ] },
+  { "Reference" = [
+    { "API" = "reference/api.md" },
+  ] },
+  { "Contributing" = [
+    { "Development" = "development.md" },
+    { "Releasing" = "releasing.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.details = {}

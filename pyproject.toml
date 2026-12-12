@@ -12,6 +12,7 @@ dev = [
     "pytest>=9.2",
     "ruff>=0.17.7",
 ]
+docs = ["zensical>=0.1.6"]
 
 [tool.uv]
 package = false

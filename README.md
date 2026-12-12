@@ -5,11 +5,14 @@ infrastructure access or actions in plain language; AI scopes the request, deter
 policy decides, a human approves when needed, and every step lands in a tamper-evident
 evidence log.
 
+**[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
+**[5-minute quickstart](docs/quickstart.md)** ·
+[How it works](docs/concepts.md) ·
+[Install](docs/deploy/install.md)
+
 > Status: 0.1 MVP. The API, OPA policy, AI intake, approvals (API, CLI, Slack), the Kubernetes
 > executor, the evidence log, the Python SDK, the MCP server, Docker Compose and the Helm chart
 > work today. See [Roadmap](#roadmap).
-
-## How a request flows
 
 ```
 ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
@@ -17,412 +20,41 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
    └─────────────┴──────────────┴─────────────── evidence log (hash-chained) ┴─────────────┴──────────────┘
 ```
 
-| Status             | Meaning                                                      |
-|--------------------|--------------------------------------------------------------|
-| `submitted`        | Text received, no scope yet (AI intake could not scope it)   |
-| `scoped`           | Precise scope set: system, action, resources, duration       |
-| `pending_approval` | Policy says a human must approve                             |
-| `approved`         | Granted until `expires_at`                                   |
-| `denied`           | Policy or approver said no                                   |
-| `expired`          | Approval window elapsed                                      |
-| `cancelled`        | Withdrawn by requester or admin                              |
-| `executing`        | Weirkey is making the change, or credentials are live until `expires_at` |
-| `completed`        | Change made, or the access window ended and credentials were revoked |
-| `failed`           | The target system refused the change or the credentials      |
+## Try it
 
-Guardrails built into the core:
-
-- **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
-  tables and separate evidence events.
-- **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
-  approve. The requester, the human an agent acts for, and an agent's owner cannot approve.
-  Agents cannot approve at all.
-- **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
-  on that owner's behalf.
-- **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
-  the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
-- **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,
-  covers the previous event's hash; `GET /v1/evidence/verify` re-walks the chain. Keep the key
-  outside the database: anyone holding both can rewrite the log undetected.
-
-## AI intake
-
-A request with `text` but no `scope` goes to the proposer, which picks one registered system
-(or only `system_id`, if given) and proposes the narrowest action, resources, and duration.
-The proposal is stored as an AI proposal with its own `ai.proposed` evidence event, then goes
-through policy like any other scope. If the proposer can't produce a valid scope (unclear text,
-unknown system, duration over the cap, model unreachable), the request stays `submitted`, an
-`ai.unscoped` event records why, and someone can set the scope with `POST /v1/requests/{id}/scope`.
-
-- **Built-in rules** (default): no LLM; understands restarts, scaling, and logs for a named
-  deployment, e.g. "restart the payments pods in staging for 2 hours".
-- **LLM**: set `WEIRKEY_LLM_URL` to any OpenAI-compatible `/v1` base URL. The prompt marks the
-  request text as untrusted, and replies are validated against the system list and scope schema.
-
-## Python SDK
-
-`pip install weirkey` gives agents and scripts a client with only `httpx` as a dependency
-(plus `typer` for the CLI). It reads `WEIRKEY_API_URL` and `WEIRKEY_TOKEN` like the CLI.
-
-```python
-from weirkey import Client, WeirkeyError, scope
-
-with Client() as wk:
-    req = wk.request("restart the payments pods in staging", wait=True, timeout=600)
-    if req["status"] == "approved":
-        wk.execute(req["id"])  # Weirkey restarts it; for log access use wk.credentials(id)
-    # or give the scope yourself:
-    wk.request(
-        system=sys_id, scope=scope("kubernetes.scale", ["deployment/web"], params={"replicas": 3})
-    )
+```bash
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
+export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
+uvx weirkey-server > weirkey.log 2>&1 &
+export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
+uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
+uvx weirkey ask "restart the payments pods in staging for 2 hours"
 ```
 
-`wait=True` polls until the request leaves `pending_approval`; it returns `approved`,
-`denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
-stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
+The [quickstart](docs/quickstart.md) continues from here: an agent asks, a different human
+approves, the evidence is verified, and the change is made on a local kind cluster.
 
-## MCP server
+## Guarantees
 
-`weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
-Cursor and other MCP clients can ask for access with no code. Setup: [examples/mcp](examples/mcp).
-It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
-`io.github.Worked-Fine-In-Dev/weirkey`.
+- **AI proposes, policy decides.** Model output is an untrusted suggestion; OPA/Rego policy
+  decides, and both are recorded separately.
+- **Agents can't approve.** Neither can the requester, the human an agent acts for, or its owner.
+- **Narrow and short-lived.** Weirkey makes approved changes itself, or issues credentials that
+  cover only the approved objects and expire with the approval.
+- **Tamper-evident evidence.** Every step is an HMAC-chained event; `weirkey verify` re-walks it.
 
-| Tool | What it does |
+## Docs
+
+| | |
 |---|---|
-| `request_access` | Ask in plain language; optionally wait up to 10 min for a human's decision |
-| `check_request` | Status, policy reasons and approvals; can also wait |
-| `execute_change` | Weirkey makes an approved restart or scale itself and returns what changed |
-| `get_credentials` | For read access such as logs: writes the kubeconfig to a mode-600 file under `~/.weirkey/credentials` and returns its path, so the token never enters the model's context |
-| `cancel_request` | Revoke access when done |
-| `list_my_requests`, `list_systems` | Look things up |
-
-There is no approve tool. Give the agent an agent token, which the API never lets approve.
-
-## CLI
-
-`uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
-`http://localhost:8000`) and `WEIRKEY_TOKEN`; add `--json` to any command for raw output.
-
-```bash
-weirkey ask "restart the payments pods in staging for 2 hours"   # AI proposes the scope
-weirkey ask "scale checkout" --system $SYS --action kubernetes.scale \
-  --resource deployment/checkout --param replicas=3                # or give it yourself
-weirkey scope $REQ --system $SYS --action kubernetes.rollout_restart --resource deployment/payments
-weirkey list --status pending_approval
-weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
-weirkey gate "deploy web" --system $SYS --action kubernetes.rollout_restart \
-  --resource deployment/web --timeout 1800   # for CI: wait, exit 0 only if approved
-weirkey evidence --request $REQ && weirkey verify
-weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
-weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
-weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
-weirkey token rotate                     # replace your tokens with one only you know
-```
-
-## GitHub Action
-
-`actions/gate` makes a workflow ask Weirkey before it changes anything. The step submits a
-request, waits for policy or a human to decide, and passes only if the request is approved. A
-denial fails the step. If nobody decides within `timeout` seconds, or the job is cancelled, the
-request is cancelled too, so a late approval can't grant access to a pipeline that has stopped.
-
-```yaml
-- uses: Worked-Fine-In-Dev/weirkey/actions/gate@v0.1.0   # pin a commit SHA in production
-  with:
-    api-url: https://weirkey.example.com
-    token: ${{ secrets.WEIRKEY_TOKEN }}
-    request: Deploy web ${{ github.sha }} to production
-    system: ${{ vars.WEIRKEY_PROD_SYSTEM }}
-    action: kubernetes.rollout_restart
-    resources: |
-      deployment/web
-    timeout: "1800"          # default 3600
-    # execute: "true"        # have Weirkey make the change; pass once it has
-```
-
-Leave out `system`, `action` and `resources` to let Weirkey propose the scope from `request`. The
-default justification links to the workflow run. Outputs are `request-id` and `status`, and the
-decision goes in the job summary. Any other CI system can run the same check with the CLI:
-`weirkey gate "deploy web" --system $SYS --action ... --resource ... --timeout 1800`, which
-exits 0 only when the request is approved.
-
-## Slack
-
-Weirkey posts a card with Approve and Deny buttons to a channel whenever a request needs a
-human, and the `/weirkey` slash command lets people ask in plain language from Slack.
-
-1. Create a Slack app with the `chat:write` bot scope and invite it to the approvals channel.
-2. Point **Interactivity** at `https://<weirkey>/v1/slack/interactions` and a `/weirkey` slash
-   command at `https://<weirkey>/v1/slack/commands`.
-3. Set `WEIRKEY_SLACK_SIGNING_SECRET`, `WEIRKEY_SLACK_BOT_TOKEN` and
-   `WEIRKEY_SLACK_APPROVAL_CHANNEL` (channel ID).
-4. Link each person to their existing actor, never a second one:
-   `weirkey actors update <id> --external-id slack:<Slack user ID>`.
-
-Every callback must carry a valid Slack signature less than five minutes old. Button clicks go
-through the same checks as the API: unknown Slack users, non-approvers and agents can't approve,
-and requesters can't approve their own requests. Approvals record `"via": "slack"` in the evidence
-log. Request text in cards is escaped, so it can't mention `@channel` or hide links. If a scope is
-too long to show in full, the card offers only Deny; review and approve it from the CLI. If Slack is down, the
-request still goes through and approvers can use the CLI or API. A card isn't updated when
-someone decides through the CLI or API instead; clicking it afterwards says the request is no
-longer pending.
-
-## Kubernetes executor
-
-Once a request on a `kubernetes` system is `approved`, the requester (or the agent, or the human
-it acts for) carries it out. Restarts and scaling are done by Weirkey itself, exactly as approved,
-and no credentials are handed out:
-
-```bash
-weirkey execute $REQ              # restarts payments; the request is then completed
-```
-
-Kubernetes RBAC can't limit a deployment patch to the restart annotation or a replica count, so
-a token for these would let its holder change the image, command or anything else in the
-deployment. Weirkey makes only the approved change and records it (`action.executed`):
-
-| Action                       | Resources           | Params              | Weirkey does                                       |
-|------------------------------|---------------------|---------------------|----------------------------------------------------|
-| `kubernetes.rollout_restart` | `deployment/<name>` |                     | sets `kubectl.kubernetes.io/restartedAt`, like `kubectl rollout restart` |
-| `kubernetes.scale`           | `deployment/<name>` | `replicas` (needed) | sets the replica count; policy can cap it via `input.request.scope.params.replicas` |
-
-Read access gets a short-lived credential instead:
-
-```bash
-weirkey credentials $REQ          # writes ./weirkey-<id>.kubeconfig (mode 600), shown once
-export KUBECONFIG=./weirkey-<id>.kubeconfig
-kubectl logs deployment/payments
-```
-
-For each such request Weirkey creates a ServiceAccount, Role, and RoleBinding named
-`weirkey-<request id>` in the target namespace, then issues a bound token (TokenRequest API)
-that expires with the approval. The Role names only the requested objects:
-
-| Action                 | Resources                         | Allows                                                                    |
-|------------------------|-----------------------------------|---------------------------------------------------------------------------|
-| `kubernetes.pods.logs` | `deployment/<name>`, `pod/<name>` | `get` on those pods and their logs (a deployment's pods are resolved at issue time) |
-
-Other actions and kinds are refused. When the request is cancelled or `expires_at` passes, a
-background sweeper deletes all three objects, so access stops at once and the token stops
-authenticating shortly after. The kubeconfig is never stored; the request keeps only what was
-created, and the evidence log records the status changes, `credential.issued`, and
-`credential.revoked`.
-
-Each system's `config` picks the cluster and namespace:
-
-```json
-{"context": "kind-weirkey", "namespace": "apps", "namespaces": ["apps", "shop"]}
-```
-
-`context` selects a context in `WEIRKEY_KUBECONFIG` (or `~/.kube/config`); `"in_cluster": true`
-uses the pod's ServiceAccount instead. Requests run in `namespace` (default `default`); a
-request may pick another with `params.namespace` only if it is listed in `namespaces`. Policy
-judges a request by its system, so give production namespaces their own production system.
-Weirkey's own identity needs to get and patch
-deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
-create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
-
-## Policy
-
-Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
-The policy must return `{"outcome": "allow" | "require_approval" | "deny", "reasons": [...],
-"version": "..."}`. If OPA is unreachable or returns anything else, the request is rejected
-with HTTP 503 and nothing is recorded (fail closed). Without `WEIRKEY_OPA_URL`, every request
-needs human approval.
-
-The starter pack in [`policies/weirkey`](policies/weirkey/decision.rego):
-
-| Rule                                                          | Outcome            |
-|---------------------------------------------------------------|--------------------|
-| No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
-| Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
-| Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
-
-A system counts as production unless its environment is one of `dev`, `development`, `test`,
-`testing`, `qa`, `sandbox`, `staging`, `stage` or `local`, so a label like `prod-eu` gets the
-production rules.
-
-The requester can never approve their own request; the core enforces that regardless of policy.
-Test policies with `opa test policies`.
-
-## Quick start
-
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer (development uses 3.15).
-
-```bash
-export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uv sync
-uv run alembic -c server/alembic.ini upgrade head   # SQLite at ./weirkey.db by default
-uv run uvicorn weirkey_server.main:app --reload
-```
-
-Or without a checkout, from PyPI (`weirkey-server` applies migrations, then serves on port 8000):
-
-```bash
-export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uvx weirkey-server
-```
-
-Or with Postgres via Docker Compose, using the same two variables:
-
-```bash
-docker compose up --build
-```
-
-The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
-`pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the
-old image and restore it into the new one.
-
-API docs: http://localhost:8000/docs
-
-Or on Kubernetes with the Helm chart in `charts/weirkey` (API plus an OPA sidecar with the
-starter policies; SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`):
-
-```bash
-export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-helm install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -n weirkey --create-namespace \
-  --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" \
-  --set secrets.WEIRKEY_EVIDENCE_KEY="$WEIRKEY_EVIDENCE_KEY" \
-  --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
-```
-
-Save `WEIRKEY_EVIDENCE_KEY` somewhere safe. The data volume is kept when you uninstall, and a
-reinstall must reuse the same key, or the existing evidence fails verification.
-
-The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
-`rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
-`rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
-you trust the Weirkey pod as much as a cluster admin. Settings are in
-`charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
-(the pod doesn't restart when that Secret changes, so run `kubectl rollout restart` after
-editing it; with chart-managed secrets, a `helm upgrade` that changes them restarts the pod,
-but manifests rendered offline with `helm template`, as GitOps tools do, can't tell, so restart
-it yourself there too).
-The chart runs `ghcr.io/worked-fine-in-dev/weirkey-server`; use `charts/weirkey` instead of the
-`oci://` reference to install from a checkout. `scripts/helm-smoke.sh` installs the chart on kind and walks a
-restart and a log request end to end (CI runs it).
-
-### Walkthrough
-
-```bash
-API=http://localhost:8000
-JSON="Content-Type: application/json"
-ADMIN="Authorization: Bearer $WEIRKEY_BOOTSTRAP_ADMIN_TOKEN"
-
-# Register a target system and two people
-SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
-  -d '{"name":"prod-cluster","kind":"kubernetes","environment":"production"}' | jq -r .id)
-DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
-LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
-
-# Dev asks for a scoped action; production needs a human, so it waits in pending_approval
-REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
-  \"text\": \"Restart the payments pods in production for 30 minutes\",
-  \"system_id\": \"$SYS\",
-  \"scope\": {\"action\": \"kubernetes.rollout_restart\", \"resources\": [\"deployment/payments\"],
-            \"duration_seconds\": 1800, \"params\": {\"namespace\": \"payments\"}}
-}" | jq -r .id)
-
-# Lead approves (dev cannot approve their own request); evidence shows every step
-curl -s -H "$JSON" -H "Authorization: Bearer $LEAD" -X POST $API/v1/requests/$REQ/approvals -d '{"verdict":"approve"}'
-curl -s -H "$ADMIN" "$API/v1/evidence?request_id=$REQ" | jq '.[].event_type'
-curl -s -H "$ADMIN" $API/v1/evidence/verify
-```
-
-## API
-
-| Method & path                         | Who            | Purpose                              |
-|---------------------------------------|----------------|--------------------------------------|
-| `GET /healthz`                        | anyone         | Liveness                             |
-| `POST /v1/actors`                     | admin          | Create a human or agent; returns token |
-| `GET /v1/actors`, `GET /v1/actors/me` | admin / any    | List actors / who am I               |
-| `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its tokens) |
-| `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
-| `DELETE /v1/actors/{id}/tokens`       | admin          | Revoke all of an actor's tokens      |
-| `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak) |
-| `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
-| `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
-| `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
-| `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |
-| `POST /v1/requests/{id}/approvals`    | approver/admin | Approve or deny                      |
-| `POST /v1/requests/{id}/execute`      | requester      | Weirkey makes the change (restart, scale) |
-| `POST /v1/requests/{id}/credentials`  | requester      | Issue short-lived credentials (once) |
-| `POST /v1/requests/{id}/cancel`       | requester/admin| Cancel; revokes live credentials     |
-| `GET /v1/evidence`                    | admin, or any with `request_id` | Read the evidence log |
-| `GET /v1/evidence/verify`             | admin          | Verify the hash chain                |
-| `POST /v1/slack/interactions`, `POST /v1/slack/commands` | Slack (signed) | Approval buttons, `/weirkey` |
-
-\* Agents only see requests they made.
-
-The full spec is committed at `server/openapi.json`; CI fails if it drifts from the code
-(regenerate with `uv run python -m weirkey_server.openapi > server/openapi.json`).
-
-## Configuration
-
-| Variable                          | Default                  |
-|-----------------------------------|--------------------------|
-| `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
-| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later revokes it) |
-| `WEIRKEY_EVIDENCE_KEY`            | unset (unkeyed SHA-256; set it in production) |
-| `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
-| `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
-| `WEIRKEY_OPA_URL`                 | unset (approval for all) |
-| `WEIRKEY_OPA_DECISION_PATH`       | `weirkey/decision`       |
-| `WEIRKEY_OPA_TIMEOUT_SECONDS`     | `5.0`                    |
-| `WEIRKEY_LLM_URL`                 | unset (built-in rules)   |
-| `WEIRKEY_LLM_MODEL`               | `gpt-4o-mini`            |
-| `WEIRKEY_LLM_API_KEY`             | unset                    |
-| `WEIRKEY_LLM_TIMEOUT_SECONDS`     | `20.0`                   |
-| `WEIRKEY_SLACK_SIGNING_SECRET`    | unset (Slack routes off) |
-| `WEIRKEY_SLACK_BOT_TOKEN`         | unset (no cards posted)  |
-| `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
-| `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
-| `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
-| `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
-
-Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
-makes existing events fail verification.
-
-**Identities.** Give each person one human actor; to link Slack later, set `external_id` on
-that actor instead of creating another. A token never approves a request whose requester
-issued it, even after rotation: whoever minted a token could also have rotated it. So an
-admin's own request needs an approver whose token another admin issued, or a Slack approval.
-
-## Development
-
-```bash
-uv sync
-uv run pre-commit install
-uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy server/src sdk-python/src
-# Against Postgres:
-WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/weirkey uv run pytest
-# Policies, and the API against a local OPA server:
-opa test policies
-opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest server/tests/test_policy.py
-# The Kubernetes executor against a real cluster (kind):
-kind create cluster --name weirkey
-WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py
-# New migration after changing models:
-uv run alembic -c server/alembic.ini revision --autogenerate -m "describe change"
-```
-
-Layout:
-
-| Path | What it is |
-|---|---|
-| `server/` | `weirkey-server`: the control plane, its migrations, tests and container image |
-| `sdk-python/` | `weirkey` on PyPI: the `weirkey` CLI, with only `httpx` and `typer` as dependencies |
-| `policies/` | Starter Rego policy packs |
-| `docker-compose.yml` | Local stack: API, Postgres, OPA |
-
-Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
-machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
-proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
-`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
-`sdk-python/src/weirkey/cli.py`.
+| [Quickstart](docs/quickstart.md) | Run it and walk a request end to end in 5 minutes |
+| [How it works](docs/concepts.md) | Request flow, statuses and guardrails |
+| [AI intake](docs/guides/intake.md) · [Policy](docs/guides/policy.md) | How scopes are proposed and decided |
+| [MCP server](docs/guides/mcp.md) · [Python SDK](docs/guides/sdk-python.md) · [CLI](docs/guides/cli.md) | Connect agents, scripts and people |
+| [GitHub Action](docs/guides/github-action.md) · [Slack](docs/guides/slack.md) | CI gate and chat approvals |
+| [Kubernetes executor](docs/guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [Install](docs/deploy/install.md) · [Configuration](docs/reference/configuration.md) · [API](docs/reference/api.md) | Run it for your team |
+| [Development](docs/development.md) · [Releasing](docs/releasing.md) | Work on Weirkey |
 
 ## Roadmap
 

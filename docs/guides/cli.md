@@ -1,0 +1,20 @@
+# CLI
+
+`pip install weirkey` (or `uv sync` in a checkout) installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
+`http://localhost:8000`) and `WEIRKEY_TOKEN`; add `--json` to any command for raw output.
+
+```bash
+weirkey ask "restart the payments pods in staging for 2 hours"   # AI proposes the scope
+weirkey ask "scale checkout" --system $SYS --action kubernetes.scale \
+  --resource deployment/checkout --param replicas=3                # or give it yourself
+weirkey scope $REQ --system $SYS --action kubernetes.rollout_restart --resource deployment/payments
+weirkey list --status pending_approval
+weirkey approve $REQ --comment "ok"     # or: deny, cancel, show
+weirkey gate "deploy web" --system $SYS --action kubernetes.rollout_restart \
+  --resource deployment/web --timeout 1800   # for CI: wait, exit 0 only if approved
+weirkey evidence --request $REQ && weirkey verify
+weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
+weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
+weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
+weirkey token rotate                     # replace your tokens with one only you know
+```
