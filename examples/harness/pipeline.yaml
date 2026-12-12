@@ -67,7 +67,8 @@ pipeline:
                       trap 'rm -rf "$tmp"' EXIT
                       export PLANFILE="$tmp/weirkey.tfplan"
                       python3 -m venv "$tmp/uv" && "$tmp/uv/bin/pip" install -q "uv==0.13.15"
-                      export UV_PYTHON_INSTALL_DIR="$tmp/python" UV_CACHE_DIR="$tmp/cache"
+                      # Ignore uv settings in the checkout, which could block the Python download or the index.
+                      export UV_NO_CONFIG=1 UV_PYTHON_INSTALL_DIR="$tmp/python" UV_CACHE_DIR="$tmp/cache"
                       "$tmp/uv/bin/uv" venv -q --python 3.12 "$tmp/venv"
                       "$tmp/uv/bin/uv" pip install -q --python "$tmp/venv/bin/python" "weirkey==RELEASE_VERSION"
                       cd "$WEIRKEY_WORKSPACE"
