@@ -27,11 +27,15 @@ with AIProjectClient(
             model="gpt-4.1-mini", instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_function_tools()
         ),
     )
-    with project.get_openai_client(agent_name=agent.name) as openai:
-        conversation = openai.conversations.create()
-        response = openai.responses.create(
-            input=" ".join(sys.argv[1:]), conversation=conversation.id
-        )
-        while outputs := call_weirkey_tools(response.output):
-            response = openai.responses.create(input=outputs, conversation=conversation.id)
-        print(response.output_text)
+    try:
+        with project.get_openai_client(agent_name=agent.name) as openai:
+            conversation = openai.conversations.create()
+            response = openai.responses.create(
+                input=" ".join(sys.argv[1:]), conversation=conversation.id
+            )
+            while outputs := call_weirkey_tools(response.output):
+                response = openai.responses.create(input=outputs, conversation=conversation.id)
+            print(response.output_text)
+    finally:
+        # Each run adds a version, and Foundry caps how many an agent can have.
+        project.agents.delete_version(agent_name=agent.name, agent_version=agent.version)
