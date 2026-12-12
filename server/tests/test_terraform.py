@@ -355,6 +355,28 @@ def test_runs_on_a_copy_of_the_configuration(root: Path) -> None:
     ]
 
 
+def test_module_links_stay_links(root: Path) -> None:
+    (root / "shared" / "net").mkdir(parents=True)
+    (root / "shared" / "net" / "main.tf").write_text('module "dns" { source = "../dns" }')
+    (root / "modules").mkdir()
+    (root / "modules" / "net").symlink_to(Path("..") / "shared" / "net")
+    seen: dict[str, Path] = {}
+
+    class Inspect(FakeTerraform):
+        def __call__(self, args: list[str], cwd: Path, env: dict[str, str], t: float) -> str:
+            if args[1] == "init":
+                seen["link"] = Path(os.readlink(cwd / ".." / "modules" / "net"))
+                seen["target"] = (cwd / ".." / "modules" / "net").resolve()
+            return super().__call__(args, cwd, env, t)
+
+    fake = Inspect()
+    tf = executor(root, fake)
+    g = grant()
+    tf.run(g, tf.plan(g))
+    assert seen["link"] == Path("..") / "shared" / "net"
+    assert not seen["target"].is_relative_to(root)  # the copy's own shared/net
+
+
 @pytest.mark.parametrize("backend", [None, "local", "inmem"])
 def test_local_state_is_refused(root: Path, backend: str | None) -> None:
     fake = FakeTerraform([("aws_instance.web", ["update"])], backend=backend)

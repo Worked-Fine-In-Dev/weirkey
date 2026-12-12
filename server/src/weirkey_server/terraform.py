@@ -271,8 +271,9 @@ def _push_errored_state(
 
 
 def _writable_copy(src: Path, dst: Path) -> None:
-    # Copies keep the source's modes, and a read-only mount would make the copy read-only too.
-    shutil.copytree(src, dst, ignore=NOT_COPIED)
+    # Links stay links: Terraform resolves a local module's own relative sources from where its
+    # link points. Copies keep the source's modes, so a read-only mount would stay read-only.
+    shutil.copytree(src, dst, symlinks=True, ignore=NOT_COPIED)
     for d, _, _ in os.walk(dst):
         Path(d).chmod(0o700)
 
