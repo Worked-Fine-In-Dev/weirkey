@@ -1,0 +1,75 @@
+name: Weirkey gate
+description: Ask Weirkey for approval and wait. The step passes only if policy or a human approves.
+author: Worked Fine In Dev LLC
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  api-url:
+    description: Weirkey API URL.
+    required: true
+  token:
+    description: Weirkey API token for this pipeline. Pass it from a secret.
+    required: true
+  request:
+    description: What the pipeline is about to do, in plain language.
+    required: true
+  system:
+    description: Target system id. Required with `action`.
+    required: false
+  action:
+    description: Scoped action, e.g. `github.deploy`. Without it, Weirkey proposes the scope from `request`.
+    required: false
+  resources:
+    description: Resources the action touches, one per line. Required with `action`.
+    required: false
+  params:
+    description: Scope parameters as key=value, one per line.
+    required: false
+  duration:
+    description: Seconds the approval stays valid. Used with `action`.
+    required: false
+    default: "3600"
+  justification:
+    description: Why. Defaults to a link to this workflow run.
+    required: false
+    default: ${{ github.repository }} ${{ github.workflow }} run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} by ${{ github.actor }} at ${{ github.sha }}
+  timeout:
+    description: Seconds to wait for a decision. An undecided request is then cancelled and the step fails.
+    required: false
+    default: "3600"
+  execute:
+    description: Set to `true` to have Weirkey make the approved change and pass only once it is done.
+    required: false
+    default: "false"
+
+outputs:
+  request-id:
+    description: The Weirkey request id.
+    value: ${{ steps.gate.outputs.request-id }}
+  status:
+    description: The final request status, e.g. `approved`, `denied`, `cancelled` or `completed`.
+    value: ${{ steps.gate.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: false
+    - id: gate
+      shell: bash
+      env:
+        WEIRKEY_API_URL: ${{ inputs.api-url }}
+        WEIRKEY_TOKEN: ${{ inputs.token }}
+        INPUT_REQUEST: ${{ inputs.request }}
+        INPUT_SYSTEM: ${{ inputs.system }}
+        INPUT_ACTION: ${{ inputs.action }}
+        INPUT_RESOURCES: ${{ inputs.resources }}
+        INPUT_PARAMS: ${{ inputs.params }}
+        INPUT_DURATION: ${{ inputs.duration }}
+        INPUT_JUSTIFICATION: ${{ inputs.justification }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        INPUT_EXECUTE: ${{ inputs.execute }}
+      run: '"$GITHUB_ACTION_PATH/gate.sh"'
