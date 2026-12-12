@@ -39,6 +39,9 @@ APPLY = "application/apply-patch+yaml"
 POLL_SECONDS = 5.0
 DEFAULT_WAIT_SECONDS = 600
 PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
+# Maps whose keys and values are free text, not fields the controller reads.
+FREE_FORM = ("labels", "tags", "annotations")
+ARM_PATH = re.compile(r"/subscriptions/[^\s\"',;]*", re.IGNORECASE)
 log = logging.getLogger(__name__)
 
 
@@ -568,15 +571,26 @@ class AsoExecutor(ControllerExecutor):
 
 
 def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
-    """Every `armId` of a resource reference (ASO names those fields `...Reference`) in a spec,
-    with where it is. Free-form maps such as tags may use `armId` as a key; it means nothing."""
+    """Every ARM ID a spec points at, with where it is: the `armId` of each resource reference
+    (ASO names those fields `...Reference`, or `...References` for a list or map of them), and
+    every `/subscriptions/...` path in any string. Free-form maps (tags, labels, annotations)
+    mean nothing to ASO, so they are skipped."""
     found: list[tuple[str, Any]] = []
-    if isinstance(node, dict):
-        if ref and "armId" in node:
-            found.append((f"{path}.armId", node["armId"]))
+    if isinstance(node, str):
+        found += [(path, m) for m in ARM_PATH.findall(node)]
+    elif isinstance(node, dict):
         for k, v in node.items():
-            is_ref = k.lower().endswith(("reference", "references"))
-            found += _arm_ids(v, f"{path}.{k}", is_ref)
+            here, low = f"{path}.{k}", k.lower()
+            if low in FREE_FORM:
+                continue
+            if ref and k == "armId":
+                found.append((here, v))
+            elif low.endswith("references") and isinstance(v, dict):
+                # A map of references, e.g. operator name -> reference.
+                for name, r in v.items():
+                    found += _arm_ids(r, f"{here}.{name}", True)
+            else:
+                found += _arm_ids(v, here, low.endswith(("reference", "references")))
     elif isinstance(node, list):
         for i, v in enumerate(node):
             found += _arm_ids(v, f"{path}[{i}]", ref)
@@ -609,7 +623,7 @@ KCC_PROJECT = "cnrm.cloud.google.com/project-id"
 KCC_OTHER_SCOPES = ("cnrm.cloud.google.com/folder-id", "cnrm.cloud.google.com/organization-id")
 KCC_SCOPE_FIELDS = ("folderRef", "organizationRef")
 KCC_SCOPE_KINDS = ("Folder", "Organization")
-KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/]*)")
+KCC_SCOPE_SEGMENT = re.compile(r"(?:^|/)(projects|folders|organizations)/([^/\s]*)")
 
 
 class KccExecutor(ControllerExecutor):
@@ -672,9 +686,12 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
 
     `ref` is the field holding `node` when that is a reference: Config Connector names every
     reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
-    labels, are free-form, so their keys mean nothing.
+    labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
+    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say) must name this project.
     """
     found: list[str] = []
+    if isinstance(node, str):
+        return [path] if _kcc_names_other_scope(node, project) else []
     if isinstance(node, list):
         for i, v in enumerate(node):
             found += _kcc_escapes(v, f"{path}[{i}]", project, ns, ref)
@@ -685,11 +702,18 @@ def _kcc_escapes(node: Any, path: str, project: str, ns: str, ref: str | None) -
         return [path]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
+        if k.lower() in FREE_FORM:
+            continue
         if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
             found.append(here)
         else:
             found += _kcc_escapes(v, here, project, ns, k if k.endswith(("Ref", "Refs")) else None)
     return found
+
+
+def _kcc_names_other_scope(value: str, project: str) -> bool:
+    scopes = KCC_SCOPE_SEGMENT.findall(value)
+    return any(kind != "projects" or name != project for kind, name in scopes)
 
 
 def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> bool:
@@ -703,7 +727,7 @@ def _kcc_ref_escapes(ref: dict[str, Any], field: str, project: str, ns: str) -> 
     if not isinstance(external, str):
         return True
     scopes = KCC_SCOPE_SEGMENT.findall(external)
-    if any(kind != "projects" or name != project for kind, name in scopes):
+    if _kcc_names_other_scope(external, project):
         return True
     if names_project:
         # Some resources take their project only from projectRef, so this project's is allowed.
