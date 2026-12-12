@@ -31,12 +31,10 @@ def _take_secret_scope(args: list[str]) -> tuple[str | None, list[str]]:
     for arg in it:
         if arg == "--":  # the request text follows; never read it as an option
             rest += [arg, *it]
-        elif arg == "--secret-scope":
-            scope = next(it, None)
+        elif arg == "--secret-scope" or arg.startswith("--secret-scope="):
+            scope = next(it, None) if arg == "--secret-scope" else arg.split("=", 1)[1]
             if not scope:
                 raise SystemExit("error: --secret-scope needs a value")
-        elif arg.startswith("--secret-scope="):
-            scope = arg.removeprefix("--secret-scope=")
         else:
             rest.append(arg)
     return scope, rest

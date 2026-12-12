@@ -136,6 +136,8 @@ def test_reads_weirkey_from_the_secret_scope(  # type: ignore[no-untyped-def]
 def test_secret_scope_needs_a_value() -> None:
     with pytest.raises(SystemExit, match="needs a value"):
         databricks.main(["--secret-scope"])
+    with pytest.raises(SystemExit, match="needs a value"):
+        databricks.main(["--secret-scope="])
 
 
 def test_entry_point_and_example_bundle() -> None:
