@@ -144,15 +144,16 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
 
 `weirkey.dagster.request_access` and `weirkey.prefect.request_access` take the same arguments
 as the [SageMaker step](#sagemaker-pipelines) and fail unless the request is approved (or done,
-with `execute=True`). A request still undecided after `timeout`, or when the run is stopped, is
-cancelled.
+with `execute=True`). A request still undecided after `timeout` is cancelled.
 
-- **Dagster:** call it from an asset or op, and make the next asset depend on it. It raises
-  `dagster.Failure` without retries. Install `weirkey[dagster]`.
+- **Dagster:** call it at the start of the asset or op that needs the access, so materializing
+  that asset alone still asks. It raises `dagster.Failure` without retries, and cancels the
+  request if the run is terminated. Install `weirkey[dagster]`.
   [examples/dagster](examples/dagster/definitions.py)
 - **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
   Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
-  [examples/prefect](examples/prefect/flow.py)
+  Cancelling the flow run kills its process, so a pending request stays pending until someone
+  decides or it expires. [examples/prefect](examples/prefect/flow.py)
 - **Token:** set `WEIRKEY_API_URL` and `WEIRKEY_TOKEN`, or `WEIRKEY_TOKEN_SECRET` with the
   matching cloud extra, on the code location or work pool.
 

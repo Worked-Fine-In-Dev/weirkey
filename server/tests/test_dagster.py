@@ -67,11 +67,21 @@ def test_no_access_fails_the_run_without_retries(  # type: ignore[no-untyped-def
     assert req["status"] == status
 
 
-def test_example_loads() -> None:
+def test_example_asks_even_when_only_the_model_is_materialized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import runpy
     from pathlib import Path
 
+    asked: list[str] = []
+
+    def fake(text: str, **kwargs: Any) -> dict[str, Any]:
+        asked.append(text)
+        return {"id": "r1", "status": "completed"}
+
+    monkeypatch.setattr("weirkey.dagster.request_access", fake)
     example = Path(__file__).parents[2] / "examples" / "dagster" / "definitions.py"
     defs = runpy.run_path(str(example))["defs"]
-    graph = defs.resolve_asset_graph()
-    assert graph.get(dagster.AssetKey("model")).parent_keys == {dagster.AssetKey("gpu_access")}
+    model = defs.resolve_assets_def("model")
+    assert dagster.materialize([model], selection=["model"]).success
+    assert len(asked) == 1
