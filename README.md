@@ -141,6 +141,22 @@ agent = Agent(client, instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
 Weirkey API errors, such as a denied request, come back to the model as the tool result; other
 errors get the framework's generic message. `get_credentials` returns only the kubeconfig's path.
 
+## Google ADK tools
+
+`pip install 'weirkey[google-adk]'` gives Google Agent Development Kit agents the same tools as
+the MCP server. Example: [examples/google-adk](examples/google-adk/agent.py).
+
+```python
+from google.adk.agents import LlmAgent
+from weirkey.google_adk import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = LlmAgent(name="ops", model=..., instruction=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as `{"error": ...}`; other
+errors stop the run, as ADK does for any tool. `get_credentials` returns only the kubeconfig's
+path. The tools wait in a thread, so a long wait doesn't block other agents on the event loop.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
