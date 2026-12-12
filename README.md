@@ -106,7 +106,10 @@ gpus = WeirkeyRequestOperator(
 with `text="..."`. The task waits in the triggerer, not a worker slot
 (`deferrable=False` polls from the worker instead). It fails unless the request is approved,
 and cancels the request if no one decides within `decision_timeout` seconds or the task is
-killed. `execute_change=True` also has Weirkey make the approved change. The task returns only
+killed. Clearing the task or marking it failed while it waits in the triggerer doesn't cancel
+the request: Airflow stops the wait without running the task's cleanup. The request stays
+pending until someone decides it or it expires, and only this DAG's token can use an approval;
+cancel it with `weirkey cancel <id>` to be sure. `execute_change=True` also has Weirkey make the approved change. The task returns only
 the request's id and status, so no credential reaches XCom; a later task can collect one with
 `WeirkeyHook().credentials(request_id)`.
 
