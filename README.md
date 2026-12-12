@@ -455,6 +455,11 @@ that actor instead of creating another. A token never approves a request whose r
 issued it, even after rotation: whoever minted a token could also have rotated it. So an
 admin's own request needs an approver whose token another admin issued, or a Slack approval.
 
+**Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
+threads while it waits for the run, so a replica serves about 40 runs at once; further calls
+wait for a free thread. Add replicas to serve more. A run outlives a restart of the replica
+that started it: the runner keeps it, and Weirkey records `"status": "applying"` with its URL.
+
 ## Development
 
 ```bash
