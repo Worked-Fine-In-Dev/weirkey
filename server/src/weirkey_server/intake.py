@@ -209,7 +209,12 @@ On kubernetes systems: kubernetes.rollout_restart, kubernetes.scale (params.repl
 kubernetes.pods.logs, with resources like deployment/<name>. On terraform systems:
 terraform.plan, terraform.apply (creates and updates only) or terraform.destroy, with
 resources that are Terraform resource addresses such as aws_instance.web or
-module.app.aws_s3_bucket.logs, and optional params.workspace.
+module.app.aws_s3_bucket.logs, and optional params.workspace. On "ack" systems (AWS resources
+through Kubernetes) use aws.apply with one resource like buckets.s3.services.k8s.aws/<name> and
+the resource's spec in params.spec, or aws.delete. On "aso" systems (Azure, likewise) use
+azure.apply or azure.delete with resources like resourcegroups.resources.azure.com/<name>; on
+"kcc" systems (Google Cloud) use gcp.apply or gcp.delete with resources like
+storagebuckets.storage.cnrm.cloud.google.com/<name>.
 Reply with a single JSON object, either
 {"system_id": "...", "action": "...", "resources": ["..."], "duration_seconds": 3600,
  "params": {}, "rationale": "..."}
