@@ -79,6 +79,8 @@ serviceAccount:
   create: true
   # Required when create is false and rbac.create is true.
   name: ""
+  # For the AWS CodeBuild runner, IRSA's eks.amazonaws.com/role-arn: a role that may only start
+  # and stop the configured projects' builds.
   annotations: {}
 
 # Lets the Kubernetes executor issue request-scoped access in this cluster (systems with

@@ -42,6 +42,7 @@ BranchOpt = Annotated[
             "CIRCLE_BRANCH",
             "BUILD_SOURCEBRANCH",
             "BRANCH_NAME",
+            "CODEBUILD_SOURCE_VERSION",
         ],
     ),
 ]
@@ -57,6 +58,7 @@ CommitOpt = Annotated[
             "CIRCLE_SHA1",
             "BUILD_SOURCEVERSION",
             "GIT_COMMIT",
+            "CODEBUILD_RESOLVED_SOURCE_VERSION",
         ],
     ),
 ]
@@ -65,7 +67,7 @@ UrlOpt = Annotated[
     str | None,
     typer.Option(
         "--url",
-        envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL", "BUILD_URL"],
+        envvar=["WEIRKEY_PIPELINE_URL", "CI_JOB_URL", "BUILD_URL", "CODEBUILD_BUILD_URL"],
         help="This job's URL, for evidence.",
     ),
 ]
