@@ -53,6 +53,8 @@ MAX_ERROR = 2000
 ERRORED_STATE = "errored.tfstate"
 PUSH_ATTEMPTS = 5
 PUSH_BACKOFF = 5.0  # seconds before the first retry; doubles after each
+# Each push gets this long even after the window ends: the state must reach the backend.
+PUSH_TIMEOUT = 60.0
 # Left out of the per-run copy: Terraform's working data and any stray local state files.
 NOT_COPIED = shutil.ignore_patterns(".terraform", "*.tfstate", "*.tfstate.backup")
 
@@ -200,9 +202,9 @@ class TerraformExecutor:
                 "TF_DATA_DIR": str(data_dir),
             }
 
-            def tf(*args: str) -> str:
-                timeout = _seconds_left(grant.expires_at)
-                return self._runner([self._binary, *args], workdir, env, timeout)
+            def tf(*args: str, timeout: float | None = None) -> str:
+                limit = _seconds_left(grant.expires_at) if timeout is None else timeout
+                return self._runner([self._binary, *args], workdir, env, limit)
 
             tf("init", "-input=false", "-no-color", "-lockfile=readonly")
             _require_remote_backend(data_dir)
@@ -252,7 +254,7 @@ def _push_errored_state(
             time.sleep(delay)
             delay *= 2
         try:
-            tf("state", "push", LOCK_TIMEOUT, ERRORED_STATE)
+            tf("state", "push", LOCK_TIMEOUT, ERRORED_STATE, timeout=PUSH_TIMEOUT)
         except ExecutorError:
             continue
         log.warning("pushed Terraform state for %s after a failed save", grant.request_id)
