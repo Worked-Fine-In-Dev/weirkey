@@ -93,6 +93,8 @@ class ControllerExecutor:
     ready_conditions: tuple[str, ...] = ("Ready",)
     # Annotation values that make the controller keep the cloud resource when the object goes.
     keeps_on_delete: dict[str, set[str]] = {}
+    # Annotation values that make the controller leave the cloud resource as it is on apply.
+    skips_apply: dict[str, set[str]] = {}
 
     def __init__(
         self,
@@ -180,6 +182,13 @@ class ControllerExecutor:
                         f"{ref} exists and was not created by Weirkey; refusing to change it"
                     )
                 if plan["action"].endswith(".apply"):
+                    found = ((current or {}).get("metadata") or {}).get("annotations") or {}
+                    effective = {**found, **plan["annotations"]}
+                    if any(effective.get(k) in v for k, v in self.skips_apply.items()):
+                        raise ExecutorError(
+                            f"{ref} is annotated so the {self.kind} controller won't apply its "
+                            "spec; refusing to report a change that won't happen"
+                        )
                     body: dict[str, Any] = {
                         "apiVersion": f"{group}/{version}",
                         "kind": kind,
@@ -355,6 +364,7 @@ class AsoExecutor(ControllerExecutor):
     group_suffix = ".azure.com"
     example = "resourcegroups.resources.azure.com/payments"
     keeps_on_delete = {"serviceoperator.azure.com/reconcile-policy": {"detach-on-delete", "skip"}}
+    skips_apply = {"serviceoperator.azure.com/reconcile-policy": {"skip"}}
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.

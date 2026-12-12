@@ -644,3 +644,14 @@ def test_aso_delete_says_when_azure_keeps_the_resource(fake: FakeCluster) -> Non
         f"{RGS}/payments": {"deleted": True, "cloud_resource_kept": True}
     }
 
+
+def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
+    skip = {"serviceoperator.azure.com/reconcile-policy": "skip"}
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        aso_run(fake, aso_ready("True", ""), config={"annotations": skip})
+    fake.objects["payments"] = {
+        "metadata": {**MINE, "generation": 1, "uid": "u1", "annotations": skip}
+    }
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        aso_run(fake, aso_ready("True", ""))
+    assert fake.applied == []
