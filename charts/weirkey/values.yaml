@@ -42,6 +42,8 @@ secrets:
   WEIRKEY_BITBUCKET_TOKEN: ""
   # A CircleCI personal API token of a user who may trigger the configured projects' pipelines.
   WEIRKEY_CIRCLECI_TOKEN: ""
+  # A Buildkite API access token with write_builds for the configured pipelines' organization.
+  WEIRKEY_BUILDKITE_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.

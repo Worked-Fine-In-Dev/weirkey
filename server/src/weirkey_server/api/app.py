@@ -22,6 +22,7 @@ from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
+from weirkey_server.terraform.buildkite import Buildkite
 from weirkey_server.terraform.circleci import CircleCi
 from weirkey_server.terraform.cloud_build import CloudBuild
 from weirkey_server.terraform.codebuild import CodeBuild
@@ -103,6 +104,10 @@ def default_executors(
     circleci = CircleCi(
         circle_token.get_secret_value() if circle_token else None, settings.circleci_url, runs
     )
+    bk_token = settings.buildkite_token
+    buildkite = Buildkite(
+        bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
+    )
     runners: list[Runner] = [
         hcp,
         spacelift,
@@ -115,6 +120,7 @@ def default_executors(
         circleci,
         CodeBuild(runs),
         CloudBuild(runs),
+        buildkite,
     ]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
