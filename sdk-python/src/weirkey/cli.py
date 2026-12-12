@@ -229,6 +229,36 @@ def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict
         raise
 
 
+def run_gate(
+    text: str,
+    *,
+    system: str | None,
+    justification: str | None,
+    action: str | None,
+    resource: list[str] | None,
+    duration: int | None,
+    param: list[str] | None,
+    timeout: float,
+    execute: bool,
+) -> dict[str, Any]:
+    """`weirkey gate` without printing the result; raises typer.Exit on errors it reported."""
+    explicit = _explicit_scope(system, action, resource, duration, param)
+    try:
+        with make_client() as client:
+            with _signals_held() as caught:
+                req = client.request(
+                    text, system=system, scope=explicit, justification=justification
+                )
+            if caught:
+                _cancel_interrupted(client, req["id"])
+            req = _await_decision(client, req, timeout)
+            if execute and req["status"] == "approved":
+                req = client.execute(req["id"])
+    except WeirkeyError as exc:
+        _fail(str(exc))
+    return req
+
+
 @app.command()
 def gate(
     text: Annotated[str, typer.Argument(help="What the pipeline is about to do.")],
@@ -251,20 +281,17 @@ def gate(
     For CI pipelines. A request still undecided after --timeout, or when the job is cancelled,
     is cancelled too.
     """
-    explicit = _explicit_scope(system, action, resource, duration, param)
-    try:
-        with make_client() as client:
-            with _signals_held() as caught:
-                req = client.request(
-                    text, system=system, scope=explicit, justification=justification
-                )
-            if caught:
-                _cancel_interrupted(client, req["id"])
-            req = _await_decision(client, req, timeout)
-            if execute and req["status"] == "approved":
-                req = client.execute(req["id"])
-    except WeirkeyError as exc:
-        _fail(str(exc))
+    req = run_gate(
+        text,
+        system=system,
+        justification=justification,
+        action=action,
+        resource=resource,
+        duration=duration,
+        param=param,
+        timeout=timeout,
+        execute=execute,
+    )
     _show(req, as_json)
     if req["status"] != ("completed" if execute else "approved"):
         raise typer.Exit(1)

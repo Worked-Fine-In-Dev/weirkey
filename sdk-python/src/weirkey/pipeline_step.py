@@ -8,15 +8,15 @@ log only the request's id, status, system, scope and policy result, never approv
 """
 
 import argparse
-import contextlib
-import io
 import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from weirkey.cli import app
+import typer
+
+from weirkey.cli import run_gate
 
 
 class AccessNotGranted(RuntimeError):
@@ -36,32 +36,28 @@ def request_access(
     execute: bool = False,
 ) -> dict[str, Any]:
     """Ask for access and wait; return the request summary, or raise AccessNotGranted."""
-    args = ["gate", "--json", f"--timeout={timeout}"]
-    args += [f"--{k}={v}" for k, v in [("system", system), ("action", action)] if v]
-    args += [f"--resource={r}" for r in resources]
-    args += [f"--param={k}={json.dumps(v)}" for k, v in (params or {}).items()]
-    if justification:
-        args.append(f"--justification={justification}")
-    if duration is not None:
-        args.append(f"--duration={duration}")
-    if execute:
-        args.append("--execute")
-    out = io.StringIO()
-    code: str | int | None = 0
     try:
-        with contextlib.redirect_stdout(out):
-            app([*args, "--", request], prog_name="weirkey")
-    except SystemExit as exc:
-        code = exc.code
-    req = json.loads(out.getvalue()) if out.getvalue().strip() else {}
-    if not req:
-        raise AccessNotGranted("weirkey gate failed; its error is above")
+        # Called directly, not through the CLI: redirecting stdout to read its JSON would
+        # swap it for every thread, mixing up tasks an orchestrator runs side by side.
+        req = run_gate(
+            request,
+            system=system,
+            justification=justification,
+            action=action,
+            resource=list(resources),
+            duration=duration,
+            param=[f"{k}={json.dumps(v)}" for k, v in (params or {}).items()],
+            timeout=timeout,
+            execute=execute,
+        )
+    except typer.Exit as exc:
+        raise AccessNotGranted("weirkey gate failed; its error is above") from exc
     last = (req.get("decisions") or [None])[-1]
     shown: dict[str, Any] = {k: req.get(k) for k in ("id", "status", "system_id", "scope")}
     shown["policy"] = last and {"outcome": last["outcome"], "reasons": last["reasons"]}
     print(json.dumps(shown, indent=2))
-    if code:
-        want = "completed" if execute else "approved"
+    want = "completed" if execute else "approved"
+    if req["status"] != want:
         raise AccessNotGranted(f"Weirkey request {req['id']} is {req['status']}, not {want}")
     return shown
 

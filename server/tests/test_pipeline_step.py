@@ -193,3 +193,26 @@ def test_cancelled_when_the_orchestrator_stops_the_step(
         request_access("scale web", **scale(staging))
     (req,) = client.get("/v1/requests").json()
     assert req["status"] == "cancelled"
+
+
+def test_side_by_side_steps_each_get_their_own_result(  # type: ignore[no-untyped-def]
+    app, as_dev: None, staging: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    real = cli._await_decision
+
+    def overlapping(*args: Any) -> dict[str, Any]:
+        time.sleep(0.2)
+        return real(*args)
+
+    monkeypatch.setattr(cli, "_await_decision", overlapping)
+    with ThreadPoolExecutor(4) as pool:  # a Prefect thread pool running four requests at once
+        futures = [
+            pool.submit(request_access, f"scale web {i}", **scale(staging)) for i in range(4)
+        ]
+        shown = [f.result() for f in futures]
+    assert {s["status"] for s in shown} == {"approved"}
+    assert len({s["id"] for s in shown}) == 4
