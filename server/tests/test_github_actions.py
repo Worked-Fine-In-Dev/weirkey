@@ -300,8 +300,10 @@ def test_the_action_and_example_workflow() -> None:
     assert step["env"]["WEIRKEY_RUN_ID"] == "${{ inputs.run }}"
     # It holds the runner token: install only locked, hashed wheels and build nothing.
     assert "uvx" not in step["run"] and "pip install" not in step["run"]
-    sync = next(line for line in step["run"].splitlines() if "uv sync" in line)
-    for flag in ["--frozen", "--no-build", "--no-install-project", "--package weirkey"]:
+    sync = step["run"][step["run"].index("uv sync") : step["run"].index("uv run")]
+    # --reinstall: a reused runner's environment is never trusted, only the lock's hashes.
+    flags = ["--frozen", "--no-build", "--reinstall", "--no-install-project", "--package weirkey"]
+    for flag in flags:
         assert flag in sync, flag
     assert "--no-sync" in step["run"] and "python -P -m weirkey" in step["run"]
     assert (ROOT / "sdk-python/pyproject.toml").exists()
