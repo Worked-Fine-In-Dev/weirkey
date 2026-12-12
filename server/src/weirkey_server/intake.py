@@ -84,7 +84,11 @@ _TF_ADDRESS = re.compile(
 )
 # Workspace names are case-sensitive, so read them from the original text: the whole word after
 # "workspace", checked once a sentence's final "." is dropped.
-_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+[\"'`]?([^\s,;:!?()\"'`]+)")
+# A quoted name is read up to its closing quote, so "eu west" is refused, not cut to eu.
+_TF_WORKSPACE = re.compile(
+    r"(?i)(?<![\w./-])workspace\s+"
+    r"(?:([\"'`])(?P<quoted>[^\"'`]*)\1?|(?P<bare>[^\s,;:!?()\"'`]+))"
+)
 _QUOTED_KEY = re.compile(r'\["[^"\]]*"\]')
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
@@ -185,7 +189,8 @@ class RuleBasedProposer:
 
         params = {}
         if workspace:
-            name = text[workspace.start(1) : workspace.end(1)].rstrip(".")
+            part = "bare" if workspace.group("bare") is not None else "quoted"
+            name = text[workspace.start(part) : workspace.end(part)].rstrip(".")
             if not WORKSPACE.match(name):
                 return NoProposal(f"invalid workspace {name!r}", self.model)
             params["workspace"] = name

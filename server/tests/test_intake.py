@@ -170,6 +170,8 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         # A mistyped project name must not be read as a shorter, other project.
         "terraform apply aws_instance.web in staging workspace teams/payments..v2",
         "terraform apply aws_instance.web in staging workspace /teams",
+        'terraform apply aws_instance.web in staging workspace "eu west"',
+        'terraform apply aws_instance.web in staging workspace "eu aws_instance.db',
     ],
 )
 def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:
