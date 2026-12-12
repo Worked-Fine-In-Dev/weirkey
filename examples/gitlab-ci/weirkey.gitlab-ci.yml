@@ -15,8 +15,9 @@ spec:
 variables:
   WEIRKEY_RUN_ID: $[[ inputs.weirkey_run ]]
   WEIRKEY_WORKSPACE: $[[ inputs.workspace ]]
-  # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes.
-  WEIRKEY_SDK: weirkey==0.2.0
+  # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes. Replace
+  # RELEASE_VERSION with a release that has `weirkey terraform run` before use.
+  WEIRKEY_SDK: weirkey==RELEASE_VERSION
 
 weirkey:
   image:

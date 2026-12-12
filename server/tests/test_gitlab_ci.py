@@ -214,7 +214,7 @@ def test_the_example_pipeline() -> None:
     for name in ["live/pay", "teams/aws_net.v2", "."]:
         assert ws.match(name) and WORKSPACE.match(name)
     assert not ws.match("x\ny") and not ws.match("/etc")
-    assert re.fullmatch(r"weirkey==[0-9.]+", ci["variables"]["WEIRKEY_SDK"]), "pin a release"
+    assert ci["variables"]["WEIRKEY_SDK"] == "weirkey==RELEASE_VERSION", "pin a release"
     job = ci["weirkey"]
     assert job["rules"] == [{"if": '$CI_PIPELINE_SOURCE == "api" && $WEIRKEY_RUN_ID'}]
     assert job["interruptible"] is False and job["resource_group"].startswith("weirkey-")

@@ -367,7 +367,8 @@ self-managed GitLab.
 Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
 (GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
 which works as on GitHub Actions. Start from
-[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml). Make
+[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml) and set
+`RELEASE_VERSION` in it to an exact Weirkey release that has `weirkey terraform run`. Make
 `ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
 protected, masked variables, so pipelines on other branches and from forks never get them.
 
