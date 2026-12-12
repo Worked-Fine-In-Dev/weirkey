@@ -639,14 +639,16 @@ Weirkey approves the controller's plan instead of starting a run. `terraform` na
 `Terraform` object (`infra.contrib.fluxcd.io/v1alpha2`) in `namespace`, whose `spec.path` must
 be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto` or
 `force`, so the controller holds each plan until it's approved. After approval, Weirkey:
-1. Requests a reconcile and waits for the controller to finish planning.
+1. Clears any earlier `spec.approvePlan`, requests a reconcile and waits for the controller to
+   finish planning.
 2. Reads the pending plan's JSON from the `tfplan-<workspace>-<name>.json` Secret and checks
    every change, as for the other runners. The whole plan must fit the approval: the controller
    plans everything at the source revision, not just the approved resources.
 3. Only then sets `spec.approvePlan` to that plan's ID, with the object's resource version as a
    precondition, so a plan made after the check is checked again rather than approved. A plan
    that doesn't match stays pending and unapproved. `terraform.plan` never approves.
-4. Reports the controller's apply, which it never cancels.
+4. Reports the controller's apply, which it never cancels, and clears `spec.approvePlan` once
+   the apply ends, so no later plan at the same revision can reuse the approval.
 
 The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
 and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).

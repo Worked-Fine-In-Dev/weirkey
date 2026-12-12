@@ -13,6 +13,7 @@ get its JSON plan Secret.
 import base64
 import gzip
 import json
+import logging
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -28,11 +29,12 @@ from weirkey_server.terraform import changes, check
 from weirkey_server.terraform.hcp import MARGIN, POLL_SECONDS
 from weirkey_server.terraform.tekton import LABEL, NAME
 
+log = logging.getLogger(__name__)
+
 GROUP, VERSION, PLURAL = "infra.contrib.fluxcd.io", "v1alpha2", "terraforms"
 TIMEOUT = 30
 REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
 APPLIED = "TerraformAppliedSucceed"
-APPLY_FAILED = {"TFExecApplyFailed", "TFExecDestroyFailed"}
 
 
 def plan_id(revision: str) -> str:
@@ -126,7 +128,11 @@ class _Run:
     def carry_out(self) -> dict[str, Any]:
         plan, grant = self._plan, self._grant
         requested = datetime.now(UTC).isoformat()
-        self._patch({"metadata": {"annotations": {REQUESTED_AT: requested}}})
+        # An approval left from an earlier run would let the controller apply any plan at its
+        # revision, so it's withdrawn before asking for a fresh plan.
+        self._patch(
+            {"metadata": {"annotations": {REQUESTED_AT: requested}}, "spec": {"approvePlan": None}}
+        )
         result: dict[str, Any] = {"terraform": self._ref, "applied": False}
         while True:
             # The approval allows starting a change only within the window.
@@ -139,8 +145,9 @@ class _Run:
             status = tf.get("status") or {}
             pending = (status.get("plan") or {}).get("pending") or ""
             if not pending:
+                # Plan may still describe an earlier pass; Ready is reset by every pass.
                 ready = _condition(tf, "Ready")
-                if _condition(tf, "Plan").get("reason") == "TerraformPlannedNoChanges":
+                if ready.get("status") != "False":
                     return {**result, "changes": []}
                 raise ExecutorError(
                     f"the Tofu Controller has no pending plan for {self._ref}: "
@@ -178,10 +185,30 @@ class _Run:
         tf = self._wait(lambda t: _applied(t, pending) is not None, left)
         if tf is None:
             return {**result, "status": "applying"}
+        self._withdraw_approval()
         failed = _applied(tf, pending)
         if failed:
             raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
         return {**result, "applied": True}
+
+    def _withdraw_approval(self) -> None:
+        """Clear spec.approvePlan once the apply ended, so no later plan can reuse it."""
+        try:
+            self._objects.patch_namespaced_custom_object(
+                GROUP,
+                VERSION,
+                self._ns,
+                PLURAL,
+                self._name,
+                {"spec": {"approvePlan": None}},
+                _request_timeout=TIMEOUT,
+            )
+        except Exception as exc:  # the apply's outcome stands either way
+            log.warning(
+                "couldn't clear spec.approvePlan of %s (%s); the next run clears it",
+                self._ref,
+                type(exc).__name__,
+            )
 
     def _get(self) -> dict[str, Any]:
         try:
@@ -278,6 +305,8 @@ def _applied(tf: dict[str, Any], pending: str) -> str | None:
         "reason"
     ) == APPLIED:
         return ""
-    if applied.get("status") == "False" and applied.get("reason") in APPLY_FAILED:
-        return str(applied.get("message") or applied["reason"])[:500]
+    # Ready waits for the approval until the controller takes it up, so False is this pass's.
+    ready = _condition(tf, "Ready")
+    if ready.get("status") == "False":
+        return str(ready.get("message") or ready.get("reason") or "not ready")[:500]
     return None

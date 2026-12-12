@@ -52,6 +52,8 @@ class FakeTofu:
         self.annotations: dict[str, str] = {}
         self.patches: list[dict[str, Any]] = []
         self.chunked = False
+        self.reconcile_fails: str | None = None
+        self.drift_free = False  # the controller only checked for drift
 
     def _obj(self) -> dict[str, Any]:
         return {
@@ -87,16 +89,18 @@ class FakeTofu:
         if self.planned:
             self.status["plan"]["pending"] = plan_id(self.revision)
             self._condition("Plan", "True", "TerraformPlannedWithChanges")
+            self._condition("Ready", "Unknown", "TerraformPlannedWithChanges", "Plan generated")
         else:
             self.status["plan"].pop("pending", None)
-            self._condition("Plan", "True", "TerraformPlannedNoChanges")
+            self._condition("Plan", "False", "TerraformPlannedNoChanges")
+            self._condition("Ready", "True", "TerraformPlannedNoChanges")
 
     def patch_namespaced_custom_object(self, group, version, ns, plural, name, body, **kw):  # type: ignore[no-untyped-def]
         self.patches.append(body)
         rv = body.get("metadata", {}).get("resourceVersion")
         if rv is not None and rv != str(self.rv):
             raise ApiException(status=409, reason="Conflict")
-        if self.conflicts and "approvePlan" in body.get("spec", {}):
+        if self.conflicts and body.get("spec", {}).get("approvePlan"):
             self.conflicts -= 1
             if self.replan_on_conflict is not None:
                 self.planned = self.replan_on_conflict
@@ -107,14 +111,25 @@ class FakeTofu:
         self.rv += 1
         annotations = body.get("metadata", {}).get("annotations", {})
         self.annotations.update(annotations)
-        self.spec.update(body.get("spec", {}))
+        for key, value in body.get("spec", {}).items():
+            if value is None:
+                self.spec.pop(key, None)  # merge patch
+            else:
+                self.spec[key] = value
         if "reconcile.fluxcd.io/requestedAt" in annotations and self.handles:
-            self._plan()
+            if self.reconcile_fails:
+                self._condition("Ready", "False", "ArtifactFailed", self.reconcile_fails)
+            elif self.drift_free:
+                self._condition("Ready", "True", "NoDrift", "No drift")
+            else:
+                self._plan()
             self.status["lastHandledReconcileAt"] = annotations["reconcile.fluxcd.io/requestedAt"]
         pending = self.status["plan"].get("pending")
         if pending and self.spec.get("approvePlan") == pending and self.applies:
             if self.apply_fails:
-                self._condition("Apply", "False", "TFExecApplyFailed", "AccessDenied: s3")
+                self._condition("Apply", "False", "TerraformAppliedFail", "AccessDenied: s3")
+                self._condition("Ready", "False", "TFExecApplyFailed", "AccessDenied: s3")
+                self.status["plan"].pop("pending")
             else:
                 self.status["plan"] = {"lastApplied": pending}
                 self.status["lastAppliedRevision"] = self.revision
@@ -167,9 +182,35 @@ def test_approves_a_matching_plan(tofu: FakeTofu) -> None:
     assert result["applied"] is True
     assert result["plan"] == PLAN and result["revision"] == REVISION
     assert result["changes"] == [{"address": "aws_s3_bucket.logs", "actions": ["create"]}]
-    assert tofu.spec["approvePlan"] == PLAN
-    approve = tofu.patches[-1]
+    approve = tofu.patches[-2]
+    assert approve["spec"]["approvePlan"] == PLAN
     assert approve["metadata"]["resourceVersion"]  # only the plan that was checked
+    assert "approvePlan" not in tofu.spec  # withdrawn once applied
+
+
+def test_withdraws_an_earlier_approval_before_planning(tofu: FakeTofu) -> None:
+    tofu.spec["approvePlan"] = PLAN
+    result = run(tofu, action="terraform.plan")
+    assert result["plan"] == PLAN
+    assert tofu.patches[0]["spec"] == {"approvePlan": None}
+    assert "approvePlan" not in tofu.spec
+
+
+def test_no_drift_means_no_changes(tofu: FakeTofu) -> None:
+    tofu.status["conditions"] = [
+        {"type": "Plan", "status": "True", "reason": "TerraformPlannedWithChanges"}
+    ]
+    tofu.drift_free = True
+    assert run(tofu)["changes"] == []
+
+
+def test_failed_reconcile_is_not_no_changes(tofu: FakeTofu) -> None:
+    tofu.status["conditions"] = [
+        {"type": "Plan", "status": "False", "reason": "TerraformPlannedNoChanges"}
+    ]
+    tofu.reconcile_fails = "artifact not found"
+    with pytest.raises(ExecutorError, match="no pending plan .*artifact not found"):
+        run(tofu)
 
 
 def test_refuses_a_plan_outside_the_approval(tofu: FakeTofu) -> None:
@@ -201,6 +242,7 @@ def test_failed_apply_reports_the_controller(tofu: FakeTofu) -> None:
     tofu.apply_fails = True
     with pytest.raises(ExecutorError, match="AccessDenied"):
         run(tofu)
+    assert "approvePlan" not in tofu.spec
 
 
 def test_still_applying(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
