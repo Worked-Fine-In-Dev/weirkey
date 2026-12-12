@@ -35,9 +35,14 @@ agent-framework = ["agent-framework-core>=1.27,<2"]
 google-adk = ["google-adk>=2.16,<3"]
 llama-index = ["llama-index-core>=0.14.25,<0.15"]
 azure-ai-foundry = ["azure-ai-projects>=2.12,<3"]
+databricks = ["databricks-sdk>=0.20"]
 
 [project.scripts]
 weirkey = "weirkey.cli:main"
+
+# Databricks runs a Python wheel task by entry point name.
+[project.entry-points.databricks]
+request_access = "weirkey.databricks:main"
 
 [project.urls]
 Homepage = "https://github.com/Worked-Fine-In-Dev/weirkey"

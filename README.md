@@ -327,6 +327,29 @@ agent_engines.create(
 )
 ```
 
+## Databricks Workflows
+
+A Databricks job task can ask Weirkey for access mid-run, for example for a bigger GPU pool, and
+wait for the decision. Run it as a Python wheel task with package `weirkey` and entry point
+`request_access`, and install `weirkey[databricks]` in the task's environment. Its parameters
+are `weirkey gate`'s, plus `--secret-scope`. It needs Python 3.12: serverless environment 5 or
+later, or Databricks Runtime 16.0 or later.
+
+```yaml
+python_wheel_task:
+  package_name: weirkey
+  entry_point: request_access
+  parameters: [--secret-scope=weirkey, --system=<system id>, --action=kubernetes.scale,
+    --resource=deployment/gpu-pool, --param=replicas=8, --execute, --, scale the GPU pool]
+```
+
+The task reads Weirkey's `url` and `token` from that secret scope, so they're never in the job's
+settings. Only the job's run-as identity should be able to read the scope. The task fails unless
+the request is approved (or completed, with `--execute`), so later tasks run only after that. It
+cancels the request if no one decides within `--timeout` seconds, so set the task's own timeout
+higher. It logs only the request's ID, status, system, scope and policy result. Full bundle:
+[examples/databricks](examples/databricks/databricks.yml).
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
