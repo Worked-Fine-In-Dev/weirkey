@@ -23,6 +23,8 @@ from weirkey_server.schemas import Scope
 
 STAGING = Candidate("sys-staging", "staging-cluster", "kubernetes", "staging")
 PROD = Candidate("sys-prod", "prod-cluster", "kubernetes", "production")
+INFRA = Candidate("sys-infra", "staging-infra", "terraform", "staging")
+PROD_INFRA = Candidate("sys-prod-infra", "prod-infra", "terraform", "production")
 
 
 @pytest.mark.parametrize(
@@ -53,6 +55,88 @@ def test_rules_propose_scope(
     s = out.scope
     assert (out.system_id, s.action, s.resources[0], s.duration_seconds, s.params) == expected
     assert out.model == "builtin.rules"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "terraform plan aws_instance.web in staging",
+            ("sys-infra", "terraform.plan", ["aws_instance.web"], 3600, {}),
+        ),
+        (
+            'terraform apply module.app.aws_s3_bucket.logs and aws_instance.web["a"] on prod-infra'
+            " workspace eu for 30 minutes",
+            (
+                "sys-prod-infra",
+                "terraform.apply",
+                ["module.app.aws_s3_bucket.logs", 'aws_instance.web["a"]'],
+                1800,
+                {"workspace": "eu"},
+            ),
+        ),
+        (
+            "terraform apply module.app in staging",
+            ("sys-infra", "terraform.apply", ["module.app"], 3600, {}),
+        ),
+        (
+            'terraform destroy module.app["eu"].module.db and aws_instance.web in staging',
+            (
+                "sys-infra",
+                "terraform.destroy",
+                ['module.app["eu"].module.db', "aws_instance.web"],
+                3600,
+                {},
+            ),
+        ),
+        (
+            'terraform apply module.data.module.app["api.data.prod"] in staging',
+            ("sys-infra", "terraform.apply", ['module.data.module.app["api.data.prod"]'], 3600, {}),
+        ),
+        (
+            "tofu destroy terraform_data.scratch in staging",
+            ("sys-infra", "terraform.destroy", ["terraform_data.scratch"], 3600, {}),
+        ),
+        (
+            "Terraform apply aws_instance.web in staging Workspace EU_west.",
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "EU_west"}),
+        ),
+        (
+            "terraform destroy aws_instance.web[2] and aws_instance.db in staging.",
+            (
+                "sys-infra",
+                "terraform.destroy",
+                ["aws_instance.web[2]", "aws_instance.db"],
+                3600,
+                {},
+            ),
+        ),
+    ],
+)
+def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> None:
+    out = RuleBasedProposer().propose(text, [STAGING, INFRA, PROD_INFRA])
+    assert isinstance(out, Proposal), out
+    s = out.scope
+    assert (out.system_id, s.action, s.resources, s.duration_seconds, s.params) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "terraform apply aws_instance.web",
+        "terraform apply everything in staging",
+        "terraform plan and apply aws_instance.web in staging",
+        "terraform fix aws_instance.web in staging",
+        # An instance key the rules can't read must not widen to the whole resource.
+        "terraform destroy aws_instance.web[x] in staging",
+        'terraform destroy aws_instance.web["a]"] in staging',
+        "terraform destroy aws_instance.web.extra in staging",
+        "terraform destroy module.app.* in staging",
+        "terraform destroy aws_instance.* in staging",
+    ],
+)
+def test_rules_leave_unclear_terraform_unscoped(text: str) -> None:
+    assert isinstance(RuleBasedProposer().propose(text, [INFRA, PROD_INFRA]), NoProposal)
 
 
 @pytest.mark.parametrize(
@@ -292,6 +376,7 @@ def test_rules_refuse_ambiguous_actions(text: str) -> None:
         ("restart the deployment payments", "deployment/payments"),
         ("restart deployment payments for 1 hour", "deployment/payments"),
         ("restart the payments deployment in staging", "deployment/payments"),
+        ("restart the terraform deployment in staging", "deployment/terraform"),
     ],
 )
 def test_rules_find_workload_name(text: str, resource: str) -> None:

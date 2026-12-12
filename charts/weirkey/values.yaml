@@ -21,6 +21,8 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
+  # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
+  WEIRKEY_HCP_TERRAFORM_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.
   WEIRKEY_GITOPS_TOKEN: ""

@@ -289,6 +289,55 @@ Weirkey's own identity needs to get and patch
 deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
 create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
 
+## Terraform executor
+
+Weirkey doesn't run Terraform. Approved requests on a `terraform` system are handed to the
+runner you already use, which keeps the state, the locks and the cloud credentials. Weirkey
+holds only a runner token, and no credential goes to the requester, so `weirkey credentials`
+is refused; use `weirkey execute`:
+
+```bash
+weirkey ask "terraform apply aws_s3_bucket.logs in staging-infra"   # then a human approves
+weirkey execute $REQ
+```
+
+| Action              | Weirkey has the runner                                              |
+|---------------------|---------------------------------------------------------------------|
+| `terraform.plan`    | plan the resources and records the changes; never applies           |
+| `terraform.apply`   | apply creates and updates; a plan with any delete or replace is discarded |
+| `terraform.destroy` | destroy only those resources                                        |
+
+Resources are Terraform resource addresses such as `aws_instance.web`,
+`aws_instance.web["a"]` or `module.app.aws_s3_bucket.logs`; a module address covers the
+resources inside it. Data sources and wildcards are refused.
+
+Weirkey starts a run that targets the approved addresses and waits for its plan. Targeting also
+plans the dependencies of a target, so Weirkey checks every planned change: it must be to an
+approved address and of a kind the action allows. Only then does Weirkey confirm the apply;
+otherwise it discards the run, and the error lists what was wrong. The plan must be ready
+within the request's window, or Weirkey cancels the run. Once confirmed, the apply belongs to
+the runner: Weirkey never cancels it, and records its outcome if it finishes within the window
+(plus 5 minutes), or `"status": "applying"` and the run's URL otherwise. The evidence log
+records `action.executed` with the run, its URL and the planned changes.
+
+Each system's `config` picks the runner and the workspace. A request may pick another
+workspace with `params.workspace` only if it is listed in `workspaces`. Policy judges a request
+by its system, so give production workspaces their own production system. The starter policy
+lets `terraform.plan` through on non-production systems and sends apply and destroy for
+approval.
+
+### HCP Terraform and Terraform Enterprise
+
+```json
+{"runner": "hcp-terraform", "organization": "acme", "workspace": "staging", "workspaces": ["staging", "qa"]}
+```
+
+Set `WEIRKEY_HCP_TERRAFORM_TOKEN` to a team token that can queue and apply runs in those
+workspaces and has admin access to them, which reading the JSON plan needs. For Terraform
+Enterprise, also set `WEIRKEY_HCP_TERRAFORM_ADDRESS` to its URL. The workspace's own settings
+still apply: Weirkey creates runs with auto-apply off, and a run held by a failed policy check
+is discarded rather than overridden.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -609,6 +658,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
+| `WEIRKEY_HCP_TERRAFORM_TOKEN`     | unset (HCP Terraform runs refused) |
+| `WEIRKEY_HCP_TERRAFORM_ADDRESS`   | `https://app.terraform.io` |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
 | `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
@@ -630,6 +681,11 @@ Weirkey recorded who set them, and requests submitted before then, count as set 
 admin: an admin's request can't be approved through such a link, and such a request needs a
 non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
 current `external_id` (`PATCH /v1/actors/{id}`).
+
+**Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
+threads while it waits for the run, so a replica serves about 40 runs at once; further calls
+wait for a free thread. Add replicas to serve more. A run outlives a restart of the replica
+that started it: the runner keeps it, and Weirkey records `"status": "applying"` with its URL.
 
 ## Development
 
@@ -662,7 +718,7 @@ Layout:
 Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
 machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
 proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
-`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
+`k8s.py` (Kubernetes executor), `terraform/` (Terraform executor and runners), `api/` (FastAPI routes). The CLI is
 `sdk-python/src/weirkey/cli.py`.
 
 ## Roadmap
@@ -674,7 +730,7 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
 6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
-8. Terraform executor
+8. Terraform executor that hands approved, plan-checked runs to your Terraform runner — *done*
 9. Backstage plugin and thin web UI
 
 ## License

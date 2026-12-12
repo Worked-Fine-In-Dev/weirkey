@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
     kubeconfig: str | None = None
+    hcp_terraform_token: SecretStr | None = None
+    hcp_terraform_address: str = "https://app.terraform.io"
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
     gitops_author_name: str = "Weirkey"

@@ -21,6 +21,8 @@ from weirkey_server.k8s import KubernetesExecutor
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
+from weirkey_server.terraform import TerraformExecutor
+from weirkey_server.terraform.hcp import HcpTerraform
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,8 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 
 
 def default_executors(settings: Settings) -> dict[str, Executor]:
+    token = settings.hcp_terraform_token
+    hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,
@@ -58,6 +62,7 @@ def default_executors(settings: Settings) -> dict[str, Executor]:
     argocd = ArgoCd(settings.argocd_url, argocd_token.get_secret_value() if argocd_token else None)
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "terraform": TerraformExecutor({hcp.name: hcp}),
         "ack": AckExecutor(settings.kubeconfig, git=git, argocd=argocd),
         "aso": AsoExecutor(settings.kubeconfig, git=git, argocd=argocd),
         "kcc": KccExecutor(settings.kubeconfig, git=git, argocd=argocd),
