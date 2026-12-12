@@ -71,6 +71,9 @@ def _claim(
         "project": project,
         "branch": branch,
     }
+    head_owner, head_name = os.environ.get("HEAD_REPO_OWNER"), os.environ.get("HEAD_REPO_NAME")
+    if head_owner and head_name:
+        body["head_repository"] = f"{head_owner}/{head_name}"
     return _call(http, "/v1/terraform/runs/claim", body)
 
 

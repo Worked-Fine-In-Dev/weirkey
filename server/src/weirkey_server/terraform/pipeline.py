@@ -97,14 +97,17 @@ def claim(
     repository: str | None,
     project: str | None,
     branch: str | None,
+    head_repository: str | None = None,
 ) -> TerraformRun:
     if run_id:
         run = session.get(TerraformRun, run_id)
     elif runner and repository and project:
         key = lock_key(runner, repository, project)
         run = session.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
-        # Only the branch Weirkey asked for: a pull request's plan can't take over the run.
-        if run is not None and run.ref != branch:
+        # Only the branch Weirkey asked for: a pull request's plan can't take over the run,
+        # nor can a fork's branch of the same name.
+        fork = head_repository is not None and head_repository.lower() != repository.lower()
+        if run is not None and (run.ref != branch or fork):
             run = None
     else:
         raise NotFoundError("name the run, or the runner, repository and project")

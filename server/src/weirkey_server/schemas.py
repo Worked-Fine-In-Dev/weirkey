@@ -224,6 +224,7 @@ class RunClaim(BaseModel):
     repository: str | None = Field(default=None, max_length=200)
     project: str | None = Field(default=None, max_length=200)
     branch: str | None = Field(default=None, max_length=255)
+    head_repository: str | None = Field(default=None, max_length=200)
 
 
 class PlannedResourceChange(BaseModel):

@@ -324,6 +324,16 @@ def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> No
     assert ask.execute(ask()).json()["status"] == "completed"
 
 
+def test_a_fork_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def fork_plans_first(command: str) -> None:
+        fake.env.update(HEAD_REPO_OWNER="mallory", HEAD_REPO_NAME="infra")
+        assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+        fake.env.update(HEAD_REPO_OWNER="acme", HEAD_REPO_NAME="infra")
+
+    fake.before_step = fork_plans_first
+    assert ask.execute(ask()).json()["status"] == "completed"
+
+
 def test_steps_bound_to_the_planned_commit(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     def moved(command: str) -> None:
         if command == "apply":
