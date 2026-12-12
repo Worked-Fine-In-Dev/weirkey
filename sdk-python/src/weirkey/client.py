@@ -2,7 +2,7 @@
 
 from weirkey import Client
 
-wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN from the environment
+wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN from the environment, or `weirkey login`
 req = wk.request("restart the payments pods in staging", wait=True)
 if req["status"] == "approved":
     kubeconfig = wk.credentials(req["id"])["kubeconfig"]
@@ -17,6 +17,8 @@ import httpx
 
 Request = dict[str, Any]
 """A request as the API returns it: `id`, `status`, `scope`, `decisions`, `approvals`, ..."""
+
+DEFAULT_URL = "http://localhost:8000"
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
@@ -68,10 +70,14 @@ class Client:
         http: httpx.Client | None = None,
     ):
         if http is None:
-            url = url or os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
-            token = token or os.environ.get("WEIRKEY_TOKEN")
+            from weirkey import login
+
+            url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+            token = token or os.environ.get("WEIRKEY_TOKEN") or login.saved_token(url)
             if not token:
-                raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token")
+                raise WeirkeyError(
+                    "set WEIRKEY_TOKEN to your Weirkey API token, or run `weirkey login`"
+                )
             http = httpx.Client(
                 base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout
             )

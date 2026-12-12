@@ -9,9 +9,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
+import httpx
 import typer
 
-from weirkey.client import UNSET, Client, Unset, WeirkeyError
+from weirkey import login as signin
+from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError
 from weirkey.client import scope as make_scope
 
 app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
@@ -121,6 +123,46 @@ def whoami(as_json: JsonOpt = False) -> None:
     else:
         roles = "".join(f", {role}" for role in ("admin", "approver") if me.get(f"is_{role}"))
         typer.echo(f"{me['name']} ({me['kind']}{roles})  {me['id']}")
+
+
+@app.command()
+def login(
+    client_secret: Annotated[
+        str | None,
+        typer.Option(
+            envvar="WEIRKEY_OIDC_CLIENT_SECRET",
+            help="Only for providers whose device sign-in needs one, such as Google.",
+        ),
+    ] = None,
+) -> None:
+    """Sign in with your company's identity provider instead of using an API token."""
+    url = os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+    try:
+        with httpx.Client(timeout=30) as http:
+            saved = signin.device_login(
+                url, http=http, show=typer.echo, client_secret=client_secret
+            )
+        with Client(url, saved["id_token"]) as client:
+            me = client.whoami()
+    except httpx.HTTPError as exc:
+        _fail(f"sign-in failed: {exc}")
+    except WeirkeyError as exc:
+        if exc.status_code != 401:
+            _fail(str(exc))
+        value = signin.claims(saved["id_token"]).get(saved["user_claim"])
+        _fail(
+            "you signed in, but no Weirkey actor is linked to you. Ask an admin to run: "
+            f"weirkey actors update <your actor id> --external-id oidc:{value}"
+        )
+    typer.echo(f"signed in as {me['name']}")
+    if os.environ.get("WEIRKEY_TOKEN"):
+        typer.echo("note: WEIRKEY_TOKEN is set and is used instead; unset it to use this sign-in")
+
+
+@app.command()
+def logout() -> None:
+    """Forget the sign-in saved by `weirkey login`."""
+    typer.echo("signed out" if signin.logout() else "not signed in")
 
 
 def _explicit_scope(

@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from weirkey_server import __version__
-from weirkey_server.api.routes import actors, evidence, requests, slack, systems
+from weirkey_server.api.routes import actors, auth, evidence, requests, slack, systems
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
@@ -16,6 +16,7 @@ from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import Executor, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.k8s import KubernetesExecutor
+from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 
@@ -70,8 +71,13 @@ def create_app(
     slack_client: SlackClient | None = None,
     executors: dict[str, Executor] | None = None,
     backstage: BackstageAuth | None = None,
+    oidc: OidcAuth | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    if oidc is None and (settings.oidc_issuer or settings.oidc_client_id):
+        if not (settings.oidc_issuer and settings.oidc_client_id):
+            raise ValueError("set both WEIRKEY_OIDC_ISSUER and WEIRKEY_OIDC_CLIENT_ID")
+        oidc = OidcAuth(settings.oidc_issuer, settings.oidc_client_id, settings.oidc_user_claim)
     engine = make_engine(settings.database_url)
     key = settings.evidence_key.get_secret_value().encode() if settings.evidence_key else None
     if key is None:
@@ -111,6 +117,7 @@ def create_app(
     if backstage is None and settings.backstage_auth_url:
         backstage = BackstageAuth(settings.backstage_auth_url)
     app.state.backstage = backstage
+    app.state.oidc = oidc
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
@@ -120,6 +127,6 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    for module in (actors, systems, requests, evidence, slack):
+    for module in (auth, actors, systems, requests, evidence, slack):
         app.include_router(module.router)
     return app

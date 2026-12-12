@@ -179,6 +179,41 @@ each as themselves. Set `WEIRKEY_BACKSTAGE_AUTH_URL` to your Backstage auth back
 Backstage user token against Backstage's published signing keys, and only linked, enabled human
 actors can sign in this way. The same approval rules apply as for API tokens.
 
+## Signing in with Okta, Entra ID or Google (OIDC)
+
+People can sign in with your identity provider instead of using an API token:
+
+```bash
+weirkey login     # prints a URL and a code; sign in from any browser
+weirkey whoami
+weirkey logout
+```
+
+Set `WEIRKEY_OIDC_ISSUER` and `WEIRKEY_OIDC_CLIENT_ID` on the server, then link each person to
+the value of their `sub` claim: `weirkey actors update <id> --external-id oidc:00u1abcd`. If
+nobody is linked yet, `weirkey login` prints the command to run.
+
+| Provider | Issuer | Client setup |
+|---|---|---|
+| Okta | `https://<org>.okta.com/oauth2/default` | Native app with the Device Authorization and Refresh Token grants |
+| Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` | App registration with "Allow public client flows" on |
+| Google | `https://accounts.google.com` | OAuth client of type "TVs and Limited Input devices"; pass its secret with `weirkey login --client-secret` (Google treats it as public) |
+
+How it's secured:
+- Weirkey verifies every ID token against the signing keys your provider publishes. It checks
+  the issuer, the audience (your client ID), expiry and issue time, and accepts only asymmetric
+  signatures, never `none` or shared-secret ones. It reads the keys before touching the database.
+- Only linked, enabled human actors can sign in this way. Agents always use API tokens, and the
+  same approval rules apply, so nobody can approve their own request.
+- An ID token can't create or rotate API tokens.
+- `weirkey login` saves the token, readable only by you, in `~/.weirkey/login.json`, and sends
+  it only to the Weirkey server you signed in to. It refreshes the token when it expires.
+  `WEIRKEY_TOKEN` takes precedence when set.
+- To link people by email instead, set `WEIRKEY_OIDC_USER_CLAIM=email`. Weirkey then accepts
+  only tokens whose `email_verified` is true, which rules out Entra ID. Prefer `sub`: some
+  providers let users change their email.
+- The issuer and its signing-key URL must be `https://`.
+
 ## Kubernetes executor
 
 Once a request on a `kubernetes` system is `approved`, the requester (or the agent, or the human
@@ -390,6 +425,9 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 | `WEIRKEY_BACKSTAGE_AUTH_URL`      | unset (Backstage sign-in off) |
+| `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
+| `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
+| `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
