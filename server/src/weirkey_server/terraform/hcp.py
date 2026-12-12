@@ -125,15 +125,16 @@ class _Run:
             found = changes(self._plan_json(rid))
             result["changes"] = found
             check(found, plan["targets"], plan["action"])
-            if _confirmable(run) and utcnow() >= grant.expires_at:
-                raise ExecutorError(
-                    "the window ended before Weirkey finished checking the plan; nothing was "
-                    f"applied ({result['url']})"
-                )
             if _confirmable(run) and grant.cancelled():
                 raise ExecutorError(
                     "the request was cancelled before Weirkey confirmed the run; Weirkey "
                     f"discarded it and nothing was applied ({result['url']})"
+                )
+            # Checked last: the cancel check reads the database and can outlast the window.
+            if _confirmable(run) and utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    f"applied ({result['url']})"
                 )
         except Exception:
             # A run left waiting for confirmation blocks every later run in the workspace.
