@@ -202,6 +202,9 @@ def test_needs_a_token() -> None:
         ex.run(g, ex.plan(g))
 
 
+HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     header, ci = yaml.safe_load_all((root / "examples/gitlab-ci/weirkey.gitlab-ci.yml").read_text())
@@ -215,8 +218,9 @@ def test_the_example_pipeline() -> None:
     for name in ["live/pay", "teams/aws_net.v2", "."]:
         assert ws.match(name) and WORKSPACE.match(name)
     assert not ws.match("x\ny") and not ws.match("/etc")
-    assert ci["variables"]["WEIRKEY_SDK"] == "weirkey==RELEASE_VERSION", "pin a release"
     job = ci["weirkey"]
+    assert any(line.endswith(HASHED_INSTALL) for line in job["script"]), "install hashed pins"
+    assert not any("weirkey==" in line for line in job["script"])
     assert job["rules"] == [{"if": '$CI_PIPELINE_SOURCE == "api" && $WEIRKEY_RUN_ID'}]
     assert job["interruptible"] is False and job["resource_group"].startswith("weirkey-")
     assert job["script"][-1].endswith("weirkey terraform run")

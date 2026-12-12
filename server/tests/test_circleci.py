@@ -264,17 +264,22 @@ def test_config_is_checked(config: dict[str, str]) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+
+
 def test_the_example_config() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/circleci/config.yml").read_text())
     assert list(doc["parameters"]) == ["weirkey_run", "workspace"]
     job = doc["jobs"]["weirkey"]
     env = job["environment"]
-    assert env["WEIRKEY_SDK"] == "weirkey==RELEASE_VERSION", "pin a release"
     assert env["WEIRKEY_API_URL"].startswith("https://")
     assert env["WEIRKEY_RUN_ID"] == "<< pipeline.parameters.weirkey_run >>"
     (run,) = [s["run"] for s in job["steps"] if isinstance(s, dict) and "run" in s]
     script = run["command"]
+    lines = [line.strip() for line in script.splitlines()]
+    assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert "weirkey==" not in script and "WEIRKEY_SDK" not in env
     assert "<<" not in script, "parameters go through the environment, never into a command"
     assert script.rstrip().endswith("weirkey terraform run")
     workflow = doc["workflows"]["weirkey"]
