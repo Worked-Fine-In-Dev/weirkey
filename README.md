@@ -389,7 +389,7 @@ makes existing events fail verification.
 that actor instead of creating another. Whoever minted a token, or last set an actor's
 `external_id`, can act as that actor, even after rotation. So a request can't be approved by
 the admin who issued the token or linked the login it was submitted or scoped with, nor with
-a token or Slack login that the requester (or the agent's owner) issued or linked. An admin's
+a token or sign-in that the requester (or the agent's owner) issued or linked. An admin's
 own request needs an approver whose token or link another admin set up.
 
 ## Development
