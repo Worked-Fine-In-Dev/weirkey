@@ -1,0 +1,79 @@
+# Install
+
+Every option needs two secrets of at least 32 characters: the bootstrap admin token and the
+evidence key. Keep the evidence key: changing it makes the existing evidence fail verification.
+
+## From PyPI
+
+Requires Python 3.12 or newer. `weirkey-server` applies migrations, then serves on port 8000,
+with SQLite at `./weirkey.db`:
+
+```bash
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
+uvx weirkey-server        # or: pip install weirkey-server && weirkey-server
+```
+
+The CLI, Python SDK and MCP server are a separate, lightweight package: `pip install weirkey`.
+
+## Docker
+
+SQLite lives in the `weirkey-data` volume; set `WEIRKEY_DATABASE_URL` for Postgres.
+
+```bash
+docker run -p 8000:8000 -e WEIRKEY_BOOTSTRAP_ADMIN_TOKEN -e WEIRKEY_EVIDENCE_KEY \
+  -v weirkey-data:/app/data ghcr.io/worked-fine-in-dev/weirkey-server:latest
+```
+
+## Docker Compose
+
+From a checkout, with Postgres and OPA, using the same two variables:
+
+```bash
+docker compose up --build
+```
+
+The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
+`pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the
+old image and restore it into the new one.
+
+
+## Helm
+
+The chart in `charts/weirkey` runs the API plus an OPA sidecar with the starter policies, and
+uses SQLite on a volume unless you set `WEIRKEY_DATABASE_URL`:
+
+```bash
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
+helm install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -n weirkey --create-namespace \
+  --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" \
+  --set secrets.WEIRKEY_EVIDENCE_KEY="$WEIRKEY_EVIDENCE_KEY" \
+  --set 'rbac.namespaces={apps}'   # required: where Weirkey may act; or rbac.clusterWide=true
+```
+
+Save `WEIRKEY_EVIDENCE_KEY` somewhere safe. The data volume is kept when you uninstall, and a
+reinstall must reuse the same key, or the existing evidence fails verification.
+
+The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
+`rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
+`rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
+you trust the Weirkey pod as much as a cluster admin. Settings are in
+`charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
+(the pod doesn't restart when that Secret changes, so run `kubectl rollout restart` after
+editing it; with chart-managed secrets, a `helm upgrade` that changes them restarts the pod,
+but manifests rendered offline with `helm template`, as GitOps tools do, can't tell, so restart
+it yourself there too).
+The chart runs `ghcr.io/worked-fine-in-dev/weirkey-server`; use `charts/weirkey` instead of the
+`oci://` reference to install from a checkout. `scripts/helm-smoke.sh` installs the chart on kind and walks a
+restart and a log request end to end (CI runs it).
+
+## From source
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run alembic -c server/alembic.ini upgrade head
+uv run uvicorn weirkey_server.main:app --reload
+```
+
+API docs are served at `http://localhost:8000/docs` in every setup.

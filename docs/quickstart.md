@@ -1,0 +1,101 @@
+# Quickstart: 5 minutes
+
+You'll run Weirkey, let an AI agent ask for a restart in plain language, watch policy send it to
+a human, approve it as someone else, and read the evidence. The last step makes the change on a
+local Kubernetes cluster.
+
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `openssl` and `jq`. The
+last step also needs [kind](https://kind.sigs.k8s.io/) and `kubectl`.
+
+## 1. Start the server
+
+```bash
+cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
+export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
+export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
+uvx weirkey-server > weirkey.log 2>&1 &
+export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
+```
+
+`uvx` downloads and runs the server; it keeps its data in `weirkey.db` in that new directory. API docs are at
+<http://localhost:8000/docs>.
+
+## 2. Add a system, two people and an agent
+
+```bash
+uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
+DANA=$(uvx weirkey actors add dana --json)
+LEE=$(uvx weirkey actors add lee --approver --json | jq -r .token)
+BOT=$(uvx weirkey actors add dana-bot --kind agent --owner $(jq -r .id <<<"$DANA") --json | jq -r .token)
+DANA=$(jq -r .token <<<"$DANA")
+```
+
+Dana is a developer, Lee may approve other people's requests, and `dana-bot` is an AI agent that
+acts for Dana. Every agent has a human owner.
+
+## 3. The agent asks in plain language
+
+```bash
+WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments pods in staging for 2 hours"
+```
+
+```text
+ccdc3cb5-…  pending_approval
+  text:     restart the payments pods in staging for 2 hours
+  action:   kubernetes.rollout_restart on deployment/payments
+  duration: 120 min
+  proposed: by builtin.rules: matched 'kubernetes.rollout_restart' on staging-cluster
+  policy:   require_approval: default policy: every request needs human approval
+```
+
+Weirkey turned the text into a narrow scope: one action on one deployment, for two hours. The
+built-in rules did this with no LLM; point `WEIRKEY_LLM_URL` at a model to handle any wording
+([AI intake](guides/intake.md)). Without a policy engine, every request needs a human
+([Policy](guides/policy.md)).
+
+## 4. Approve it, as someone else
+
+```bash
+REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey list --json | jq -r '.[0].id')
+WEIRKEY_TOKEN=$DANA uvx weirkey approve $REQ    # error: 403: segregation of duties: ...
+WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ --comment "go ahead"
+```
+
+Dana can't approve what her own agent asked for, and agents can't approve anything. Lee can.
+
+## 5. Read the evidence
+
+```bash
+uvx weirkey evidence --request $REQ
+uvx weirkey verify      # valid: 12 events checked
+```
+
+Every step, from the text to the AI proposal, the policy decision and the approval, is a
+separate, hash-chained event. Changing any of them makes `verify` fail.
+
+## 6. Make the change (optional, 2 minutes)
+
+Create a local cluster with a `payments` deployment, register it, and run the same flow to the
+end. Weirkey makes the approved change itself; the agent never gets a token that could change
+anything else in the deployment.
+
+```bash
+kind create cluster --name weirkey
+kubectl --context kind-weirkey create deployment payments --image=nginx
+SYS=$(uvx weirkey systems add kind --kind kubernetes --environment dev --config '{"context": "kind-weirkey"}')
+REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments pods for 10 minutes" --system $SYS --json | jq -r .id)
+WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ
+WEIRKEY_TOKEN=$BOT uvx weirkey execute $REQ    # status: completed
+kubectl --context kind-weirkey get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'
+```
+
+Clean up with `kill %1` and `kind delete cluster --name weirkey`.
+
+## Next
+
+- Connect an agent: [MCP server](guides/mcp.md) for Claude, Cursor and other MCP clients, or
+  the [Python SDK](guides/sdk-python.md).
+- Gate a deploy in CI with the [GitHub Action](guides/github-action.md).
+- Approve from [Slack](guides/slack.md).
+- Run it for your team: [Install](deploy/install.md) with Docker Compose or Helm, and turn on
+  the starter [policy](guides/policy.md).

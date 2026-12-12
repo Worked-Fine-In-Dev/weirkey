@@ -1,0 +1,37 @@
+# How Weirkey works
+
+## How a request flows
+
+```
+ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
+   │             │              │                     │                     │             │              │
+   └─────────────┴──────────────┴─────────────── evidence log (hash-chained) ┴─────────────┴──────────────┘
+```
+
+| Status             | Meaning                                                      |
+|--------------------|--------------------------------------------------------------|
+| `submitted`        | Text received, no scope yet (AI intake could not scope it)   |
+| `scoped`           | Precise scope set: system, action, resources, duration       |
+| `pending_approval` | Policy says a human must approve                             |
+| `approved`         | Granted until `expires_at`                                   |
+| `denied`           | Policy or approver said no                                   |
+| `expired`          | Approval window elapsed                                      |
+| `cancelled`        | Withdrawn by requester or admin                              |
+| `executing`        | Weirkey is making the change, or credentials are live until `expires_at` |
+| `completed`        | Change made, or the access window ended and credentials were revoked |
+| `failed`           | The target system refused the change or the credentials      |
+
+## Guardrails
+
+- **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
+  tables and separate evidence events.
+- **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
+  approve. The requester, the human an agent acts for, and an agent's owner cannot approve.
+  Agents cannot approve at all.
+- **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
+  on that owner's behalf.
+- **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
+  the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
+- **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,
+  covers the previous event's hash; `GET /v1/evidence/verify` re-walks the chain. Keep the key
+  outside the database: anyone holding both can rewrite the log undetected.
