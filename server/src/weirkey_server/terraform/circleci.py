@@ -19,7 +19,8 @@ from weirkey_server.terraform.pipeline import Runs
 
 TIMEOUT = 30.0
 CLOUD = "https://circleci.com"
-# gh/org/repo and bb/org/repo, or circleci/<org id>/<project id> for GitHub App and GitLab orgs.
+# gh/org/repo and bb/org/repo, or circleci/<org id>/<project id> for GitHub App orgs. CircleCI's
+# API can't trigger GitLab projects' pipelines.
 PROJECT = re.compile(r"^(gh|github|bb|bitbucket|circleci)/[A-Za-z0-9_.-]+/(?!\.+$)[A-Za-z0-9_.-]+$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -74,7 +75,7 @@ class CircleCi(CiRunner):
         slug, ref = plan["repository"], plan["ref"]
         parameters = {"weirkey_run": run_id, "workspace": plan["workspace"]}
         if plan.get("definition"):
-            # GitHub App and GitLab projects can only be triggered by pipeline definition.
+            # GitHub App projects can only be triggered by pipeline definition.
             body: dict[str, Any] = {
                 "definition_id": plan["definition"],
                 "config": {"branch": ref},
