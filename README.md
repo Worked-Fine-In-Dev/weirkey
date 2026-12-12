@@ -463,8 +463,9 @@ Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` 
 `WEIRKEY_API_URL` in it. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
 `weirkey` context, never in project environment variables, which every job gets. Restrict the
 context to this project and give it an expression restriction that allows only `ref`, such as
-`pipeline.git.branch == "main"`; anyone who can push to `ref` can still use it, so protect
-`ref`.
+`pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
+against a checkout of another, so add `and pipeline.config.ref == "refs/heads/main"` there.
+Anyone who can push to `ref` can still use the context, so protect `ref`.
 
 ## Policy
 
