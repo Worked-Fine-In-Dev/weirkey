@@ -428,6 +428,42 @@ workflow on another branch from using the token. A pipeline that hasn't reported
 within the window, or hasn't started its apply, is cancelled. One request runs per directory
 at a time.
 
+### GitLab CI
+
+```json
+{"runner": "gitlab-ci", "repository": "acme/platform/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project path and `workspace` the directory of the configuration. Set
+`WEIRKEY_GITLAB_TOKEN` to a project or group access token with the `api` scope and a role that
+may run pipelines on `ref`, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_GITLAB_URL` points at a
+self-managed GitLab.
+
+Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
+(GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
+which works as on GitHub Actions. Start from
+[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml) and
+commit a `weirkey-requirements.txt` (below). Make
+`ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
+protected, masked variables, so pipelines on other branches and from forks never get them.
+GitLab gives protected variables to every protected branch and tag, so make `ref` the
+project's only protected ref, or keep the configuration in a project used only by Weirkey. On
+GitLab Premium, you can instead scope the variables to the job's `weirkey` environment and
+protect that environment so only `ref`'s maintainers can deploy to it.
+
+The job that gets `WEIRKEY_RUNNER_TOKEN` installs the SDK from PyPI, so the example pipelines
+install only the exact versions and hashes in a `weirkey-requirements.txt` at the root of the
+repository, as wheels and into a fresh venv on every run
+(`pip install --require-hashes --only-binary :all: --no-deps`). A new release of the SDK or any
+of its dependencies then never runs with the token. Generate the file for an exact Weirkey
+release that has `weirkey terraform run`, commit it, and review its diff whenever you change the
+release:
+
+```sh
+echo 'weirkey==RELEASE_VERSION' |
+  uv pip compile --universal --generate-hashes --python-version 3.12 - -o weirkey-requirements.txt
+```
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -757,6 +793,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
 | `WEIRKEY_GITHUB_ACTIONS_TOKEN`    | unset (GitHub Actions runs refused) |
 | `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
+| `WEIRKEY_GITLAB_TOKEN`            | unset (GitLab CI runs refused) |
+| `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

@@ -25,6 +25,7 @@ from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.github_actions import GitHubActions
+from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.hcp import HcpTerraform
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
@@ -76,7 +77,9 @@ def default_executors(
     github = GitHubActions(
         gh_token.get_secret_value() if gh_token else None, settings.github_api_url, runs
     )
-    runners: list[Runner] = [hcp, spacelift, atlantis, github]
+    gl_token = settings.gitlab_token
+    gitlab = GitLabCi(gl_token.get_secret_value() if gl_token else None, settings.gitlab_url, runs)
+    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,
