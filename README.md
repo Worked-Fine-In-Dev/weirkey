@@ -544,7 +544,8 @@ could use them.
 {"runner": "teamcity", "build_configuration": "Infra_Weirkey", "ref": "main", "workspace": "live/payments"}
 ```
 
-`build_configuration` is the build configuration's ID. Weirkey queues a build of it on `ref`, with the
+`build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
+prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
 build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, and set
