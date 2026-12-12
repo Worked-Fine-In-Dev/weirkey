@@ -23,6 +23,7 @@ from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
 from weirkey_server.terraform.circleci import CircleCi
+from weirkey_server.terraform.cloud_build import CloudBuild
 from weirkey_server.terraform.codebuild import CodeBuild
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
@@ -113,6 +114,7 @@ def default_executors(
         bitbucket,
         circleci,
         CodeBuild(runs),
+        CloudBuild(runs),
     ]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),
