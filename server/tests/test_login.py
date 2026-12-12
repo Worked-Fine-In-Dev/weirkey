@@ -8,8 +8,9 @@ from typing import Any
 
 import httpx
 import pytest
+from typer.testing import CliRunner
 
-from weirkey import Client, WeirkeyError, login
+from weirkey import Client, WeirkeyError, cli, login
 
 API = "https://weirkey.example.com"
 ISSUER = "https://acme.okta.com/oauth2/default"
@@ -83,6 +84,11 @@ def http(provider: Provider) -> httpx.Client:
 def test_device_login_saves_a_private_file(login_file: Path) -> None:
     provider, shown, slept = Provider(), [], []
     saved = login.device_login(API, http=http(provider), show=shown.append, sleep=slept.append)
+    assert not login_file.exists()  # saved only once the server accepts it
+    login_file.parent.mkdir(mode=0o700, parents=True)
+    login_file.write_text("{}")
+    login_file.chmod(0o644)  # an existing file is replaced, never reused
+    login.save(saved)
     assert shown == ["Open https://acme.okta.com/activate and enter the code ABCD-EFGH"]
     assert slept == [1.0, 1.0]
     assert provider.forms[0] == {"client_id": "cid", "scope": "openid offline_access"}
@@ -118,9 +124,19 @@ def test_server_without_oidc() -> None:
         login.device_login(API, http=client, show=print, sleep=lambda _: None)
 
 
-def test_client_uses_and_refreshes_the_saved_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+def sign_in(provider: Provider | None = None) -> None:
+    provider = provider or Provider(pending=0)
+    login.save(login.device_login(API, http=http(provider), show=print, sleep=lambda _: None))
+
+
+def bearer(wk: Client) -> str:
+    request = next(wk._http.auth.auth_flow(httpx.Request("GET", API)))
+    return request.headers["Authorization"]
+
+
+def test_cli_uses_and_refreshes_the_saved_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = Provider(pending=0)
-    login.device_login(API, http=http(provider), show=print, sleep=lambda _: None)
+    sign_in(provider)
     assert login.saved_token(API, http=http(provider)) == FRESH
     assert provider.forms[-1] == {
         "grant_type": "refresh_token",
@@ -129,24 +145,60 @@ def test_client_uses_and_refreshes_the_saved_sign_in(monkeypatch: pytest.MonkeyP
     }
     assert login.saved_token(API + "/") == FRESH  # no refresh needed now
     monkeypatch.setenv("WEIRKEY_API_URL", API)
-    with Client() as wk:
-        assert wk._http.headers["Authorization"] == f"Bearer {FRESH}"
+    with cli.make_client() as wk:
+        assert bearer(wk) == f"Bearer {FRESH}"
+
+
+def test_sdk_and_agents_never_use_the_saved_sign_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    sign_in()
+    monkeypatch.setenv("WEIRKEY_API_URL", API)
+    with pytest.raises(WeirkeyError, match="WEIRKEY_TOKEN"):
+        Client()  # what the MCP server and agent integrations use
 
 
 def test_sign_in_is_never_sent_to_another_server(monkeypatch: pytest.MonkeyPatch) -> None:
-    login.device_login(API, http=http(Provider(pending=0)), show=print, sleep=lambda _: None)
+    sign_in()
     assert login.saved_token("https://other.example.com") is None
     monkeypatch.setenv("WEIRKEY_API_URL", "https://other.example.com")
     with pytest.raises(WeirkeyError, match="weirkey login"):
-        Client()
+        cli.make_client()
+
+
+def test_sign_in_needs_https(login_file: Path) -> None:
+    with pytest.raises(WeirkeyError, match="https"):
+        login.device_login("http://weirkey.example.com", http=http(Provider()), show=print)
+    login_file.parent.mkdir(parents=True)
+    login_file.write_text(json.dumps({"api_url": "http://weirkey.example.com", "id_token": FRESH}))
+    with pytest.raises(WeirkeyError, match="https"):
+        login.saved_token("http://weirkey.example.com")
+    login_file.write_text(json.dumps({"api_url": "http://localhost:8000", "id_token": FRESH}))
+    assert login.saved_token("http://localhost:8000") == FRESH
 
 
 def test_api_token_takes_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
-    login.device_login(API, http=http(Provider(pending=0)), show=print, sleep=lambda _: None)
+    sign_in()
     monkeypatch.setenv("WEIRKEY_API_URL", API)
     monkeypatch.setenv("WEIRKEY_TOKEN", "wk_abc")
-    with Client() as wk:
-        assert wk._http.headers["Authorization"] == "Bearer wk_abc"
+    with cli.make_client() as wk:
+        assert bearer(wk) == "Bearer wk_abc"
+
+
+def test_rejected_login_keeps_the_previous_sign_in(
+    login_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in()
+    before = login_file.read_text()
+    other = {"api_url": "https://other.example.com", "id_token": FRESH, "user_claim": "sub"}
+    monkeypatch.setattr(login, "device_login", lambda *a, **k: other)
+
+    def unlinked(self: Client) -> None:
+        raise WeirkeyError("401: missing or invalid token", 401)
+
+    monkeypatch.setattr(Client, "whoami", unlinked)
+    monkeypatch.setenv("WEIRKEY_API_URL", "https://other.example.com")
+    result = CliRunner().invoke(cli.app, ["login"])
+    assert result.exit_code == 1 and "no Weirkey actor is linked" in result.output
+    assert login_file.read_text() == before
 
 
 def test_expired_without_refresh_token(login_file: Path) -> None:
@@ -158,6 +210,6 @@ def test_expired_without_refresh_token(login_file: Path) -> None:
 
 def test_logout(login_file: Path) -> None:
     assert login.logout() is False
-    login.device_login(API, http=http(Provider(pending=0)), show=print, sleep=lambda _: None)
+    sign_in()
     assert login.logout() is True
     assert not login_file.exists()

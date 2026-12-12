@@ -207,8 +207,10 @@ How it's secured:
   same approval rules apply, so nobody can approve their own request.
 - An ID token can't create or rotate API tokens.
 - `weirkey login` saves the token, readable only by you, in `~/.weirkey/login.json`, and sends
-  it only to the Weirkey server you signed in to. It refreshes the token when it expires.
-  `WEIRKEY_TOKEN` takes precedence when set.
+  it only to the Weirkey server you signed in to, over https (plain http only to localhost). It
+  refreshes the token when it expires. `WEIRKEY_TOKEN` takes precedence when set.
+- Only the CLI uses this sign-in. The Python SDK, the MCP server and agent integrations need an
+  explicit `WEIRKEY_TOKEN`, so an agent started by a signed-in person never acts as them.
 - To link people by email instead, set `WEIRKEY_OIDC_USER_CLAIM=email`. Weirkey then accepts
   only tokens whose `email_verified` is true, which rules out Entra ID. Prefer `sub`: some
   providers let users change their email.

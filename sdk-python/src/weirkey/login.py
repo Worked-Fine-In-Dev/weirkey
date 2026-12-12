@@ -2,17 +2,19 @@
 
 Uses the device authorization grant (RFC 8628): you open a URL in any browser and enter a code,
 so it works over SSH too. The provider's ID token is saved, readable only by you, in
-`~/.weirkey/login.json` (or `WEIRKEY_LOGIN_FILE`), and `Client()` sends it when
-`WEIRKEY_TOKEN` is unset, refreshing it when it expires.
+`~/.weirkey/login.json` (or `WEIRKEY_LOGIN_FILE`), and the CLI sends it when `WEIRKEY_TOKEN`
+is unset, refreshing it when it expires.
 """
 
 import base64
 import json
 import os
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -21,6 +23,7 @@ from weirkey.client import WeirkeyError
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 EXPIRY_MARGIN = 60  # refresh a token this many seconds before it expires
 OPTIONAL_SCOPES = ("email", "profile", "offline_access")
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 def login_file() -> Path:
@@ -55,14 +58,24 @@ def _ok(resp: httpx.Response) -> dict[str, Any]:
     return data
 
 
-def _save(data: dict[str, Any]) -> None:
+def _check_url(api_url: str) -> None:
+    parts = urlsplit(api_url)
+    if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in LOOPBACK):
+        raise WeirkeyError(f"sign-in needs an https:// WEIRKEY_API_URL, not {api_url}")
+
+
+def save(login: dict[str, Any]) -> None:
+    """Save a sign-in, readable only by you. Always a new file, never one someone else made."""
     path = login_file()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump({k: v for k, v in data.items() if v is not None}, f)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")  # 0600, O_EXCL
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({k: v for k, v in login.items() if v is not None}, f)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def device_login(
@@ -73,8 +86,10 @@ def device_login(
     client_secret: str | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Sign in through the provider the Weirkey server at `api_url` trusts; returns the login."""
+    """Sign in through the provider the Weirkey server at `api_url` trusts. Returns the sign-in
+    without saving it: call `save` once the server accepts it."""
     api_url = api_url.rstrip("/")
+    _check_url(api_url)
     oidc = _ok(http.get(f"{api_url}/v1/auth/config")).get("oidc")
     if not oidc:
         raise WeirkeyError("this Weirkey server has no OIDC sign-in; ask an admin for an API token")
@@ -130,7 +145,6 @@ def device_login(
         # Only public clients such as Google's "TVs and limited input devices" need this.
         "client_secret": client_secret,
     }
-    _save(login)
     return login
 
 
@@ -145,6 +159,7 @@ def saved_token(api_url: str, *, http: httpx.Client | None = None) -> str | None
         raise WeirkeyError(f"{path} is unreadable; run `weirkey login` again") from exc
     if login.get("api_url") != api_url.rstrip("/"):
         return None  # never send this server's sign-in to another one
+    _check_url(api_url)
     token = str(login["id_token"])
     if claims(token).get("exp", 0) - EXPIRY_MARGIN > time.time():
         return token
@@ -170,7 +185,7 @@ def saved_token(api_url: str, *, http: httpx.Client | None = None) -> str | None
         raise WeirkeyError("your sign-in has expired; run `weirkey login` again")
     login["id_token"] = tokens["id_token"]
     login["refresh_token"] = tokens.get("refresh_token") or login["refresh_token"]
-    _save(login)
+    save(login)
     return str(login["id_token"])
 
 

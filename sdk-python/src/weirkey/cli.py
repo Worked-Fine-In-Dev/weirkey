@@ -32,7 +32,13 @@ def duration_text(seconds: int) -> str:
 
 
 def make_client() -> Client:
-    return Client()
+    if os.environ.get("WEIRKEY_TOKEN"):
+        return Client()
+    url = os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+    if signin.saved_token(url) is None:
+        raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token, or run `weirkey login`")
+    # Looked up for each call, so a long `weirkey gate` wait refreshes an expiring sign-in.
+    return Client(url, lambda: signin.saved_token(url) or "")
 
 
 def _fail(message: str) -> NoReturn:
@@ -154,6 +160,7 @@ def login(
             "you signed in, but no Weirkey actor is linked to you. Ask an admin to run: "
             f"weirkey actors update <your actor id> --external-id oidc:{value}"
         )
+    signin.save(saved)
     typer.echo(f"signed in as {me['name']}")
     if os.environ.get("WEIRKEY_TOKEN"):
         typer.echo("note: WEIRKEY_TOKEN is set and is used instead; unset it to use this sign-in")
