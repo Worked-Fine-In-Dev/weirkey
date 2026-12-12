@@ -10,7 +10,8 @@ project {
 }
 
 object Weirkey : BuildType({
-    id("Infra_Weirkey")
+    // TeamCity prefixes the project ID: in a project with ID Infra, this is Infra_Weirkey.
+    id("Weirkey")
     name = "weirkey"
 
     vcs {
