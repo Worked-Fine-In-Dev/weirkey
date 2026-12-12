@@ -546,8 +546,8 @@ trigger rather than one that runs on pushes, and protect `ref`.
 `repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
 `ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
 runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), and set `RELEASE_VERSION`
-and `WEIRKEY_API_URL` in it. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
+and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
 used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
 
 Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
