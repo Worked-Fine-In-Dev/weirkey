@@ -168,3 +168,67 @@ def test_sagemaker_example() -> None:
     timeout = int(re.search(r"timeout=(\d+)", ask)[1])  # type: ignore[index]
     assert ast.literal_eval(steps["request_gpus"]["max_runtime_in_seconds"]) > timeout
     assert "train(request_gpus())" in src
+
+
+def test_runs_off_the_main_thread(app, as_dev: None, staging: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
+    from concurrent.futures import ThreadPoolExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    with ThreadPoolExecutor(1) as pool:  # how Prefect runs submitted tasks
+        shown = pool.submit(request_access, "scale web", **scale(staging)).result()
+    assert shown["status"] == "approved"
+
+
+def test_cancelled_when_the_orchestrator_stops_the_step(
+    as_dev: None, staging: dict[str, Any], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stopped(BaseException):  # like Dagster's DagsterExecutionInterruptedError
+        pass
+
+    def stop(seconds: float) -> None:
+        raise Stopped
+
+    monkeypatch.setattr("weirkey.client.time.sleep", stop)
+    with pytest.raises(Stopped):
+        request_access("scale web", **scale(staging))
+    (req,) = client.get("/v1/requests").json()
+    assert req["status"] == "cancelled"
+
+
+def test_side_by_side_steps_each_get_their_own_result(  # type: ignore[no-untyped-def]
+    app, as_dev: None, staging: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    real = cli._await_decision
+
+    def overlapping(*args: Any) -> dict[str, Any]:
+        time.sleep(0.2)
+        return real(*args)
+
+    monkeypatch.setattr(cli, "_await_decision", overlapping)
+    with ThreadPoolExecutor(4) as pool:  # a Prefect thread pool running four requests at once
+        futures = [
+            pool.submit(request_access, f"scale web {i}", **scale(staging)) for i in range(4)
+        ]
+        shown = [f.result() for f in futures]
+    assert {s["status"] for s in shown} == {"approved"}
+    assert len({s["id"] for s in shown}) == 4
+
+
+def test_blank_scope_options_are_left_to_weirkey(  # type: ignore[no-untyped-def]
+    app, as_dev: None, staging: dict[str, Any], client: TestClient
+) -> None:
+    app.state.policy = FixedPolicy("allow")
+    shown = request_access("restart web", system="", action="", justification="")
+    assert shown["status"] == "approved"
+    req = client.get(f"/v1/requests/{shown['id']}").json()
+    assert req["justification"] is None
+
+
+def test_negative_timeout_is_refused(as_dev: None, client: TestClient) -> None:
+    with pytest.raises(AccessNotGranted, match="its error is above"):
+        request_access("scale web", timeout=-1)
+    assert client.get("/v1/requests").json() == []
