@@ -162,16 +162,17 @@ class _Run:
             check(found, plan["targets"], plan["action"])
             if plan["action"] == "terraform.plan":
                 return result
-            if utcnow() >= grant.expires_at:
-                raise ExecutorError(
-                    "the window ended before Weirkey finished checking the plan; nothing was "
-                    "approved"
-                )
             # Raises before approving if the status can't be read; the approval stays withdrawn.
             if grant.cancelled():
                 raise ExecutorError(
                     f"the request was cancelled before Weirkey approved the plan of {self._ref}; "
                     "nothing was approved or applied"
+                )
+            # Checked last: the cancel check reads the database and can outlast the window.
+            if utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    "approved"
                 )
             # Fails if the object changed since it was read, so only the checked plan is approved.
             rv = tf["metadata"]["resourceVersion"]

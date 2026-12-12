@@ -331,6 +331,20 @@ def test_failed_cancel_check_approves_nothing(tofu: FakeTofu) -> None:
     assert "approvePlan" not in tofu.spec
 
 
+def test_window_ending_during_cancel_check_approves_nothing(
+    tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow_check() -> bool:
+        later = utcnow() + timedelta(hours=1)
+        monkeypatch.setattr("weirkey_server.terraform.flux.utcnow", lambda: later)
+        return False
+
+    with pytest.raises(ExecutorError, match="window ended before Weirkey finished"):
+        run(tofu, cancelled=slow_check)
+    assert all(p["spec"].get("approvePlan") is None for p in tofu.patches)
+    assert "approvePlan" not in tofu.spec
+
+
 @pytest.mark.usefixtures("short_watch")
 def test_earlier_apply_of_the_revision_is_not_this_one(tofu: FakeTofu) -> None:
     tofu.status["plan"]["lastApplied"] = PLAN
