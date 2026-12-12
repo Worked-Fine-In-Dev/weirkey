@@ -47,6 +47,11 @@ class BitbucketPipelines(CiRunner):
     def _ready(self) -> bool:
         return bool(self._token)
 
+    def _locks(self, plan: dict[str, Any]) -> tuple[str, ...]:
+        # Bitbucket pauses a second deployment to the weirkey environment until someone resumes
+        # it by hand, so a second run in the repository would wait out its window: refuse it.
+        return (plan["repository"],)
+
     def describe(self, grant: Grant) -> dict[str, Any]:
         described = super().describe(grant)
         if not REPOSITORY.match(described["repository"]):
