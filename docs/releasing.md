@@ -63,7 +63,7 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 ## Cutting a release
 
 ```bash
-# bump the versions above, merge to main, then:
+# bump the versions above (and regenerate server/openapi.json), merge to main, then:
 git tag v0.1.0 && git push origin v0.1.0
 # then approve the run under Actions → release → Review deployments
 ```
