@@ -268,7 +268,7 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
-def test_the_same_template_on_another_cluster_is_locked_separately() -> None:
+def test_every_cluster_shares_the_lock() -> None:
     scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
     argo = Argo(None, None, None)
 
@@ -277,9 +277,8 @@ def test_the_same_template_on_another_cluster_is_locked_separately() -> None:
             argo.describe(Grant("r", "infra", {**CONFIG, **config}, scope, utcnow()))["repository"]
         )
 
-    assert repository({}) == "ci/weirkey"
-    assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
-    assert repository({"context": "prod"}) != repository({"context": "staging"})
+    # Contexts can name the same cluster, so their runs must not lock separately.
+    assert repository({}) == repository({"in_cluster": True}) == repository({"context": "prod"})
 
 
 def test_a_controller_instance_id_labels_the_workflow() -> None:
