@@ -104,6 +104,10 @@ rbac:
   # Namespaces of the Argo runner's WorkflowTemplates: Weirkey may read WorkflowTemplates and
   # create and stop Workflows there (Argo systems with {"in_cluster": true}).
   argoNamespaces: []
+  # Tofu Controller Terraform objects of the Flux runner, as {namespace, name, workspace}
+  # (workspace is the object's spec.workspace, default "default"): Weirkey may get and patch
+  # each object and get its JSON plan Secret, nothing else (Flux systems with {"in_cluster": true}).
+  fluxTerraforms: []
 
 service:
   type: ClusterIP

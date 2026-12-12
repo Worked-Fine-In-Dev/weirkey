@@ -1,0 +1,38 @@
+{{- if .Values.rbac.create }}
+{{- range .Values.rbac.fluxTerraforms }}
+{{- if not (and .namespace .name) }}
+{{- fail "each rbac.fluxTerraforms entry needs namespace and name" }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "weirkey.fullname" $ }}-flux-{{ .name }}
+  namespace: {{ .namespace }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [infra.contrib.fluxcd.io]
+    resources: [terraforms]
+    resourceNames: [{{ .name | quote }}]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ printf "tfplan-%s-%s.json" (.workspace | default "default") .name | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "weirkey.fullname" $ }}-flux-{{ .name }}
+  namespace: {{ .namespace }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "weirkey.fullname" $ }}-flux-{{ .name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "weirkey.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

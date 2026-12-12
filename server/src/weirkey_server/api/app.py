@@ -27,6 +27,7 @@ from weirkey_server.terraform.buildkite import Buildkite
 from weirkey_server.terraform.circleci import CircleCi
 from weirkey_server.terraform.cloud_build import CloudBuild
 from weirkey_server.terraform.codebuild import CodeBuild
+from weirkey_server.terraform.flux import Flux
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.harness import Harness
@@ -137,6 +138,7 @@ def default_executors(
         Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
         Argo(settings.kubeconfig, settings.argo_url, runs),
         harness,
+        Flux(settings.kubeconfig),
     ]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),

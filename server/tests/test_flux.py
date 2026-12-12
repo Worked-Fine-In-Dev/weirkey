@@ -1,0 +1,327 @@
+import base64
+import gzip
+import json
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from kubernetes import client
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import Grant
+from weirkey_server.models import utcnow
+from weirkey_server.terraform import TerraformExecutor
+from weirkey_server.terraform.flux import Flux, plan_id
+
+CONFIG = {
+    "runner": "flux",
+    "namespace": "flux-system",
+    "terraform": "pay",
+    "workspace": "live/pay",
+}
+REVISION = "main@sha1:b8e362c206e3d0cbb7ed22ced771a0056455a2fb"
+PLAN = "plan-main-b8e362c206"
+
+
+def change(address: str, *actions: str) -> dict[str, Any]:
+    return {"address": address, "change": {"actions": list(actions)}}
+
+
+class FakeTofu:
+    """The Kubernetes API with the Tofu Controller reconciling one Terraform object."""
+
+    def __init__(self) -> None:
+        self.objects, self.core = self, self
+        self.rv = 1
+        self.spec: dict[str, Any] = {
+            "path": "./live/pay",
+            "storeReadablePlan": "json",
+            "sourceRef": {"kind": "GitRepository", "name": "infra"},
+        }
+        self.status: dict[str, Any] = {"plan": {}, "conditions": []}
+        self.planned = [change("aws_s3_bucket.logs", "create")]
+        self.revision = REVISION
+        self.handles = True  # the controller reconciles when asked
+        self.apply_fails = False
+        self.applies = True
+        self.conflicts = 0
+        self.replan_on_conflict: list[dict[str, Any]] | None = None
+        self.error: ApiException | None = None
+        self.secret_plan: str | None = None
+        self.annotations: dict[str, str] = {}
+        self.patches: list[dict[str, Any]] = []
+        self.chunked = False
+
+    def _obj(self) -> dict[str, Any]:
+        return {
+            "metadata": {
+                "name": "pay",
+                "namespace": "flux-system",
+                "resourceVersion": str(self.rv),
+                "annotations": dict(self.annotations),
+            },
+            "spec": dict(self.spec),
+            "status": json.loads(json.dumps(self.status)),
+        }
+
+    def get_namespaced_custom_object(self, group, version, ns, plural, name, **kw):  # type: ignore[no-untyped-def]
+        assert (group, version, ns, plural, name) == (
+            "infra.contrib.fluxcd.io",
+            "v1alpha2",
+            "flux-system",
+            "terraforms",
+            "pay",
+        )
+        if self.error:
+            raise self.error
+        return self._obj()
+
+    def _condition(self, kind: str, status: str, reason: str, message: str = "") -> None:
+        conds = [c for c in self.status["conditions"] if c["type"] != kind]
+        conds.append({"type": kind, "status": status, "reason": reason, "message": message})
+        self.status["conditions"] = conds
+
+    def _plan(self) -> None:
+        self.status["lastPlannedRevision"] = self.revision
+        if self.planned:
+            self.status["plan"]["pending"] = plan_id(self.revision)
+            self._condition("Plan", "True", "TerraformPlannedWithChanges")
+        else:
+            self.status["plan"].pop("pending", None)
+            self._condition("Plan", "True", "TerraformPlannedNoChanges")
+
+    def patch_namespaced_custom_object(self, group, version, ns, plural, name, body, **kw):  # type: ignore[no-untyped-def]
+        self.patches.append(body)
+        rv = body.get("metadata", {}).get("resourceVersion")
+        if rv is not None and rv != str(self.rv):
+            raise ApiException(status=409, reason="Conflict")
+        if self.conflicts and "approvePlan" in body.get("spec", {}):
+            self.conflicts -= 1
+            if self.replan_on_conflict is not None:
+                self.planned = self.replan_on_conflict
+                self.revision = "main@sha1:0000000000aaaaaaaaaa"
+                self._plan()
+            self.rv += 1
+            raise ApiException(status=409, reason="Conflict")
+        self.rv += 1
+        annotations = body.get("metadata", {}).get("annotations", {})
+        self.annotations.update(annotations)
+        self.spec.update(body.get("spec", {}))
+        if "reconcile.fluxcd.io/requestedAt" in annotations and self.handles:
+            self._plan()
+            self.status["lastHandledReconcileAt"] = annotations["reconcile.fluxcd.io/requestedAt"]
+        pending = self.status["plan"].get("pending")
+        if pending and self.spec.get("approvePlan") == pending and self.applies:
+            if self.apply_fails:
+                self._condition("Apply", "False", "TFExecApplyFailed", "AccessDenied: s3")
+            else:
+                self.status["plan"] = {"lastApplied": pending}
+                self.status["lastAppliedRevision"] = self.revision
+                self._condition("Apply", "True", "TerraformAppliedSucceed")
+        return self._obj()
+
+    def read_namespaced_secret(self, name, ns, **kw):  # type: ignore[no-untyped-def]
+        if name != "tfplan-default-pay.json":
+            raise ApiException(status=404, reason="Not Found")
+        doc = {"format_version": "1.2", "resource_changes": self.planned}
+        annotations = {
+            "encoding": "gzip",
+            "savedPlan": self.secret_plan or self.status["plan"].get("pending", ""),
+        }
+        if self.chunked:
+            annotations["infra.contrib.fluxcd.io/plan-chunk"] = "0"
+        data = base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
+        return client.V1Secret(
+            metadata=client.V1ObjectMeta(name=name, annotations=annotations),
+            data={"tfplan": data},
+        )
+
+
+@pytest.fixture
+def tofu() -> FakeTofu:
+    return FakeTofu()
+
+
+def run(
+    tofu: FakeTofu,
+    action: str = "terraform.apply",
+    resources: list[str] | None = None,
+    config: dict[str, Any] | None = None,
+    window: timedelta = timedelta(minutes=10),
+) -> dict[str, Any]:
+    scope = {"action": action, "resources": resources or ["aws_s3_bucket.logs"]}
+    g = Grant("r1", "infra", {**CONFIG, **(config or {})}, scope, utcnow() + window)
+    ex = TerraformExecutor({"flux": Flux(None, api=lambda plan: tofu, sleep=lambda s: None)})
+    return ex.run(g, ex.plan(g))
+
+
+def test_plan_ids_match_the_controller() -> None:
+    assert plan_id(REVISION) == PLAN
+    assert plan_id("main/b8e362c206e3d0cbb7ed22ced771a0056455a2fb") == PLAN
+    assert plan_id("v1.0.0@sha256:0123456789abcdef") == "plan-v1.0.0-0123456789"
+
+
+def test_approves_a_matching_plan(tofu: FakeTofu) -> None:
+    result = run(tofu)
+    assert result["applied"] is True
+    assert result["plan"] == PLAN and result["revision"] == REVISION
+    assert result["changes"] == [{"address": "aws_s3_bucket.logs", "actions": ["create"]}]
+    assert tofu.spec["approvePlan"] == PLAN
+    approve = tofu.patches[-1]
+    assert approve["metadata"]["resourceVersion"]  # only the plan that was checked
+
+
+def test_refuses_a_plan_outside_the_approval(tofu: FakeTofu) -> None:
+    tofu.planned.append(change("aws_iam_role.admin", "create"))
+    with pytest.raises(ExecutorError, match="outside the approval: aws_iam_role.admin"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_refuses_deletes_on_apply(tofu: FakeTofu) -> None:
+    tofu.planned = [change("aws_s3_bucket.logs", "delete", "create")]
+    with pytest.raises(ExecutorError, match="may not make these changes"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_plan_only_never_approves(tofu: FakeTofu) -> None:
+    result = run(tofu, action="terraform.plan")
+    assert result["applied"] is False and result["plan"] == PLAN
+    assert "approvePlan" not in tofu.spec
+
+
+def test_no_changes(tofu: FakeTofu) -> None:
+    tofu.planned = []
+    assert run(tofu) == {"terraform": "Terraform flux-system/pay", "applied": False, "changes": []}
+
+
+def test_failed_apply_reports_the_controller(tofu: FakeTofu) -> None:
+    tofu.apply_fails = True
+    with pytest.raises(ExecutorError, match="AccessDenied"):
+        run(tofu)
+
+
+def test_still_applying(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None:
+    tofu.applies = False
+    monkeypatch.setattr("weirkey_server.terraform.flux.RUN_GRACE", timedelta(0))
+    monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
+    result = run(tofu)
+    assert result["status"] == "applying" and result["applied"] is False
+    assert tofu.spec["approvePlan"] == PLAN
+
+
+def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:
+    tofu.conflicts = 1
+    tofu.replan_on_conflict = [change("aws_iam_role.admin", "create")]
+    with pytest.raises(ExecutorError, match="outside the approval"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_conflict_retries_with_the_same_plan(tofu: FakeTofu) -> None:
+    tofu.conflicts = 1
+    assert run(tofu)["applied"] is True
+
+
+def test_window_ends_before_the_controller_plans(tofu: FakeTofu) -> None:
+    tofu.handles = False
+    with pytest.raises(ExecutorError, match="window ended before the Tofu Controller planned"):
+        run(tofu, window=timedelta(0))
+    assert "approvePlan" not in tofu.spec
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        ({"approvePlan": "auto"}, "without approval"),
+        ({"force": True}, "without approval"),
+        ({"storeReadablePlan": "human"}, "storeReadablePlan: json"),
+        ({"storeReadablePlan": None}, "storeReadablePlan: json"),
+        ({"path": "./live/other"}, "plans live/other, not the approved workspace"),
+    ],
+)
+def test_refuses_unsafe_objects(tofu: FakeTofu, spec: dict[str, Any], match: str) -> None:
+    tofu.spec.update(spec)
+    with pytest.raises(ExecutorError, match=match):
+        run(tofu)
+    assert tofu.patches == []
+
+
+def test_root_path(tofu: FakeTofu) -> None:
+    tofu.spec["path"] = "./"
+    assert run(tofu, config={"workspace": "."})["applied"] is True
+
+
+def test_stale_json_plan(tofu: FakeTofu) -> None:
+    tofu.secret_plan = "plan-main-0000000000"
+    with pytest.raises(ExecutorError, match="isn't the pending plan"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_pending_plan_not_the_latest(tofu: FakeTofu) -> None:
+    def plan() -> None:
+        tofu.status["lastPlannedRevision"] = "main@sha1:1111111111aaaa"
+        tofu.status["plan"]["pending"] = PLAN
+
+    tofu._plan = plan  # type: ignore[method-assign]
+    with pytest.raises(ExecutorError, match="isn't its latest plan"):
+        run(tofu)
+
+
+def test_chunked_plans_are_refused(tofu: FakeTofu) -> None:
+    tofu.chunked = True
+    with pytest.raises(ExecutorError, match="too large"):
+        run(tofu)
+
+
+def test_named_workspace_secret(tofu: FakeTofu) -> None:
+    tofu.spec["workspace"] = "prod"
+    with pytest.raises(ExecutorError, match="no JSON plan tfplan-prod-pay.json"):
+        run(tofu)
+
+
+@pytest.mark.parametrize(
+    ("status", "match"),
+    [
+        (403, r"refused Weirkey reading Terraform flux-system/pay \(403\)"),
+        (404, "there is no Terraform flux-system/pay"),
+        (500, r"\(500\): boom"),
+    ],
+)
+def test_api_errors(tofu: FakeTofu, status: int, match: str) -> None:
+    tofu.error = ApiException(status=status, reason="boom")
+    with pytest.raises(ExecutorError, match=match):
+        run(tofu)
+
+
+def test_connection_errors_hide_details(tofu: FakeTofu) -> None:
+    def broken(plan: dict[str, Any]) -> Any:
+        raise RuntimeError("secret-ish detail")
+
+    scope = {"action": "terraform.apply", "resources": ["aws_s3_bucket.logs"]}
+    g = Grant("r1", "infra", CONFIG, scope, utcnow() + timedelta(minutes=5))
+    ex = TerraformExecutor({"flux": Flux(None, api=broken)})
+    with pytest.raises(ExecutorError, match="RuntimeError") as err:
+        ex.run(g, ex.plan(g))
+    assert "secret-ish" not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"namespace": None},
+        {"namespace": "Flux"},
+        {"terraform": None},
+        {"terraform": "a/b"},
+        {"workspace": "../x"},
+    ],
+)
+def test_config_is_checked(config: dict[str, Any]) -> None:
+    scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
+    g = Grant("r", "infra", {**CONFIG, **config}, scope, utcnow())
+    ex = TerraformExecutor({"flux": Flux(None)})
+    with pytest.raises(InvalidInputError):
+        ex.plan(g)

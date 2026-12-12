@@ -628,6 +628,32 @@ runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey'
 and Pipeline Edit only to admins. Keep the runner token and cloud credentials in secrets and
 connectors of a project only this pipeline uses, and protect `ref` so only admins can push to it.
 
+### Flux (Tofu Controller)
+
+```json
+{"runner": "flux", "namespace": "flux-system", "terraform": "payments", "workspace": "live/payments", "in_cluster": true}
+```
+
+For Terraform run by Flux's [Tofu Controller](https://flux-iac.github.io/tofu-controller/),
+Weirkey approves the controller's plan instead of starting a run. `terraform` names a
+`Terraform` object (`infra.contrib.fluxcd.io/v1alpha2`) in `namespace`, whose `spec.path` must
+be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto` or
+`force`, so the controller holds each plan until it's approved. After approval, Weirkey:
+1. Requests a reconcile and waits for the controller to finish planning.
+2. Reads the pending plan's JSON from the `tfplan-<workspace>-<name>.json` Secret and checks
+   every change, as for the other runners. The whole plan must fit the approval: the controller
+   plans everything at the source revision, not just the approved resources.
+3. Only then sets `spec.approvePlan` to that plan's ID, with the object's resource version as a
+   precondition, so a plan made after the check is checked again rather than approved. A plan
+   that doesn't match stays pending and unapproved. `terraform.plan` never approves.
+4. Reports the controller's apply, which it never cancels.
+
+The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
+and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).
+Anyone else who can patch the object, or push to its source, can approve or change what is
+planned; give that only to admins. Plans over 1 MB, which the controller splits across Secrets,
+are refused.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
