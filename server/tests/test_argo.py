@@ -21,7 +21,7 @@ from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
 from weirkey_server.terraform import WORKSPACE, TerraformExecutor, pipeline
-from weirkey_server.terraform.argo import Argo
+from weirkey_server.terraform.argo import INSTANCE_LABEL, Argo
 from weirkey_server.terraform.pipeline import Runs
 
 DASHBOARD = "https://argo.acme.example"
@@ -256,6 +256,8 @@ def test_needs_a_runner_token() -> None:
         {"template": "a/b"},
         {"ref": "a..b"},
         {"ref": "-x"},
+        {"instance_id": "a b"},
+        {"instance_id": 1},
     ],
 )
 def test_config_is_checked(config: dict[str, Any]) -> None:
@@ -278,6 +280,24 @@ def test_the_same_template_on_another_cluster_is_locked_separately() -> None:
     assert repository({}) == "ci/weirkey"
     assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
     assert repository({"context": "prod"}) != repository({"context": "staging"})
+
+
+def test_a_controller_instance_id_labels_the_workflow() -> None:
+    created: dict[str, Any] = {}
+
+    class Api:
+        def get_namespaced_custom_object(self, *args: Any, **kw: Any) -> dict[str, Any]:
+            return {}
+
+        def create_namespaced_custom_object(self, *args: Any, **kw: Any) -> dict[str, Any]:
+            created.update(args[4])
+            return {"metadata": {"name": "weirkey-x7k2p"}}
+
+    scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
+    argo = Argo(None, None, None, lambda plan: Api())
+    plan = argo.describe(Grant("r", "infra", {**CONFIG, "instance_id": "prod"}, scope, utcnow()))
+    argo._start({**plan, "workspace": "live/pay"}, "run")
+    assert created["metadata"]["labels"][INSTANCE_LABEL] == "prod"
 
 
 def test_the_example_template() -> None:

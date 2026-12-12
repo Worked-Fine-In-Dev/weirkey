@@ -9,6 +9,7 @@ like the Tekton runner and may only get WorkflowTemplates and create and patch W
 """
 
 import contextlib
+import re
 from typing import Any
 
 from weirkey_server.errors import ExecutorError, InvalidInputError
@@ -16,6 +17,8 @@ from weirkey_server.execution import Grant
 from weirkey_server.terraform.tekton import BRANCH, LABEL, NAME, TIMEOUT, Tekton
 
 GROUP, VERSION = "argoproj.io", "v1alpha1"
+INSTANCE_LABEL = "workflows.argoproj.io/controller-instanceid"
+LABEL_VALUE = re.compile(r"^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$")
 
 
 class Argo(Tekton):
@@ -32,6 +35,9 @@ class Argo(Tekton):
             )
         if not isinstance(ref, str) or not BRANCH.match(ref):
             raise InvalidInputError(f"{grant.system_name} has an invalid config.ref")
+        instance = cfg.get("instance_id")
+        if instance is not None and not (isinstance(instance, str) and LABEL_VALUE.match(instance)):
+            raise InvalidInputError(f"{grant.system_name} has an invalid config.instance_id")
         context, in_cluster = cfg.get("context"), bool(cfg.get("in_cluster"))
         # Locks are per repository: the same namespace and template on two clusters are two.
         cluster = context if isinstance(context, str) else "in-cluster" if in_cluster else None
@@ -39,6 +45,7 @@ class Argo(Tekton):
             "repository": f"{cluster}/{ns}/{template}" if cluster else f"{ns}/{template}",
             "namespace": ns,
             "template": template,
+            "instance_id": instance,
             "ref": ref,
             "in_cluster": in_cluster,
             "context": context,
@@ -53,12 +60,16 @@ class Argo(Tekton):
                 GROUP, VERSION, ns, "workflowtemplates", template, _request_timeout=TIMEOUT
             ),
         )
+        labels = {"app.kubernetes.io/managed-by": "weirkey"}
+        if plan["instance_id"]:
+            # A controller with an instance ID ignores Workflows without its label.
+            labels[INSTANCE_LABEL] = plan["instance_id"]
         body = {
             "apiVersion": f"{GROUP}/{VERSION}",
             "kind": "Workflow",
             "metadata": {
                 "generateName": f"{template[:50]}-",
-                "labels": {"app.kubernetes.io/managed-by": "weirkey"},
+                "labels": labels,
                 "annotations": {"weirkey.dev/run": run_id},
             },
             "spec": {

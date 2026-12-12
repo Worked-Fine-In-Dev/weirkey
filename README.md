@@ -597,7 +597,8 @@ the repository URL, `RELEASE_VERSION` and `WEIRKEY_API_URL`, and create the Secr
 `weirkey-runner` with the runner token. Weirkey reaches the cluster as for Tekton, with the
 chart's `rbac.argoNamespaces`; it needs only `get` on WorkflowTemplates and `create` and `patch`
 on Workflows. It sets only fields that Argo's `templateReferencing: Strict` allows, so turn
-that on in the controller to stop Workflows overriding the template's service account. Set
+that on in the controller to stop Workflows overriding the template's service account. If the
+controller has an `instanceID`, set it as `instance_id` so Workflows carry its label. Set
 `WEIRKEY_ARGO_URL` to the Argo Server UI to link runs to it.
 
 Anyone who can create Workflows, Pods or other templates in the namespace, or read its Secrets,
