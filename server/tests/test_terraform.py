@@ -423,7 +423,8 @@ def test_state_is_pushed_after_the_window_ends(root: Path, monkeypatch: pytest.M
         def __call__(self, args: list[str], cwd: Path, env: dict[str, str], t: float) -> str:
             if args[1] == "apply":
                 # An apply cut off by the window's end, after it changed things.
-                monkeypatch.setattr(terraform, "_seconds_left", lambda _: pytest.fail("no time"))
+                later = utcnow() + timedelta(days=1)
+                monkeypatch.setattr(terraform, "utcnow", lambda: later)
             if args[1] == "state":
                 timeouts.append(t)
             return super().__call__(args, cwd, env, t)
@@ -434,6 +435,23 @@ def test_state_is_pushed_after_the_window_ends(root: Path, monkeypatch: pytest.M
     with pytest.raises(ExecutorError, match="pushed it to the backend on retry"):
         tf.run(g, tf.plan(g))
     assert timeouts == [terraform.PUSH_TIMEOUT]
+
+
+@pytest.mark.usefixtures("no_backoff")
+def test_state_push_gets_the_rest_of_the_window(root: Path) -> None:
+    timeouts: list[float] = []
+
+    class Timed(FakeTerraform):
+        def __call__(self, args: list[str], cwd: Path, env: dict[str, str], t: float) -> str:
+            if args[1] == "state":
+                timeouts.append(t)
+            return super().__call__(args, cwd, env, t)
+
+    tf = executor(root, Timed([("aws_instance.web", ["create"])], state_save_fails=True))
+    g = grant()
+    with pytest.raises(ExecutorError, match="pushed it to the backend on retry"):
+        tf.run(g, tf.plan(g))
+    assert timeouts[0] > terraform.PUSH_TIMEOUT
 
 
 def test_encrypted_state_is_reported_without_pushing(root: Path) -> None:
