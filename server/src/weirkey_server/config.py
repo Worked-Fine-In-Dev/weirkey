@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     github_api_url: str = "https://api.github.com"
     gitlab_token: SecretStr | None = None
     gitlab_url: str = "https://gitlab.com"
+    azure_devops_token: SecretStr | None = None
+    azure_devops_url: str = "https://dev.azure.com"
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"

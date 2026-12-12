@@ -32,6 +32,8 @@ secrets:
   WEIRKEY_GITHUB_ACTIONS_TOKEN: ""
   # A GitLab token with the api scope that may run pipelines on the configured refs.
   WEIRKEY_GITLAB_TOKEN: ""
+  # An Azure DevOps token with Build (Read & execute) that may run the configured pipelines.
+  WEIRKEY_AZURE_DEVOPS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

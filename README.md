@@ -464,6 +464,29 @@ echo 'weirkey==RELEASE_VERSION' |
   uv pip compile --universal --generate-hashes --python-version 3.12 - -o weirkey-requirements.txt
 ```
 
+### Azure DevOps Pipelines
+
+```json
+{"runner": "azure-devops", "organization": "acme", "project": "Platform", "pipeline": 12, "ref": "main", "workspace": "live/payments"}
+```
+
+`pipeline` is the numeric ID of the pipeline and `workspace` the directory of the
+configuration. Set `WEIRKEY_AZURE_DEVOPS_TOKEN` to a personal access token or a service
+principal's Entra token with the Build (Read & execute) scope that may run that pipeline, and
+`WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
+`organization` is the collection.
+
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`.
+Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
+Start from
+[`examples/azure-devops/weirkey.azure-pipelines.yml`](examples/azure-devops/weirkey.azure-pipelines.yml)
+and commit `weirkey-requirements.txt` as for GitLab CI.
+Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the `weirkey` variable group and
+service connections, and give each a Branch control check that allows only `ref`: anyone who
+can edit a pipeline on another branch could otherwise use them. Azure DevOps passes secret
+variables to a step only when they are mapped, so map each secret cloud credential in the
+step's `env` too, as the template's comments show.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -795,6 +818,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
 | `WEIRKEY_GITLAB_TOKEN`            | unset (GitLab CI runs refused) |
 | `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
+| `WEIRKEY_AZURE_DEVOPS_TOKEN`      | unset (Azure DevOps runs refused) |
+| `WEIRKEY_AZURE_DEVOPS_URL`        | `https://dev.azure.com`  |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

@@ -24,6 +24,7 @@ from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
 from weirkey_server.terraform.atlantis import Atlantis
+from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
 from weirkey_server.terraform.hcp import HcpTerraform
@@ -79,7 +80,11 @@ def default_executors(
     )
     gl_token = settings.gitlab_token
     gitlab = GitLabCi(gl_token.get_secret_value() if gl_token else None, settings.gitlab_url, runs)
-    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab]
+    ado_token = settings.azure_devops_token
+    azure_devops = AzureDevOps(
+        ado_token.get_secret_value() if ado_token else None, settings.azure_devops_url, runs
+    )
+    runners: list[Runner] = [hcp, spacelift, atlantis, github, gitlab, azure_devops]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
         git_token.get_secret_value() if git_token else None,
