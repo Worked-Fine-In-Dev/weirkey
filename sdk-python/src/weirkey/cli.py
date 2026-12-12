@@ -173,6 +173,28 @@ def _interrupt_on_sigterm() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+@contextmanager
+def _signals_held() -> Iterator[list[int]]:
+    """Hold Ctrl-C and SIGTERM until the block ends, so a request is never created unseen."""
+    caught: list[int] = []
+
+    def hold(signum: int, frame: object) -> None:
+        caught.append(signum)
+
+    previous = {s: signal.signal(s, hold) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield caught
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
+def _cancel_interrupted(client: Client, request_id: str) -> NoReturn:
+    client.cancel(request_id)
+    typer.echo(f"error: interrupted; cancelled request {request_id}", err=True)
+    raise typer.Exit(130)
+
+
 def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict[str, Any]:
     if req["status"] == "submitted":
         client.cancel(req["id"])
@@ -183,12 +205,11 @@ def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict
     try:
         with _interrupt_on_sigterm():
             return client.wait(req["id"], timeout=timeout, current=req)
-    except (TimeoutError, KeyboardInterrupt) as exc:
-        # Nobody is waiting any more, so a late approval must not grant access.
+    # Nobody is waiting any more, so a late approval must not grant access.
+    except KeyboardInterrupt:
+        _cancel_interrupted(client, req["id"])
+    except TimeoutError:
         cancelled = client.cancel(req["id"])
-        if isinstance(exc, KeyboardInterrupt):
-            typer.echo(f"error: interrupted; cancelled request {req['id']}", err=True)
-            raise typer.Exit(130) from None
         typer.echo(
             f"error: no decision within {timeout:g} s; cancelled request {req['id']}", err=True
         )
@@ -220,7 +241,12 @@ def gate(
     explicit = _explicit_scope(system, action, resource, duration, param)
     try:
         with make_client() as client:
-            req = client.request(text, system=system, scope=explicit, justification=justification)
+            with _signals_held() as caught:
+                req = client.request(
+                    text, system=system, scope=explicit, justification=justification
+                )
+            if caught:
+                _cancel_interrupted(client, req["id"])
             req = _await_decision(client, req, timeout)
             if execute and req["status"] == "approved":
                 req = client.execute(req["id"])

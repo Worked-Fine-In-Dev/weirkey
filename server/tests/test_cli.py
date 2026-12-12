@@ -429,3 +429,25 @@ def test_gate_execute_passes_once_the_change_is_made(run: Run, people: dict[str,
         )
     )  # fmt: skip
     assert req["status"] == "completed"
+
+
+def test_gate_cancels_when_interrupted_while_submitting(
+    run: Run, people: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import signal
+
+    from weirkey.client import Client
+
+    submit = Client.request
+
+    def cancel_job_mid_submit(self: Client, *args: Any, **kwargs: Any) -> Any:
+        os.kill(os.getpid(), signal.SIGTERM)
+        return submit(self, *args, **kwargs)
+
+    monkeypatch.setattr(Client, "request", cancel_job_mid_submit)
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(*_gate_args(system["id"]), token=people["dev"]["token"], ok=False)
+    assert result.exit_code == 130 and "interrupted; cancelled request" in result.stderr
+    (req,) = _json(run("list", "--json"))
+    assert req["status"] == "cancelled"
