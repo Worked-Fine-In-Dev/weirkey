@@ -113,6 +113,55 @@ def test_segregation_of_duties(client: TestClient, make_actor, staging) -> None:
     assert r.status_code == 403, "agent owner must not approve the agent's request"
 
 
+def _second_admin(client: TestClient) -> dict:  # type: ignore[type-arg]
+    r = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    assert r.status_code == 201, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def test_admin_cannot_approve_a_request_made_with_a_token_they_minted(  # type: ignore[no-untyped-def]
+    client: TestClient, make_actor, staging
+) -> None:
+    dev, ops = make_actor("dev"), _second_admin(client)
+    minted = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(ops["token"])).json()
+    body = {"system_id": staging["id"], "scope": SCOPE}
+    req = client.post("/v1/requests", json=body, headers=auth(minted["token"])).json()
+    assert req["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    # Another admin, who issued neither token, still can.
+    other = client.post(url, json={"verdict": "approve"}, headers=auth(make_actor("lead")["token"]))
+    assert other.status_code == 200, other.text
+
+
+def test_admin_cannot_approve_for_an_agent_they_created(  # type: ignore[no-untyped-def]
+    client: TestClient, make_actor, staging
+) -> None:
+    dev, ops = make_actor("dev"), _second_admin(client)
+    agent = {"kind": "agent", "name": "deploy-bot", "owner_id": dev["id"]}
+    bot = client.post("/v1/actors", json=agent, headers=auth(ops["token"])).json()
+    body = {"system_id": staging["id"], "scope": SCOPE}
+    req = client.post("/v1/requests", json=body, headers=auth(bot["token"])).json()
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403
+
+
+def test_admin_cannot_approve_a_request_scoped_with_a_token_they_minted(  # type: ignore[no-untyped-def]
+    client: TestClient, make_actor, staging
+) -> None:
+    dev, ops = make_actor("dev"), _second_admin(client)
+    req = client.post("/v1/requests", json={"text": "fix it"}, headers=auth(dev["token"])).json()
+    minted = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(ops["token"])).json()
+    body = {"system_id": staging["id"], "scope": SCOPE}
+    r = client.post(f"/v1/requests/{req['id']}/scope", json=body, headers=auth(minted["token"]))
+    assert r.json()["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(ops["token"]))
+    assert r.status_code == 403
+
+
 def test_agents_cannot_approve(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev, lead = make_actor("dev"), make_actor("lead")
     bot = make_actor("bot", kind="agent", owner_id=lead["id"])
@@ -139,7 +188,8 @@ def test_only_approvers_and_admins_approve(client: TestClient, make_actor, stagi
     assert approve(first, peer["token"]) == 403
     assert approve(first, lead["token"]) == 200
     second = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()
-    assert approve(second) == 200, "admins can approve"
+    admin = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    assert approve(second, admin.json()["token"]) == 200, "admins can approve"
     assert peer["is_approver"] is False and lead["is_approver"] is True
 
 
