@@ -265,6 +265,22 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
+def test_the_same_pipeline_on_another_cluster_is_locked_separately() -> None:
+    scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
+    tekton = Tekton(None, None, None)
+
+    def repository(config: dict[str, Any]) -> str:
+        return str(
+            tekton.describe(Grant("r", "infra", {**CONFIG, **config}, scope, utcnow()))[
+                "repository"
+            ]
+        )
+
+    assert repository({}) == "ci/weirkey"
+    assert repository({"in_cluster": True}) == "in-cluster/ci/weirkey"
+    assert repository({"context": "prod"}) != repository({"context": "staging"})
+
+
 def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/tekton/pipeline.yaml").read_text())
