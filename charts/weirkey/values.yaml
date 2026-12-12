@@ -21,6 +21,10 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
+  # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
+  # repository, and an Argo CD token of an account that may only get and sync its applications.
+  WEIRKEY_GITOPS_TOKEN: ""
+  WEIRKEY_ARGOCD_TOKEN: ""
 # Name of a Secret whose keys are the variables above. When set, `secrets` is ignored.
 # The pod does not restart when Secret contents change: run `kubectl rollout restart` after editing.
 existingSecret: ""
@@ -70,6 +74,13 @@ rbac:
   namespaces: []
   # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
   clusterWide: false
+  # Cloud resources Weirkey may create, change and delete through a controller (systems of kind
+  # ack, aso or kcc), e.g. [{apiGroups: [s3.services.k8s.aws], resources: [buckets]}]. Never a
+  # wildcard.
+  cloudResources: []
+  # The same for systems with config.gitops, where Argo CD writes the objects and Weirkey only
+  # reads them: get only.
+  gitopsCloudResources: []
 
 service:
   type: ClusterIP
