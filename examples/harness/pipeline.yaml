@@ -60,17 +60,20 @@ pipeline:
                          printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
                         echo "invalid WEIRKEY_RUN_ID or WEIRKEY_WORKSPACE"; exit 1
                       fi
-                      # This step gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never
-                      # changes. Replace RELEASE_VERSION with a release that has
-                      # `weirkey terraform run` before use. The saved plan can hold secret values.
+                      # This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed wheels in the
+                      # weirkey-uv-requirements.txt and weirkey-requirements.txt you commit (see the
+                      # README), so no new release runs here. The saved plan can hold secret values.
                       tmp="$(mktemp -d)"
                       trap 'rm -rf "$tmp"' EXIT
                       export PLANFILE="$tmp/weirkey.tfplan"
-                      python3 -m venv "$tmp/uv" && "$tmp/uv/bin/pip" install -q "uv==0.13.15"
+                      python3 -m venv "$tmp/uv"
+                      "$tmp/uv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps \
+                        -r weirkey-uv-requirements.txt
                       # Ignore uv settings in the checkout, which could block the Python download or the index.
                       export UV_NO_CONFIG=1 UV_PYTHON_INSTALL_DIR="$tmp/python" UV_CACHE_DIR="$tmp/cache"
                       "$tmp/uv/bin/uv" venv -q --python 3.12 "$tmp/venv"
-                      "$tmp/uv/bin/uv" pip install -q --python "$tmp/venv/bin/python" "weirkey==RELEASE_VERSION"
+                      "$tmp/uv/bin/uv" pip install -q --python "$tmp/venv/bin/python" --require-hashes \
+                        --only-binary :all: --no-deps -r weirkey-requirements.txt
                       cd "$WEIRKEY_WORKSPACE"
                       terraform init -input=false
                       # Set on the command, not in env: the step's environment can't send the token elsewhere.

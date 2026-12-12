@@ -388,9 +388,10 @@ protect that environment so only `ref`'s maintainers can deploy to it.
 
 The job that gets `WEIRKEY_RUNNER_TOKEN` installs the SDK from PyPI, so the example pipelines
 install only the exact versions and hashes in a `weirkey-requirements.txt` at the root of the
-repository (`pip install --require-hashes --no-deps`). A new release of the SDK or any of its
-dependencies then never runs with the token. Generate the file for an exact Weirkey release
-that has `weirkey terraform run`, commit it, and review its diff whenever you change the
+repository, as wheels and into a fresh venv on every run
+(`pip install --require-hashes --only-binary :all: --no-deps`). A new release of the SDK or any
+of its dependencies then never runs with the token. Generate the file for an exact Weirkey
+release that has `weirkey terraform run`, commit it, and review its diff whenever you change the
 release:
 
 ```sh
@@ -524,8 +525,8 @@ Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substituti
 `_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
-and set `RELEASE_VERSION`, `WEIRKEY_API_URL` and the runner token's secret in it. Turn off the
-trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
 Application Default Credentials, such as Workload Identity on its service account, which need
 `roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
 account; set `WEIRKEY_RUNNER_TOKEN` too.
@@ -545,8 +546,8 @@ trigger rather than one that runs on pushes, and protect `ref`.
 `repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
 `ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
 runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), and set `RELEASE_VERSION`
-and `WEIRKEY_API_URL` in it. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
+and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
 used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
 
 Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
@@ -573,8 +574,8 @@ could use them.
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
 build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, and set
-`RELEASE_VERSION` and `WEIRKEY_API_URL` in `weirkey.sh`. Give the VCS root a branch
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
 specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
 `WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
 and `WEIRKEY_RUNNER_TOKEN`.
@@ -595,11 +596,12 @@ Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with th
 `revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
 at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
 Actions. Start from [`examples/tekton/pipeline.yaml`](examples/tekton/pipeline.yaml): set the
-image, the repository URL, `RELEASE_VERSION` and `WEIRKEY_API_URL`, and create the Secret
-`weirkey-runner` with the runner token. Weirkey reaches the cluster in-cluster
-(`"in_cluster": true`, with the chart's `rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG`
-and `context`; it needs only `get` on Pipelines and `create` and `patch` on PipelineRuns. Set
-`WEIRKEY_TEKTON_DASHBOARD_URL` to link runs to the Tekton Dashboard.
+image, the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that
+repository as for GitLab CI, and create the Secret `weirkey-runner` with the runner token.
+Weirkey reaches the cluster in-cluster (`"in_cluster": true`, with the chart's
+`rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG` and `context`; it needs only `get` on
+Pipelines and `create` and `patch` on PipelineRuns. Set `WEIRKEY_TEKTON_DASHBOARD_URL` to link runs
+to the Tekton Dashboard.
 
 Anyone who can create PipelineRuns, TaskRuns or Pods in the namespace, or read its Secrets, can
 use the runner token and the service account's cloud identity. Keep the Pipeline in a
@@ -619,13 +621,14 @@ results with, and its
 step clones the repository at `revision`, then runs `terraform init` and `weirkey terraform run`,
 which works as on GitHub Actions. Start from
 [`examples/argo/workflow-template.yaml`](examples/argo/workflow-template.yaml): set the image,
-the repository URL, `RELEASE_VERSION` and `WEIRKEY_API_URL`, and create the Secret
-`weirkey-runner` with the runner token. Weirkey reaches the cluster as for Tekton, with the
-chart's `rbac.argoNamespaces`; it needs only `get` on WorkflowTemplates and `create` and `patch`
-on Workflows. It sets only fields that Argo's `templateReferencing: Strict` allows, so turn
-that on in the controller to stop Workflows overriding the template's service account. If the
-controller has an `instanceID`, set it as `instance_id` so Workflows carry its label. Set
-`WEIRKEY_ARGO_URL` to the Argo Server UI to link runs to it.
+the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that repository
+as for GitLab CI, and create the Secret `weirkey-runner` with the runner token. Weirkey reaches
+the cluster as for Tekton, with the chart's `rbac.argoNamespaces`; it needs only `get` on
+WorkflowTemplates and `create` and `patch` on Workflows. It sets only fields that Argo's
+`templateReferencing: Strict` allows, so turn that on in the controller to stop Workflows
+overriding the template's service account. If the controller has an `instanceID`, set it as
+`instance_id` so Workflows carry its label. Set `WEIRKEY_ARGO_URL` to the Argo Server UI to link
+runs to it.
 
 Anyone who can create Workflows, Pods or other templates in the namespace, or read its Secrets,
 can use the runner token and the service account's cloud identity. Keep the template in a
@@ -643,10 +646,18 @@ Identity) to the template's service account only.
 pipeline with runtime inputs: the codebase builds branch `ref`, and the pipeline variables
 `weirkey_run_id` and `weirkey_workspace` carry the run. Its step runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `RELEASE_VERSION`,
-`WEIRKEY_API_URL`, the connector and the build infrastructure in it. Set `WEIRKEY_HARNESS_TOKEN`
-to an API key token of a service account used only by Weirkey, with Pipeline Execute on this
-pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness, set `WEIRKEY_HARNESS_URL`.
+[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `WEIRKEY_API_URL`,
+the connector and the build infrastructure in it. Commit `weirkey-requirements.txt` as for GitLab
+CI, and `weirkey-uv-requirements.txt` for the uv the step bootstraps its Python with:
+
+```sh
+echo 'uv==0.13.15' |
+  uv pip compile --universal --generate-hashes - -o weirkey-uv-requirements.txt
+```
+
+Set `WEIRKEY_HARNESS_TOKEN` to an API key token of a service account used only by Weirkey, with
+Pipeline Execute on this pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness,
+set `WEIRKEY_HARNESS_URL`.
 
 Anyone who can execute the pipeline can choose its branch and variables, and so can use the
 runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey's service account,
