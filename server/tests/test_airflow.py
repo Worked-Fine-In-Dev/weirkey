@@ -202,6 +202,14 @@ def test_credentials_come_from_the_hook_not_xcom(
     assert WeirkeyHook().credentials("r1") == {"token": "for-r1"}
 
 
+def bearer(client: Client) -> str:
+    """The Authorization header the client sends, whether set as a header or by an httpx auth."""
+    request = client._http.build_request("GET", "/")
+    if auth := client._http.auth:
+        request = next(auth.auth_flow(request))
+    return request.headers["Authorization"]
+
+
 class Conn:
     def __init__(self, **kw: Any) -> None:
         self.conn_id, self.schema, self.port, self.password = "weirkey_default", None, None, "t"
@@ -220,7 +228,7 @@ class Conn:
 def test_connection_to_client(conn: Conn, url: str) -> None:
     with _client(conn) as client:
         assert str(client._http.base_url).rstrip("/") == url
-        assert client._http.headers["Authorization"] == "Bearer t"
+        assert bearer(client) == "Bearer t"
 
 
 @pytest.mark.parametrize(
@@ -240,10 +248,10 @@ def test_the_hook_reads_an_airflow_connection(monkeypatch: pytest.MonkeyPatch) -
     with hook.get_conn() as client:
         assert str(client._http.base_url).startswith("https://wk.example.com")
     client = asyncio.run(hook.aget_conn())
-    assert client._http.headers["Authorization"] == "Bearer secret-token"
+    assert bearer(client) == "Bearer secret-token"
     client.close()
     # Airflow before 3.1 has no async lookup.
     monkeypatch.delattr(BaseHook, "aget_connection")
     client = asyncio.run(hook.aget_conn())
-    assert client._http.headers["Authorization"] == "Bearer secret-token"
+    assert bearer(client) == "Bearer secret-token"
     client.close()
