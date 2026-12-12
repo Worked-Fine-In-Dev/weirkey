@@ -20,10 +20,12 @@
 
 The step fails unless the request is approved (completed, with `execute=True`), and cancels a
 request still undecided after `timeout_seconds`. Its output is only the request id, so no
-credential is stored as a pipeline artifact.
+credential is stored as a pipeline artifact. The step is never cached.
 """
 
+import functools
 from importlib.metadata import version
+from typing import Any
 
 from kfp import dsl
 
@@ -33,6 +35,14 @@ __all__ = ["BASE_IMAGE", "request_access"]
 
 BASE_IMAGE = "python:3.12-slim"
 
-request_access = dsl.component(
+_component = dsl.component(
     base_image=BASE_IMAGE, packages_to_install=[f"weirkey=={version('weirkey')}"]
 )(_request_access)
+
+
+@functools.wraps(_request_access)
+def request_access(*args: Any, **kwargs: Any) -> Any:
+    # A cached step would reuse an earlier run's request instead of asking again.
+    task = _component(*args, **kwargs)
+    task.set_caching_options(False)
+    return task

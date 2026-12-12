@@ -40,6 +40,8 @@ def test_compiles(tmp_path: Path) -> None:
     assert inputs["resources"]["parameterType"] == "LIST" and inputs["resources"]["isOptional"]
     assert inputs["timeout_seconds"]["defaultValue"] == 3600
     assert component["outputDefinitions"]["parameters"]["Output"]["parameterType"] == "STRING"
+    assert spec["root"]["dag"]["tasks"]["request-access"]["cachingOptions"] == {}
+    assert spec["root"]["dag"]["tasks"]["train"]["cachingOptions"] == {"enableCache": True}
     container = spec["deploymentSpec"]["executors"]["exec-request-access"]["container"]
     assert container["image"] == "python:3.12-slim"
     script = "\n".join(container["command"])
