@@ -247,7 +247,9 @@ Approvers see the whole spec, and policy can check it via `input.request.scope.p
 Weirkey only changes objects it created (labelled `app.kubernetes.io/managed-by: weirkey`), so
 resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition fails the
 request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
-approval window), the request still completes, recording `"ready": false`.
+approval window), the request still completes, recording `"ready": false`. If something else
+changes the spec before it's ready, it records `superseded_by_generation` instead. A delete of
+an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`.
 
 Each system's `config`:
 
@@ -261,6 +263,25 @@ every object. Requests can't set annotations, since ACK reads them for the regio
 account and adopting existing resources. `context`, `in_cluster`, `namespace` and `namespaces`
 work as for `kubernetes` systems. Weirkey's own identity needs get, create, patch and delete on
 those resource types (the Helm chart's `rbac.cloudResources`).
+
+## Azure resources through Kubernetes (ASO)
+
+Systems of kind `aso` do the same for Azure through
+[Azure Service Operator v2](https://azure.github.io/azure-service-operator/), with actions
+`azure.apply` and `azure.delete` and API groups ending in `.azure.com`:
+
+```bash
+weirkey request --system azure-staging --action azure.apply \
+  --resource resourcegroups.resources.azure.com/payments \
+  --param 'spec={"location": "westeurope"}'
+```
+
+Config, ownership, `wait_seconds` and RBAC work as for `ack`, e.g.
+`"kinds": ["resourcegroups.resources.azure.com"]`. A `Ready` condition with severity `Error`
+fails the request with ASO's message; `Warning` means ASO is still retrying, so Weirkey keeps
+waiting. Requests can't set annotations, since ASO reads them for credentials and the reconcile
+policy. A delete with reconcile policy `detach-on-delete` or `skip` records
+`"cloud_resource_kept": true`.
 
 ## Policy
 

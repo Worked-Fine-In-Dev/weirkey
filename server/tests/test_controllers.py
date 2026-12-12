@@ -14,7 +14,7 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 from weirkey_server import controllers
-from weirkey_server.controllers import AckExecutor, parse_resource
+from weirkey_server.controllers import AckExecutor, AsoExecutor, parse_resource
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
@@ -152,6 +152,41 @@ def test_no_credentials_are_issued() -> None:
         executor.issue(g, executor.plan(g))
 
 
+RGS = "resourcegroups.resources.azure.com"
+
+
+def aso_grant(**kw: Any) -> Grant:
+    g = grant(
+        action=kw.pop("action", "azure.apply"),
+        resources=kw.pop("resources", [f"{RGS}/payments"]),
+        params=kw.pop("params", {"spec": {"location": "westeurope"}}),
+        system_config={"namespace": "cloud", "kinds": [RGS], **kw.pop("config", {})},
+    )
+    return g
+
+
+def test_aso_plan() -> None:
+    plan = AsoExecutor(api_client=no_cluster).plan(aso_grant())
+    assert (plan["executor"], plan["action"], plan["resources"]) == (
+        "aso",
+        "azure.apply",
+        [f"{RGS}/payments"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("g", "match"),
+    [
+        (aso_grant(action="aws.apply"), "does not support"),
+        (aso_grant(resources=[f"{BUCKETS}/logs"]), "group ending in .azure.com"),
+        (aso_grant(resources=["storageaccounts.storage.azure.com/acme"]), "not allowed"),
+    ],
+)
+def test_aso_plan_refuses(g: Grant, match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        AsoExecutor(api_client=no_cluster).plan(g)
+
+
 class FakeCluster:
     """Just enough of CustomObjectsApi and ApisApi; `react` plays the controller."""
 
@@ -161,10 +196,11 @@ class FakeCluster:
         self.react: Any = lambda obj: None
         self.finalize = True
         self.versions, self.served = ["v1alpha1"], "v1alpha1"
+        self.group, self.plural, self.kind = "s3.services.k8s.aws", "buckets", "Bucket"
 
     def get_api_versions(self, **_: Any) -> Any:
         versions = [SimpleNamespace(version=v) for v in self.versions]
-        group = SimpleNamespace(name="s3.services.k8s.aws", versions=versions)
+        group = SimpleNamespace(name=self.group, versions=versions)
         group.preferred_version = versions[0]
         return SimpleNamespace(groups=[group])
 
@@ -172,7 +208,7 @@ class FakeCluster:
         if version != self.served:
             return SimpleNamespace(resources=[])
         return SimpleNamespace(
-            resources=[SimpleNamespace(name="buckets", kind="Bucket", namespaced=True)]
+            resources=[SimpleNamespace(name=self.plural, kind=self.kind, namespaced=True)]
         )
 
     def get_namespaced_custom_object(
@@ -562,3 +598,49 @@ def test_real_cluster_refuses_invalid_specs_and_foreign_objects(cluster) -> None
     for g in (grant(system_config=cfg), grant(action="aws.delete", params={}, system_config=cfg)):
         with pytest.raises(ExecutorError, match="not created by Weirkey"):
             ex.run(g, ex.plan(g))
+
+
+def aso_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    fake.react = react
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(**kw)
+    return ex.run(g, ex.plan(g))
+
+
+def aso_ready(status: str, severity: str) -> Any:
+    def react(obj: dict[str, Any]) -> None:
+        gen = obj["metadata"]["generation"]
+        cond = {"type": "Ready", "status": status, "severity": severity, "observedGeneration": gen}
+        obj["status"] = {"conditions": [{**cond, "message": "location is not allowed"}]}
+
+    return react
+
+
+def test_aso_ready(fake: FakeCluster) -> None:
+    out = aso_run(fake, aso_ready("True", ""))
+    assert out["resources"] == {f"{RGS}/payments": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["apiVersion"] == "resources.azure.com/v1alpha1"
+    assert fake.applied[0]["kind"] == "ResourceGroup"
+
+
+def test_aso_error_severity_fails(fake: FakeCluster) -> None:
+    with pytest.raises(ExecutorError, match="aso controller could not apply it: location is not"):
+        aso_run(fake, aso_ready("False", "Error"))
+
+
+def test_aso_warning_severity_keeps_waiting(fake: FakeCluster) -> None:
+    out = aso_run(fake, aso_ready("False", "Warning"), config={"wait_seconds": 0})
+    assert out["resources"][f"{RGS}/payments"]["ready"] is False
+
+
+def test_aso_delete_says_when_azure_keeps_the_resource(fake: FakeCluster) -> None:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    detach = {"serviceoperator.azure.com/reconcile-policy": "detach-on-delete"}
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1", "annotations": detach}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    assert ex.run(g, ex.plan(g))["resources"] == {
+        f"{RGS}/payments": {"deleted": True, "cloud_resource_kept": True}
+    }
+

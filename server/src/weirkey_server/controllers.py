@@ -1,4 +1,4 @@
-"""Cloud resources through Kubernetes controllers: ACK (AWS Controllers for Kubernetes).
+"""Cloud resources through Kubernetes controllers: ACK (AWS) and ASO (Azure Service Operator).
 
 The controller holds the cloud credentials and turns custom resources (a `Bucket` in
 `s3.services.k8s.aws`, say) into real cloud resources. Weirkey creates, updates and deletes those
@@ -38,14 +38,16 @@ PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
 log = logging.getLogger(__name__)
 
 
-def parse_resource(ref: str, group_suffix: str) -> tuple[str, str, str]:
+def parse_resource(
+    ref: str, group_suffix: str, example: str = "buckets.s3.services.k8s.aws/logs"
+) -> tuple[str, str, str]:
     """`<plural>.<group>/<name>`, e.g. `buckets.s3.services.k8s.aws/logs`, as its three parts."""
     kind, sep, name = ref.partition("/")
     m = TYPE.match(kind)
     if not sep or not m or not m.group(2).endswith(group_suffix) or not NAME.match(name):
         raise InvalidInputError(
             f"unsupported resource {ref!r}; use <plural>.<group>/<name> with a group ending in "
-            f"{group_suffix}, e.g. buckets.s3.services.k8s.aws/logs"
+            f"{group_suffix}, e.g. {example}"
         )
     return m.group(1), m.group(2), name
 
@@ -87,6 +89,7 @@ class ControllerExecutor:
     kind: str  # the system kind, e.g. "ack"
     prefix: str  # actions are <prefix>.apply and <prefix>.delete
     group_suffix: str  # API groups the controller serves end with this
+    example: str  # a resource reference, for messages
     ready_conditions: tuple[str, ...] = ("Ready",)
     # Annotation values that make the controller keep the cloud resource when the object goes.
     keeps_on_delete: dict[str, set[str]] = {}
@@ -119,11 +122,11 @@ class ControllerExecutor:
         if not isinstance(allowed, list) or not allowed:
             raise InvalidInputError(
                 f"{grant.system_name} lists no resource types; set config.kinds, "
-                'e.g. ["buckets.s3.services.k8s.aws"]'
+                f'e.g. ["{self.example.partition("/")[0]}"]'
             )
         refs = sorted(set(grant.scope["resources"]))
         for ref in refs:
-            plural, group, _ = parse_resource(ref, self.group_suffix)
+            plural, group, _ = parse_resource(ref, self.group_suffix, self.example)
             if f"{plural}.{group}" not in allowed:
                 raise InvalidInputError(f"{plural}.{group} is not allowed on {grant.system_name}")
         annotations = cfg.get("annotations") or {}
@@ -168,7 +171,7 @@ class ControllerExecutor:
         done: dict[str, Any] = {}
         for ref in plan["resources"]:
             try:
-                plural, group, name = parse_resource(ref, self.group_suffix)
+                plural, group, name = parse_resource(ref, self.group_suffix, self.example)
                 version, kind = self._discover(apis, objects, group, plural)
                 obj = _Object(objects, group, version, ns, plural, name)
                 current = obj.get()
@@ -334,6 +337,7 @@ class AckExecutor(ControllerExecutor):
     kind = "ack"
     prefix = "aws"
     group_suffix = ".services.k8s.aws"
+    example = "buckets.s3.services.k8s.aws/logs"
     # Older ACK runtimes report only ACK.ResourceSynced; newer ones add Ready, which means the same.
     ready_conditions = ("Ready", "ACK.ResourceSynced")
     keeps_on_delete = {"services.k8s.aws/deletion-policy": {"retain"}}
@@ -341,3 +345,20 @@ class AckExecutor(ControllerExecutor):
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         terminal = conditions.get("ACK.Terminal")
         return terminal if terminal and terminal.get("status") == "True" else None
+
+
+class AsoExecutor(ControllerExecutor):
+    """Azure Service Operator v2: systems of kind `aso`, actions `azure.apply`/`azure.delete`."""
+
+    kind = "aso"
+    prefix = "azure"
+    group_suffix = ".azure.com"
+    example = "resourcegroups.resources.azure.com/payments"
+    keeps_on_delete = {"serviceoperator.azure.com/reconcile-policy": {"detach-on-delete", "skip"}}
+
+    def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
+        ready = conditions.get("Ready")
+        if ready and ready.get("status") == "False" and ready.get("severity") == "Error":
+            return ready
+        return None

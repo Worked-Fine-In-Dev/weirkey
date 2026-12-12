@@ -68,7 +68,8 @@ rbac:
   # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
   clusterWide: false
   # Cloud resources Weirkey may create, change and delete through a controller (systems of kind
-  # ack), e.g. [{apiGroups: [s3.services.k8s.aws], resources: [buckets]}]. Never a wildcard.
+  # ack or aso), e.g. [{apiGroups: [s3.services.k8s.aws], resources: [buckets]}]. Never a
+  # wildcard.
   cloudResources: []
 
 service:

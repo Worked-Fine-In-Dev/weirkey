@@ -99,3 +99,13 @@ test_cloud_delete_needs_approval_outside_prod if {
 	d := weirkey.decision with input as req("aws.delete", "staging", "human")
 	"deletes need human approval" in d.reasons
 }
+
+test_azure_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_azure_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
