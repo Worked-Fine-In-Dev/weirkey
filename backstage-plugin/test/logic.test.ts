@@ -43,6 +43,8 @@ test("the requester can cancel and run their own requests", () => {
   assert.equal(canExecute(req(), dev), false);
   assert.equal(canExecute(req({ status: "approved" }), dev), true);
   assert.equal(canExecute(req({ status: "approved" }), lee), false);
+  const logs = { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 600 };
+  assert.equal(canExecute(req({ status: "approved", scope: logs }), dev), false, "credentials");
 });
 
 test("describes the scope and policy reasons", () => {
@@ -52,6 +54,16 @@ test("describes the scope and policy reasons", () => {
     "a.b on x, y for 2 h",
   );
   assert.equal(describeScope(req({ scope: null })), "Scope not proposed yet");
+  const scale = {
+    action: "kubernetes.scale",
+    resources: ["deployment/web"],
+    duration_seconds: 600,
+    params: { replicas: 0, labels: ["a"] },
+  };
+  assert.equal(
+    describeScope(req({ scope: scale })),
+    'kubernetes.scale on deployment/web for 10 min (replicas=0, labels=["a"])',
+  );
   assert.deepEqual(policyReasons(req()), ["production"]);
   assert.deepEqual(policyReasons(req({ decisions: [] })), []);
 });

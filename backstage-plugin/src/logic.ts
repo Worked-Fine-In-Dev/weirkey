@@ -27,8 +27,20 @@ export function canCancel(req: WeirkeyRequest, me: Actor): boolean {
   return CANCELLABLE.has(req.status) && (me.is_admin || involves(req, me));
 }
 
+// Actions Weirkey carries out itself. The others hand out credentials, which the plugin never
+// shows; collect those with the weirkey CLI or SDK.
+const RUN_ACTIONS: ReadonlySet<string> = new Set([
+  "kubernetes.rollout_restart",
+  "kubernetes.scale",
+  "terraform.plan",
+  "terraform.apply",
+  "terraform.destroy",
+]);
+
 export function canExecute(req: WeirkeyRequest, me: Actor): boolean {
-  return req.status === "approved" && involves(req, me);
+  return (
+    req.status === "approved" && RUN_ACTIONS.has(req.scope?.action ?? "") && involves(req, me)
+  );
 }
 
 export function describeScope(req: WeirkeyRequest): string {
@@ -36,7 +48,12 @@ export function describeScope(req: WeirkeyRequest): string {
   if (!scope) return "Scope not proposed yet";
   const minutes = Math.round(scope.duration_seconds / 60);
   const time = minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
-  return `${scope.action} on ${scope.resources.join(", ")} for ${time}`;
+  // Parameters change what runs (e.g. replicas, workspace), so reviewers see all of them.
+  const params = Object.entries(scope.params ?? {}).map(
+    ([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`,
+  );
+  const base = `${scope.action} on ${scope.resources.join(", ")} for ${time}`;
+  return params.length ? `${base} (${params.join(", ")})` : base;
 }
 
 export function policyReasons(req: WeirkeyRequest): string[] {
