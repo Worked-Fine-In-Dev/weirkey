@@ -461,6 +461,8 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 ## License
 
 [Apache License 2.0](LICENSE), except files under `ee/`, which use the
-[Weirkey Enterprise License](ee/LICENSE). Contributions need the [CLA](CLA.md); see
+[Weirkey Enterprise License](ee/LICENSE). [ee/README.md](ee/README.md) lists which features are
+free and which are Enterprise. Contributions need the [CLA](CLA.md), plus the
+[corporate CLA](CCLA.md) if your employer owns your work; see
 [CONTRIBUTING.md](CONTRIBUTING.md). "Weirkey" is a trademark of Worked Fine In Dev LLC
 ([TRADEMARKS.md](TRADEMARKS.md)).
