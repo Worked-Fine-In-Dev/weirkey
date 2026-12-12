@@ -84,8 +84,8 @@ _TF_ADDRESS = re.compile(
 )
 # Workspace names are case-sensitive, so read them from the original text: the whole word after
 # "workspace", checked once a sentence's final "." is dropped.
-_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+([^\s,;:!?()\"'`]+)")
-_QUOTED = re.compile(r'"[^"]*"')
+_TF_WORKSPACE = re.compile(r"(?i)(?<![\w./-])workspace\s+[\"'`]?([^\s,;:!?()\"'`]+)")
+_QUOTED_KEY = re.compile(r'\["[^"\]]*"\]')
 _ENV_ALIASES = {"prod": "production", "stage": "staging", "development": "dev"}
 _ENVS = {"production", "staging", "preprod", "pre-prod", "uat", "dev", "qa", "test", "sandbox"}
 _KINDS = {"pod", "pods", "deployment", "deployments", "service", "app", "log", "logs"}
@@ -161,7 +161,7 @@ class RuleBasedProposer:
     def _terraform(self, text: str, systems: Sequence[Candidate]) -> Outcome:
         t = text.lower()
         # "workspace" inside a quoted instance key (aws_instance.web["workspace blue"]) is not one.
-        masked = _QUOTED.sub(lambda m: "_" * len(m.group()), text)
+        masked = _QUOTED_KEY.sub(lambda m: "_" * len(m.group()), text)
         found = list(_TF_WORKSPACE.finditer(masked))
         workspace = found[0] if found else None
         rest = text
@@ -185,7 +185,7 @@ class RuleBasedProposer:
 
         params = {}
         if workspace:
-            name = workspace.group(1).rstrip(".")
+            name = text[workspace.start(1) : workspace.end(1)].rstrip(".")
             if not WORKSPACE.match(name):
                 return NoProposal(f"invalid workspace {name!r}", self.model)
             params["workspace"] = name

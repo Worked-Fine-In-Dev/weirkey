@@ -122,6 +122,14 @@ def test_rules_propose_scope(
             ),
         ),
         (
+            'terraform apply aws_instance.web in staging workspace "eu"',
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "eu"}),
+        ),
+        (
+            'terraform apply aws_instance.web in staging "workspace eu"',
+            ("sys-infra", "terraform.apply", ["aws_instance.web"], 3600, {"workspace": "eu"}),
+        ),
+        (
             "terraform apply aws_instance.a/aws_instance.b in staging",
             ("sys-infra", "terraform.apply", ["aws_instance.a", "aws_instance.b"], 3600, {}),
         ),
