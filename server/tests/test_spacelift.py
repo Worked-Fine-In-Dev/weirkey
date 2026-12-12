@@ -305,3 +305,16 @@ def test_refused_replan_discards_the_full_plan() -> None:
     with pytest.raises(ExecutorError, match="needs Business"):
         run(fake)
     assert fake.ops == ["runTrigger", "runTargetedReplan", "runDiscard"]
+
+
+def test_window_ending_while_checking_still_records_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = spacelift.check
+
+    def slow_check(*args: Any) -> None:
+        real(*args)
+        monkeypatch.setattr(spacelift, "utcnow", lambda: utcnow() + timedelta(days=1))
+
+    monkeypatch.setattr(spacelift, "check", slow_check)
+    fake = FakeSpacelift()
+    out = run(fake, grant(action="terraform.plan"))
+    assert out["changes"] and fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
