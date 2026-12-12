@@ -132,19 +132,36 @@ def load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRe
     return req
 
 
+# A controller we can't name: a sign-in linked, or a request made, before Weirkey recorded who
+# controls credentials. Any admin could have done it, so it conflicts with every admin.
+ANY_ADMIN = "*"
+
+
 def credential_controller(actor: Actor, token: ApiToken | None) -> str | None:
     """Who besides the actor could use this credential.
 
     For an API token, the admin who minted it. For a Slack, OIDC or Backstage sign-in (no
     token), the admin who last set the actor's external_id, since they chose which login it is.
     """
-    return token.issued_by_id if token is not None else actor.external_id_set_by_id
+    if token is not None:
+        return token.issued_by_id
+    if actor.external_id and actor.external_id_set_by_id is None:
+        return ANY_ADMIN
+    return actor.external_id_set_by_id
+
+
+def _controls(controller: str | None, actor: Actor | None) -> bool:
+    if actor is None or controller is None:
+        return False
+    return controller == actor.id or (controller == ANY_ADMIN and actor.is_admin)
 
 
 def _add_controller(req: AccessRequest, controlled_by: str | None) -> None:
-    controllers = list(req.credential_controller_ids or [])
+    known = req.credential_controller_ids
+    controllers = list(known) if known is not None else [ANY_ADMIN]  # None: made before recording
     if controlled_by is not None and controlled_by not in controllers:
-        req.credential_controller_ids = [*controllers, controlled_by]
+        controllers.append(controlled_by)
+    req.credential_controller_ids = controllers
 
 
 def submit(
@@ -180,6 +197,7 @@ def submit(
         justification=body.justification,
         system_id=body.system_id,
         status=S.SUBMITTED,
+        credential_controller_ids=[],
     )
     _add_controller(req, controlled_by)
     session.add(req)
@@ -403,12 +421,17 @@ def approve(
     involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
     if approver.id in involved:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
-    if approver.id in (req.credential_controller_ids or []):
+    # None: made before controllers were recorded, so assume any admin could have made it.
+    controllers = req.credential_controller_ids
+    if any(
+        _controls(c, approver) for c in (controllers if controllers is not None else [ANY_ADMIN])
+    ):
         raise ForbiddenError(
             "segregation of duties: you issued the token or linked the sign-in this request "
-            "was made with"
+            "was made with (or it was linked before Weirkey recorded who linked it)"
         )
-    if controlled_by not in (None, approver.id) and controlled_by in involved:
+    involved_actors = [session.get(Actor, i) for i in involved if i is not None]
+    if controlled_by != approver.id and any(_controls(controlled_by, a) for a in involved_actors):
         raise ForbiddenError(
             "segregation of duties: someone this request involves issued your token or linked "
             "your sign-in; ask another admin to issue your token or link your sign-in"
