@@ -391,6 +391,16 @@ def test_cancel_before_confirm_discards_the_run() -> None:
     assert fake.actions == ["discard"]
 
 
+def test_failed_cancel_check_discards_the_run() -> None:
+    def broken() -> bool:
+        raise RuntimeError("database unavailable")
+
+    fake = FakeHcp()
+    with pytest.raises(RuntimeError):
+        run(fake, dataclasses.replace(grant(), cancelled=broken))
+    assert fake.actions == ["discard"]
+
+
 def test_imports_and_moves_count_as_changes() -> None:
     found = changes(
         {
