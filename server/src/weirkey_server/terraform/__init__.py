@@ -8,8 +8,9 @@ Each approved request names Terraform resource addresses. Weirkey starts a run t
 them, waits for its plan, and checks every planned change: it must be to an approved address,
 and a kind of change the action allows (terraform.apply never deletes or replaces;
 terraform.destroy only deletes). Only then does Weirkey confirm the apply; otherwise it
-discards the run. Once confirmed, the apply belongs to the runner: Weirkey reports the outcome
-if it finishes within the request's window, and never cancels it.
+discards the run, as it does if the request is cancelled before then. Once confirmed, the
+apply belongs to the runner: Weirkey reports the outcome if it finishes within the request's
+window, and never cancels it.
 """
 
 import re

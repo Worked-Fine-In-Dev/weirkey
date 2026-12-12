@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 import uuid
@@ -372,6 +373,14 @@ def test_window_ending_while_checking_discards_the_run(monkeypatch: pytest.Monke
     fake = FakeSpacelift()
     with pytest.raises(ExecutorError, match="window ended"):
         run(fake)
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
+def test_cancel_before_confirm_discards_the_run() -> None:
+    fake = FakeSpacelift()
+    g = dataclasses.replace(grant(), cancelled=lambda: True)
+    with pytest.raises(ExecutorError, match="cancelled before Weirkey confirmed"):
+        run(fake, g)
     assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
 
 
