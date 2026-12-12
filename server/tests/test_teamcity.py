@@ -225,6 +225,12 @@ def test_config_is_checked(config: dict[str, Any]) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALL = (
+    '"$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps'
+    " \\ -r weirkey-requirements.txt"
+)
+
+
 def test_the_example_build() -> None:
     root = Path(__file__).parents[2] / "examples/teamcity"
     kts = (root / "settings.kts").read_text()
@@ -233,7 +239,10 @@ def test_the_example_build() -> None:
     assert "executionTimeoutMin = 1440" in kts
     script = (root / "weirkey.sh").read_text()
     assert "%" not in script.replace("'%s'", ""), "TeamCity would substitute %parameters%"
-    assert '"weirkey==RELEASE_VERSION"' in script, "pin a release"
+    # A fresh venv in the build's own temporary directory, with only the hashed wheels.
+    assert 'python3 -m venv "$tmp/venv"' in script and 'tmp="$(mktemp -d)"' in script
+    assert HASHED_INSTALL in " ".join(script.split()), "install hashed pins"
+    assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r'WEIRKEY_API_URL=https://\S+ "\$tmp/venv/bin/weirkey" terraform run', last)
     assert """trap 'rm -rf "$tmp"' EXIT""" in script
