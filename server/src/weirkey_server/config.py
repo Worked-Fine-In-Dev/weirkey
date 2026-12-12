@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
+    backstage_auth_url: str | None = None
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_user_claim: str = "sub"
     kubeconfig: str | None = None
     hcp_terraform_token: SecretStr | None = None
     hcp_terraform_address: str = "https://app.terraform.io"
@@ -44,6 +48,12 @@ class Settings(BaseSettings):
     jenkins_user: str | None = None
     jenkins_token: SecretStr | None = None
     runner_token: SecretStr | None = None
+    gitops_token: SecretStr | None = None
+    gitops_username: str = "x-access-token"
+    gitops_author_name: str = "Weirkey"
+    gitops_author_email: str = "weirkey@weirkey.invalid"
+    argocd_url: str | None = None
+    argocd_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
     @field_validator("bootstrap_admin_token", "evidence_key", "runner_token")
