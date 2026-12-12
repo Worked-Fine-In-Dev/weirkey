@@ -197,7 +197,7 @@ def test_aso_plan_refuses(g: Grant, match: str) -> None:
 
 
 ACCOUNTS = "storageaccounts.storage.azure.com"
-STAGING = "/subscriptions/0000/resourceGroups/staging"
+STAGING = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/staging"
 
 
 def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
@@ -253,7 +253,13 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
         ),
         (
             aso_spec(
-                {"identity": {"ids": ["/SUBSCRIPTIONS/1111/resourceGroups/prod/id"]}},
+                {
+                    "identity": {
+                        "ids": [
+                            "/SUBSCRIPTIONS/11111111-1111-1111-1111-111111111111/resourceGroups/prod/id"
+                        ]
+                    }
+                },
                 arm_scopes=[STAGING],
             ),
             r"spec.identity.ids\[0\] .* outside",
@@ -261,6 +267,17 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
         (
             aso_spec({"properties": {"source": f"see {STAGING}/x"}}),
             r"spec.properties.source .* outside",
+        ),
+        (
+            aso_spec(
+                {
+                    "properties": {
+                        "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/x"
+                    }
+                },
+                arm_scopes=[STAGING],
+            ),
+            r"spec.properties.url .* outside",
         ),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
@@ -297,6 +314,12 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
         aso_spec({"xReference": {"name": "vnet"}}),
         aso_spec({"Tags": {"source": "/subscriptions/1111/resourceGroups/prod"}}),
+        aso_spec(
+            {"properties": {"route": "billing/subscriptions/v1", "path": "/subscriptions/v1"}}
+        ),
+        aso_spec(
+            {"properties": {"note": f"in ({STAGING}/x), see '{STAGING}'"}}, arm_scopes=[STAGING]
+        ),
         aso_spec(
             {
                 "controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}/id"}},
