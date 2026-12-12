@@ -54,6 +54,8 @@ class FakeTofu:
         self.chunked = False
         self.reconcile_fails: str | None = None
         self.drift_free = False  # the controller only checked for drift
+        self.fail_after_approval: Exception | None = None  # reads fail once approved
+        self.approval_error: Exception | None = None
 
     def _obj(self) -> dict[str, Any]:
         return {
@@ -77,6 +79,8 @@ class FakeTofu:
         )
         if self.error:
             raise self.error
+        if self.fail_after_approval and self.spec.get("approvePlan"):
+            raise self.fail_after_approval
         return self._obj()
 
     def _condition(self, kind: str, status: str, reason: str, message: str = "") -> None:
@@ -97,6 +101,9 @@ class FakeTofu:
 
     def patch_namespaced_custom_object(self, group, version, ns, plural, name, body, **kw):  # type: ignore[no-untyped-def]
         self.patches.append(body)
+        if self.approval_error and body.get("spec", {}).get("approvePlan"):
+            self.spec["approvePlan"] = body["spec"]["approvePlan"]  # applied, but the reply failed
+            raise self.approval_error
         rv = body.get("metadata", {}).get("resourceVersion")
         if rv is not None and rv != str(self.rv):
             raise ApiException(status=409, reason="Conflict")
@@ -251,7 +258,8 @@ def test_still_applying(tofu: FakeTofu, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
     result = run(tofu)
     assert result["status"] == "applying" and result["applied"] is False
-    assert tofu.spec["approvePlan"] == PLAN
+    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
+    assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
 
 
 def test_earlier_apply_of_the_revision_is_not_this_one(
@@ -264,7 +272,42 @@ def test_earlier_apply_of_the_revision_is_not_this_one(
     monkeypatch.setattr("weirkey_server.terraform.flux.MARGIN", timedelta(minutes=20))
     result = run(tofu)
     assert result["status"] == "applying" and result["applied"] is False
-    assert tofu.spec["approvePlan"] == PLAN
+    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
+    assert "approvePlan" not in tofu.spec  # no later plan at this revision can reuse it
+
+
+@pytest.mark.parametrize(
+    ("error", "match"),
+    [
+        (ApiException(status=500, reason="boom"), r"\(500\): boom"),
+        (RuntimeError("secret-ish detail"), "Kubernetes request failed: RuntimeError"),
+    ],
+)
+def test_failed_read_after_approval_withdraws_it(
+    tofu: FakeTofu, error: Exception, match: str
+) -> None:
+    tofu.applies = False
+    tofu.fail_after_approval = error
+    with pytest.raises(ExecutorError, match=match):
+        run(tofu)
+    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
+    assert "approvePlan" not in tofu.spec
+
+
+@pytest.mark.parametrize(
+    ("error", "match"),
+    [
+        (ApiException(status=500, reason="boom"), r"approving the plan of .*\(500\)"),
+        (TimeoutError(), "Kubernetes request failed: TimeoutError"),
+    ],
+)
+def test_failed_approval_is_withdrawn(tofu: FakeTofu, error: Exception, match: str) -> None:
+    tofu.applies = False
+    tofu.approval_error = error
+    with pytest.raises(ExecutorError, match=match):
+        run(tofu)
+    assert tofu.patches[-1] == {"spec": {"approvePlan": None}}
+    assert "approvePlan" not in tofu.spec
 
 
 def test_replan_between_check_and_approve_is_checked_again(tofu: FakeTofu) -> None:

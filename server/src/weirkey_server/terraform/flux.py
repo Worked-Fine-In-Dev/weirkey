@@ -177,22 +177,30 @@ class _Run:
             except ApiException as exc:
                 if exc.status == 409:
                     continue  # the controller moved on; check the plan it has now
+                self._withdraw_approval()  # the patch may have been applied anyway
                 raise self._refused("approving the plan of", exc) from None
+            except Exception as exc:  # connection failures
+                self._withdraw_approval()
+                raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
             break
 
         # From here the apply is the controller's; Weirkey reports it but never cancels it.
-        left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
-        tf = self._wait(lambda t: _applied(t, pending) is not None, left)
+        try:
+            left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
+            tf = self._wait(lambda t: _applied(t, pending) is not None, left)
+        finally:
+            # On every exit, even a timeout or a failed read: the approval is never left for a
+            # later plan at this revision. An apply the controller already started goes on.
+            self._withdraw_approval()
         if tf is None:
             return {**result, "status": "applying"}
-        self._withdraw_approval()
         failed = _applied(tf, pending)
         if failed:
             raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
         return {**result, "applied": True}
 
     def _withdraw_approval(self) -> None:
-        """Clear spec.approvePlan once the apply ended, so no later plan can reuse it."""
+        """Clear spec.approvePlan once Weirkey stops watching, so no later plan can reuse it."""
         try:
             self._objects.patch_namespaced_custom_object(
                 GROUP,
