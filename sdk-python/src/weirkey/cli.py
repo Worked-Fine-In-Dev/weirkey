@@ -13,6 +13,7 @@ import typer
 
 from weirkey.client import UNSET, Client, Unset, WeirkeyError
 from weirkey.client import scope as make_scope
+from weirkey.terraform_step import app as terraform_app
 
 app = typer.Typer(help="Ask for infrastructure access, approve requests, and read evidence.")
 systems_app = typer.Typer(help="Target systems.")
@@ -21,6 +22,7 @@ app.add_typer(systems_app, name="systems")
 app.add_typer(actors_app, name="actors")
 token_app = typer.Typer(help="Your API token.")
 app.add_typer(token_app, name="token")
+app.add_typer(terraform_app, name="terraform")
 
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print the raw JSON response.")]
 

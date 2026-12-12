@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import __version__
-from weirkey_server.api.routes import actors, evidence, requests, slack, systems
+from weirkey_server.api.routes import actors, evidence, requests, slack, systems, terraform
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
@@ -17,6 +18,25 @@ from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.k8s import KubernetesExecutor
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
+from weirkey_server.terraform import Runner, TerraformExecutor
+from weirkey_server.terraform.argo import Argo
+from weirkey_server.terraform.atlantis import Atlantis
+from weirkey_server.terraform.azure_devops import AzureDevOps
+from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
+from weirkey_server.terraform.buildkite import Buildkite
+from weirkey_server.terraform.circleci import CircleCi
+from weirkey_server.terraform.cloud_build import CloudBuild
+from weirkey_server.terraform.codebuild import CodeBuild
+from weirkey_server.terraform.flux import Flux
+from weirkey_server.terraform.github_actions import GitHubActions
+from weirkey_server.terraform.gitlab_ci import GitLabCi
+from weirkey_server.terraform.harness import Harness
+from weirkey_server.terraform.hcp import HcpTerraform
+from weirkey_server.terraform.jenkins import Jenkins
+from weirkey_server.terraform.pipeline import Runs
+from weirkey_server.terraform.spacelift import Spacelift
+from weirkey_server.terraform.teamcity import TeamCity
+from weirkey_server.terraform.tekton import Tekton
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +63,87 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
     return None
 
 
-def default_executors(settings: Settings) -> dict[str, Executor]:
-    return {"kubernetes": KubernetesExecutor(settings.kubeconfig)}
+def default_executors(
+    settings: Settings, session_factory: sessionmaker[Session] | None = None
+) -> dict[str, Executor]:
+    token = settings.hcp_terraform_token
+    hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
+    secret = settings.spacelift_api_key_secret
+    spacelift = Spacelift(
+        settings.spacelift_endpoint,
+        settings.spacelift_api_key_id,
+        secret.get_secret_value() if secret else None,
+    )
+    runs = Runs(session_factory) if session_factory and settings.runner_token else None
+    atlantis_token = settings.atlantis_token
+    atlantis = Atlantis(
+        settings.atlantis_url,
+        atlantis_token.get_secret_value() if atlantis_token else None,
+        runs,
+    )
+    gh_token = settings.github_actions_token
+    github = GitHubActions(
+        gh_token.get_secret_value() if gh_token else None, settings.github_api_url, runs
+    )
+    gl_token = settings.gitlab_token
+    gitlab = GitLabCi(gl_token.get_secret_value() if gl_token else None, settings.gitlab_url, runs)
+    ado_token = settings.azure_devops_token
+    azure_devops = AzureDevOps(
+        ado_token.get_secret_value() if ado_token else None, settings.azure_devops_url, runs
+    )
+    jenkins_token = settings.jenkins_token
+    jenkins = Jenkins(
+        settings.jenkins_url,
+        settings.jenkins_user,
+        jenkins_token.get_secret_value() if jenkins_token else None,
+        runs,
+    )
+    bb_token = settings.bitbucket_token
+    bitbucket = BitbucketPipelines(
+        bb_token.get_secret_value() if bb_token else None,
+        settings.bitbucket_user,
+        settings.bitbucket_api_url,
+        runs,
+    )
+    circle_token = settings.circleci_token
+    circleci = CircleCi(
+        circle_token.get_secret_value() if circle_token else None, settings.circleci_url, runs
+    )
+    bk_token = settings.buildkite_token
+    buildkite = Buildkite(
+        bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
+    )
+    harness_token = settings.harness_token
+    harness = Harness(
+        harness_token.get_secret_value() if harness_token else None, settings.harness_url, runs
+    )
+    tc_token = settings.teamcity_token
+    teamcity = TeamCity(
+        tc_token.get_secret_value() if tc_token else None, settings.teamcity_url, runs
+    )
+    runners: list[Runner] = [
+        hcp,
+        spacelift,
+        atlantis,
+        github,
+        gitlab,
+        azure_devops,
+        jenkins,
+        bitbucket,
+        circleci,
+        CodeBuild(runs),
+        CloudBuild(runs),
+        buildkite,
+        teamcity,
+        Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
+        Argo(settings.kubeconfig, settings.argo_url, runs),
+        harness,
+        Flux(settings.kubeconfig),
+    ]
+    return {
+        "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "terraform": TerraformExecutor({r.name: r for r in runners}),
+    }
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:
@@ -105,7 +204,9 @@ def create_app(
         token.get_secret_value() if token else None, settings.slack_api_url
     )
     app.state.notifier = default_notifier(settings, app.state.slack)
-    app.state.executors = default_executors(settings) if executors is None else executors
+    app.state.executors = (
+        default_executors(settings, session_factory) if executors is None else executors
+    )
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:
@@ -115,6 +216,6 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    for module in (actors, systems, requests, evidence, slack):
+    for module in (actors, systems, requests, evidence, slack, terraform):
         app.include_router(module.router)
     return app

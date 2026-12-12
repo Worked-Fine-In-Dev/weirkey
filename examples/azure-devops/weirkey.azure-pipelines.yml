@@ -1,0 +1,63 @@
+# The pipeline Weirkey runs for an approved Terraform request. Create it from this file, then set
+# its numeric ID as the system's config.pipeline. Only Weirkey runs it, with both parameters.
+trigger: none
+pr: none
+
+parameters:
+  - name: weirkey_run
+    displayName: Weirkey run ID, set only by Weirkey
+    type: string
+    default: ""
+  - name: workspace
+    displayName: Directory of the approved Terraform configuration
+    type: string
+    default: "."
+
+variables:
+  # Holds WEIRKEY_API_URL, WEIRKEY_RUNNER_TOKEN (secret) and the cloud credentials. Add a
+  # "Branch control" check that allows only config.ref to this group and to any service
+  # connection the job uses, so a run on another branch can't use them.
+  - group: weirkey
+  # This job gets WEIRKEY_RUNNER_TOKEN: pin an exact release, which PyPI never changes. Replace
+  # RELEASE_VERSION with a release that has `weirkey terraform run` before use.
+  - name: WEIRKEY_SDK
+    value: weirkey==RELEASE_VERSION
+
+jobs:
+  - job: weirkey
+    pool:
+      vmImage: ubuntu-24.04
+    # Long enough for a slow apply; Weirkey cancels a run only before its apply starts.
+    timeoutInMinutes: 360
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - script: |
+          set -eu
+          if [ -z "$WEIRKEY_RUN_ID" ]; then echo "only Weirkey runs this pipeline"; exit 1; fi
+          if ! printf '%s' "$WEIRKEY_RUN_ID" | grep -Eqx '[0-9a-f-]{36}' ||
+             ! printf '%s' "$WEIRKEY_WORKSPACE" | grep -Eqx '\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+             printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
+            echo "invalid weirkey_run or workspace"; exit 1
+          fi
+          # Or use your agents' own Terraform.
+          wget -qO- https://apt.releases.hashicorp.com/gpg |
+            sudo gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
+          echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
+            sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -qq -y terraform >/dev/null
+          python3 -m venv /tmp/weirkey && /tmp/weirkey/bin/pip install -q "$WEIRKEY_SDK"
+          cd "$WEIRKEY_WORKSPACE"
+          terraform init -input=false
+          /tmp/weirkey/bin/weirkey terraform run
+        displayName: weirkey terraform run
+        env:
+          WEIRKEY_RUN_ID: ${{ parameters.weirkey_run }}
+          WEIRKEY_WORKSPACE: ${{ parameters.workspace }}
+          WEIRKEY_RUNNER_TOKEN: $(WEIRKEY_RUNNER_TOKEN)
+          WEIRKEY_PIPELINE_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
+          # Azure DevOps gives a step a secret variable only when it is mapped here: map each
+          # secret cloud credential in the weirkey group that Terraform reads, for example:
+          # AWS_ACCESS_KEY_ID: $(AWS_ACCESS_KEY_ID)
+          # AWS_SECRET_ACCESS_KEY: $(AWS_SECRET_ACCESS_KEY)
+          # ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)

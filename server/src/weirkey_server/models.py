@@ -179,3 +179,29 @@ class EvidenceChainHead(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     seq: Mapped[int] = mapped_column(Integer)
     hash: Mapped[str] = mapped_column(String(64))
+
+
+class TerraformRun(Base):
+    """A run handed to a pipeline (Atlantis, CI) whose Weirkey step reports its plan here.
+
+    `lock_key` is held while the run is open, so one pipeline project serves one request at a
+    time; `commit` binds the run to the commit its first plan came from.
+    """
+
+    __tablename__ = "terraform_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    request_id: Mapped[str] = mapped_column(ForeignKey("requests.id"), index=True)
+    runner: Mapped[str] = mapped_column(String(32))
+    lock_key: Mapped[str | None] = mapped_column(String(500), unique=True)
+    action: Mapped[str] = mapped_column(String(32))
+    targets: Mapped[list[str]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16))
+    ref: Mapped[str | None] = mapped_column(String(255))
+    workspace: Mapped[str | None] = mapped_column(String(200))
+    commit: Mapped[str | None] = mapped_column(String(64))
+    changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    detail: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)

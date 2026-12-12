@@ -1,0 +1,56 @@
+// The job Weirkey builds for an approved Terraform request. Use it in a Pipeline job (not a
+// multibranch one) whose "Pipeline script from SCM" reads only config.ref, and set the job's
+// full name, such as infra/weirkey, as config.job. Build it once by hand so Jenkins learns its
+// parameters; that build stops at once, since only Weirkey sets weirkey_run.
+pipeline {
+  agent any
+  options {
+    skipDefaultCheckout()
+  }
+  parameters {
+    string(name: 'weirkey_run', defaultValue: '', description: 'Weirkey run ID, set only by Weirkey')
+    string(name: 'weirkey_workspace', defaultValue: '.', description: 'Directory of the approved Terraform configuration')
+  }
+  environment {
+    WEIRKEY_API_URL = 'https://weirkey.example.com'
+    // This job gets the runner token: pin an exact release, which PyPI never changes. Replace
+    // RELEASE_VERSION with a release that has `weirkey terraform run` before use.
+    WEIRKEY_SDK = 'weirkey==RELEASE_VERSION'
+  }
+  stages {
+    stage('weirkey terraform run') {
+      steps {
+        script {
+          def source = checkout scm
+          withEnv([
+            "WEIRKEY_RUN_ID=${params.weirkey_run}",
+            "WEIRKEY_WORKSPACE=${params.weirkey_workspace}",
+            "BRANCH_NAME=${source.GIT_BRANCH.replaceFirst('^origin/', '')}",
+            "GIT_COMMIT=${source.GIT_COMMIT}",
+          ]) {
+            // Scope this credential and the cloud credentials to a folder holding only this job.
+            withCredentials([string(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN')]) {
+              sh '''
+                set -eu
+                if [ -z "$WEIRKEY_RUN_ID" ]; then echo "only Weirkey builds this job"; exit 1; fi
+                if ! printf '%s' "$WEIRKEY_RUN_ID" | grep -Eqx '[0-9a-f-]{36}' ||
+                   ! printf '%s' "$WEIRKEY_WORKSPACE" | grep -Eqx '\\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+                   printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\\.\\.'; then
+                  echo "invalid weirkey_run or weirkey_workspace"; exit 1
+                fi
+                venv="$PWD/.weirkey-venv"
+                python3 -m venv "$venv" && "$venv/bin/pip" install -q "$WEIRKEY_SDK"
+                cd "$WEIRKEY_WORKSPACE"
+                terraform init -input=false
+                # The saved plan holds Terraform's values: keep it out of the browsable workspace.
+                PLANFILE="$(mktemp -d)/weirkey.tfplan" && export PLANFILE
+                trap 'rm -rf "$(dirname "$PLANFILE")"' EXIT
+                "$venv/bin/weirkey" terraform run
+              '''
+            }
+          }
+        }
+      }
+    }
+  }
+}

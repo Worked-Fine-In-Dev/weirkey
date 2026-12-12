@@ -51,5 +51,9 @@ exclude = ["server/migrations/"]
 module = ["crewai", "crewai.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["botocore.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["server/tests"]

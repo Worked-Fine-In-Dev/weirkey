@@ -1,0 +1,319 @@
+"""Flux: Weirkey approves a Tofu Controller plan only if it matches the approved request.
+
+The [Tofu Controller](https://flux-iac.github.io/tofu-controller/) (Flux's Terraform
+controller) plans a `Terraform` object (`config.terraform` in `config.namespace`) from its
+GitOps source, and with `spec.approvePlan` unset it waits for someone to approve the plan.
+Weirkey asks for a reconcile, reads the pending plan's JSON (`spec.storeReadablePlan: json`),
+checks every change against the approval, and only then sets `spec.approvePlan` to that plan's
+ID. The controller keeps the state, the cloud credentials and the runner pods. A plan that
+doesn't match stays pending and unapproved. Weirkey may only get and patch that one object and
+get its JSON plan Secret.
+"""
+
+import base64
+import gzip
+import json
+import logging
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any, cast
+
+from kubernetes import client, config
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import RUN_GRACE, Grant
+from weirkey_server.models import utcnow
+from weirkey_server.terraform import changes, check
+from weirkey_server.terraform.hcp import MARGIN, POLL_SECONDS
+from weirkey_server.terraform.tekton import LABEL, NAME
+
+log = logging.getLogger(__name__)
+
+GROUP, VERSION, PLURAL = "infra.contrib.fluxcd.io", "v1alpha2", "terraforms"
+TIMEOUT = 30
+REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
+APPLIED = "TerraformAppliedSucceed"
+
+
+def plan_id(revision: str) -> str:
+    """The Tofu Controller's ID for a plan of `revision` (its planid.GetPlanID)."""
+    parts = revision.split("@")
+    if len(parts) == 2:
+        digest = parts[1].split(":")
+        return f"plan-{parts[0]}-{digest[1][:10] if len(digest) > 1 else ''}"
+    parts = revision.split("/")
+    if len(parts) == 2:
+        return f"plan-{parts[0]}-{parts[1][:10]}"
+    return f"plan-{revision[:10]}"
+
+
+def _directory(path: Any) -> str:
+    path = str(path or "").strip()
+    while path.startswith("./"):
+        path = path[2:]
+    return path.strip("/") or "."
+
+
+def _condition(tf: dict[str, Any], kind: str) -> dict[str, Any]:
+    for c in (tf.get("status") or {}).get("conditions") or []:
+        if c.get("type") == kind:
+            return dict(c)
+    return {}
+
+
+class Flux:
+    name = "flux"
+
+    def __init__(
+        self,
+        kubeconfig: str | None,
+        api: Callable[[dict[str, Any]], Any] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._kubeconfig = kubeconfig
+        self._api = api or self._default_api
+        self._sleep = sleep
+
+    def describe(self, grant: Grant) -> dict[str, Any]:
+        cfg = grant.system_config
+        ns, name = cfg.get("namespace"), cfg.get("terraform")
+        if not isinstance(ns, str) or not LABEL.match(ns):
+            raise InvalidInputError(f"{grant.system_name} needs config.namespace, like flux-system")
+        if not isinstance(name, str) or not NAME.match(name):
+            raise InvalidInputError(
+                f"{grant.system_name} needs config.terraform, the Terraform object's name"
+            )
+        return {
+            "namespace": ns,
+            "terraform": name,
+            "in_cluster": bool(cfg.get("in_cluster")),
+            "context": cfg.get("context"),
+        }
+
+    def _default_api(self, plan: dict[str, Any]) -> "Kube":
+        if plan.get("in_cluster"):
+            cfg = client.Configuration()
+            config.load_incluster_config(client_configuration=cfg)  # type: ignore[no-untyped-call]
+            return Kube(client.ApiClient(cfg))
+        api: client.ApiClient = config.new_client_from_config(  # type: ignore[no-untyped-call]
+            config_file=self._kubeconfig, context=plan.get("context")
+        )
+        return Kube(api)
+
+    def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
+        try:
+            api = self._api(plan)
+        except Exception as exc:  # config errors
+            raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
+        return _Run(api, grant, plan, self._sleep).carry_out()
+
+
+class Kube:
+    def __init__(self, api: client.ApiClient) -> None:
+        self.objects = client.CustomObjectsApi(api)
+        self.core = client.CoreV1Api(api)
+
+
+class _Run:
+    def __init__(
+        self, api: Any, grant: Grant, plan: dict[str, Any], sleep: Callable[[float], None]
+    ) -> None:
+        self._objects, self._core = api.objects, api.core
+        self._grant, self._plan, self._sleep = grant, plan, sleep
+        self._ns, self._name = plan["namespace"], plan["terraform"]
+        self._ref = f"Terraform {self._ns}/{self._name}"
+
+    def carry_out(self) -> dict[str, Any]:
+        plan, grant = self._plan, self._grant
+        requested = datetime.now(UTC).isoformat()
+        # An approval left from an earlier run would let the controller apply any plan at its
+        # revision, so it's withdrawn before asking for a fresh plan.
+        self._patch(
+            {"metadata": {"annotations": {REQUESTED_AT: requested}}, "spec": {"approvePlan": None}}
+        )
+        result: dict[str, Any] = {"terraform": self._ref, "applied": False}
+        while True:
+            # The approval allows starting a change only within the window.
+            tf = self._wait(lambda t: _handled(t, requested), grant.expires_at - utcnow())
+            if tf is None:
+                raise ExecutorError(
+                    f"the window ended before the Tofu Controller planned {self._ref}; nothing "
+                    "was approved"
+                )
+            status = tf.get("status") or {}
+            pending = (status.get("plan") or {}).get("pending") or ""
+            if not pending:
+                # Plan may still describe an earlier pass; Ready is reset by every pass.
+                ready = _condition(tf, "Ready")
+                if ready.get("status") != "False":
+                    return {**result, "changes": []}
+                raise ExecutorError(
+                    f"the Tofu Controller has no pending plan for {self._ref}: "
+                    f"{str(ready.get('message') or 'see its status')[:300]}"
+                )
+            if pending != plan_id(status.get("lastPlannedRevision") or ""):
+                raise ExecutorError(f"the pending plan of {self._ref} isn't its latest plan")
+            result["plan"] = pending
+            result["revision"] = status.get("lastPlannedRevision")
+            found = changes(self._plan_json(tf, pending))
+            result["changes"] = found
+            check(found, plan["targets"], plan["action"])
+            if plan["action"] == "terraform.plan":
+                return result
+            if utcnow() >= grant.expires_at:
+                raise ExecutorError(
+                    "the window ended before Weirkey finished checking the plan; nothing was "
+                    "approved"
+                )
+            # Fails if the object changed since it was read, so only the checked plan is approved.
+            rv = tf["metadata"]["resourceVersion"]
+            body = {"metadata": {"resourceVersion": rv}, "spec": {"approvePlan": pending}}
+            try:
+                self._objects.patch_namespaced_custom_object(
+                    GROUP, VERSION, self._ns, PLURAL, self._name, body, _request_timeout=TIMEOUT
+                )
+            except ApiException as exc:
+                if exc.status == 409:
+                    continue  # the controller moved on; check the plan it has now
+                raise self._refused("approving the plan of", exc) from None
+            break
+
+        # From here the apply is the controller's; Weirkey reports it but never cancels it.
+        left = grant.expires_at + RUN_GRACE - MARGIN - utcnow()
+        tf = self._wait(lambda t: _applied(t, pending) is not None, left)
+        if tf is None:
+            return {**result, "status": "applying"}
+        self._withdraw_approval()
+        failed = _applied(tf, pending)
+        if failed:
+            raise ExecutorError(f"the Tofu Controller's apply of {self._ref} failed: {failed}")
+        return {**result, "applied": True}
+
+    def _withdraw_approval(self) -> None:
+        """Clear spec.approvePlan once the apply ended, so no later plan can reuse it."""
+        try:
+            self._objects.patch_namespaced_custom_object(
+                GROUP,
+                VERSION,
+                self._ns,
+                PLURAL,
+                self._name,
+                {"spec": {"approvePlan": None}},
+                _request_timeout=TIMEOUT,
+            )
+        except Exception as exc:  # the apply's outcome stands either way
+            log.warning(
+                "couldn't clear spec.approvePlan of %s (%s); the next run clears it",
+                self._ref,
+                type(exc).__name__,
+            )
+
+    def _get(self) -> dict[str, Any]:
+        try:
+            tf = cast(
+                dict[str, Any],
+                self._objects.get_namespaced_custom_object(
+                    GROUP, VERSION, self._ns, PLURAL, self._name, _request_timeout=TIMEOUT
+                ),
+            )
+        except ApiException as exc:
+            raise self._refused("reading", exc) from None
+        except Exception as exc:  # connection failures
+            raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
+        spec = tf.get("spec") or {}
+        if spec.get("approvePlan") == "disable":
+            raise ExecutorError(f"{self._ref} only detects drift (approvePlan: disable)")
+        if spec.get("approvePlan") == "auto" or spec.get("force"):
+            raise ExecutorError(
+                f"{self._ref} applies plans without approval (approvePlan: auto or force); "
+                "Weirkey can't hold back a plan that doesn't match"
+            )
+        if spec.get("storeReadablePlan") != "json":
+            raise ExecutorError(f"{self._ref} needs spec.storeReadablePlan: json")
+        if _directory(spec.get("path")) != _directory(self._plan["workspace"]):
+            raise ExecutorError(
+                f"{self._ref} plans {_directory(spec.get('path'))}, not the approved workspace "
+                f"{self._plan['workspace']}"
+            )
+        return tf
+
+    def _patch(self, body: dict[str, Any]) -> None:
+        self._get()
+        try:
+            self._objects.patch_namespaced_custom_object(
+                GROUP, VERSION, self._ns, PLURAL, self._name, body, _request_timeout=TIMEOUT
+            )
+        except ApiException as exc:
+            raise self._refused("requesting a plan of", exc) from None
+
+    def _wait(self, done: Callable[[dict[str, Any]], bool], left: Any) -> dict[str, Any] | None:
+        deadline = time.monotonic() + max(0.0, left.total_seconds())
+        while True:
+            tf = self._get()
+            if done(tf):
+                return tf
+            if time.monotonic() >= deadline:
+                return None
+            self._sleep(POLL_SECONDS)
+
+    def _plan_json(self, tf: dict[str, Any], pending: str) -> dict[str, Any]:
+        workspace = (tf.get("spec") or {}).get("workspace") or "default"
+        secret = f"tfplan-{workspace}-{self._name}.json"
+        try:
+            found = self._core.read_namespaced_secret(secret, self._ns, _request_timeout=TIMEOUT)
+        except ApiException as exc:
+            if exc.status == 404:
+                raise ExecutorError(f"{self._ns} has no JSON plan {secret}") from None
+            raise self._refused(f"reading Secret {secret} of", exc) from None
+        annotations = (found.metadata.annotations if found.metadata else None) or {}
+        if annotations.get("savedPlan") != pending:
+            raise ExecutorError(f"the JSON plan in {secret} isn't the pending plan {pending}")
+        if "infra.contrib.fluxcd.io/plan-chunk" in annotations:
+            raise ExecutorError(f"the JSON plan of {self._ref} is too large for Weirkey to read")
+        try:
+            raw = base64.b64decode((found.data or {})["tfplan"])
+            if annotations.get("encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            doc = json.loads(raw)
+        except (KeyError, ValueError, OSError) as exc:
+            raise ExecutorError(
+                f"unreadable JSON plan in {secret} ({type(exc).__name__})"
+            ) from None
+        if not isinstance(doc, dict):
+            raise ExecutorError(f"unreadable JSON plan in {secret}")
+        return doc
+
+    def _refused(self, what: str, exc: ApiException) -> ExecutorError:
+        if exc.status in (401, 403):
+            return ExecutorError(f"Kubernetes refused Weirkey {what} {self._ref} ({exc.status})")
+        if exc.status == 404:
+            return ExecutorError(f"there is no {self._ref}")
+        return ExecutorError(
+            f"Kubernetes refused Weirkey {what} {self._ref} ({exc.status}): {str(exc.reason)[:300]}"
+        )
+
+
+def _handled(tf: dict[str, Any], requested: str) -> bool:
+    return (tf.get("status") or {}).get("lastHandledReconcileAt") == requested
+
+
+def _applied(tf: dict[str, Any], pending: str) -> str | None:
+    """None while the apply runs, "" once it succeeded, else the controller's message."""
+    status = tf.get("status") or {}
+    applied = _condition(tf, "Apply")
+    plan = status.get("plan") or {}
+    # A plan ID names a revision, so lastApplied can already hold it from an earlier apply;
+    # the controller clears pending once it applied this one.
+    if (
+        plan.get("pending") != pending
+        and plan.get("lastApplied") == pending
+        and applied.get("reason") == APPLIED
+    ):
+        return ""
+    # Ready waits for the approval until the controller takes it up, so False is this pass's.
+    ready = _condition(tf, "Ready")
+    if ready.get("status") == "False":
+        return str(ready.get("message") or ready.get("reason") or "not ready")[:500]
+    return None
