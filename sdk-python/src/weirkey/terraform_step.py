@@ -25,7 +25,12 @@ BranchOpt = Annotated[str | None, typer.Option("--branch", envvar="HEAD_BRANCH_N
 CommitOpt = Annotated[str | None, typer.Option("--commit", envvar="HEAD_COMMIT")]
 PlanfileOpt = Annotated[str, typer.Option("--planfile", envvar="PLANFILE")]
 TerraformOpt = Annotated[
-    str, typer.Option("--terraform", envvar="WEIRKEY_TERRAFORM", help="terraform or tofu.")
+    str | None,
+    typer.Option(
+        "--terraform",
+        envvar="WEIRKEY_TERRAFORM",
+        help="terraform or tofu; default: the Atlantis project's version, else terraform.",
+    ),
 ]
 
 
@@ -77,6 +82,16 @@ def _claim(
     return _call(http, "/v1/terraform/runs/claim", body)
 
 
+def _binary(terraform: str | None) -> str:
+    """The binary Atlantis installed for the project (e.g. terraform1.9.8), as its own steps use."""
+    if terraform:
+        return terraform
+    version = os.environ.get("ATLANTIS_TERRAFORM_VERSION")
+    if not version:
+        return "terraform"
+    return f"{os.environ.get('ATLANTIS_TERRAFORM_DISTRIBUTION') or 'terraform'}{version}"
+
+
 def _env() -> dict[str, str]:
     """Atlantis's project workspace, whatever workspace the checkout was left in."""
     env = dict(os.environ)
@@ -118,9 +133,10 @@ def plan(
     project: ProjectOpt = None,
     branch: BranchOpt = None,
     commit: CommitOpt = None,
-    terraform: TerraformOpt = "terraform",
+    terraform: TerraformOpt = None,
 ) -> None:
     """Plan only the approved addresses, then have Weirkey check the plan."""
+    terraform = _binary(terraform)
     with make_http() as http:
         claimed = _claim(http, run, project, branch)
         rid, action = claimed["id"], claimed["action"]
@@ -159,9 +175,10 @@ def apply(
     project: ProjectOpt = None,
     branch: BranchOpt = None,
     commit: CommitOpt = None,
-    terraform: TerraformOpt = "terraform",
+    terraform: TerraformOpt = None,
 ) -> None:
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
+    terraform = _binary(terraform)
     with make_http() as http:
         rid = _claim(http, run, project, branch)["id"]
         _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})

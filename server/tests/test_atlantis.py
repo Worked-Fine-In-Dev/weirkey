@@ -345,6 +345,17 @@ def test_steps_bound_to_the_planned_commit(client, fake, ask) -> None:  # type: 
     assert "apply" not in fake.terraform_calls()
 
 
+def test_the_step_runs_the_projects_terraform_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ATLANTIS_TERRAFORM_DISTRIBUTION", raising=False)
+    monkeypatch.delenv("ATLANTIS_TERRAFORM_VERSION", raising=False)
+    assert terraform_step._binary(None) == "terraform"
+    monkeypatch.setenv("ATLANTIS_TERRAFORM_VERSION", "1.9.8")
+    assert terraform_step._binary(None) == "terraform1.9.8"
+    monkeypatch.setenv("ATLANTIS_TERRAFORM_DISTRIBUTION", "opentofu")
+    assert terraform_step._binary(None) == "opentofu1.9.8"
+    assert terraform_step._binary("/opt/tofu") == "/opt/tofu"
+
+
 def test_runner_token_guards_the_callbacks(app, client: TestClient) -> None:  # type: ignore[no-untyped-def]
     body = {"run_id": "x"}
     assert client.post("/v1/terraform/runs/claim", json=body).status_code == 401
