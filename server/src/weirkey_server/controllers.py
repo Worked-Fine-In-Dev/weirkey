@@ -64,6 +64,15 @@ def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool
     return not isinstance(seen, int) or seen >= generation
 
 
+def _within(approved: Any, actual: Any) -> bool:
+    """Whether every field of `approved` is still set, to the same value, in `actual`."""
+    if isinstance(approved, dict):
+        return isinstance(actual, dict) and all(
+            k in actual and _within(v, actual[k]) for k, v in approved.items()
+        )
+    return bool(approved == actual)
+
+
 def _refusal(exc: ApiException) -> str:
     try:
         message = json.loads(exc.body or "{}").get("message")
@@ -227,8 +236,9 @@ class ControllerExecutor:
                     raise ExecutorError(f"the {self.kind} controller could not apply it: {reason}")
                 ready = [conds[t] for t in self.ready_conditions if t in conds]
                 newer = current["metadata"]["generation"]
-                if newer != generation:
-                    # Something changed the spec again; its outcome isn't this request's.
+                if newer != generation and not _within(applied.get("spec"), current.get("spec")):
+                    # Something else changed the approved spec; its outcome isn't this request's.
+                    # (Controllers filling in defaults bump the generation but keep it.)
                     return {**result, "superseded_by_generation": newer}
                 if any(
                     c.get("status") == "True" and _current(current, c, generation) for c in ready

@@ -299,6 +299,7 @@ def test_updates_and_deletes_only_touch_the_object_that_was_checked(
 def test_a_later_change_supersedes_the_request(fake: FakeCluster) -> None:
     def someone_else_applies(obj: dict[str, Any]) -> None:
         obj["metadata"]["generation"] = 2
+        obj["spec"] = {**obj["spec"], "name": "something-else"}
         ready(obj)
 
     fake.react = someone_else_applies
@@ -308,6 +309,18 @@ def test_a_later_change_supersedes_the_request(fake: FakeCluster) -> None:
         "ready": False,
         "superseded_by_generation": 2,
     }
+
+
+def test_defaults_the_controller_fills_in_dont_supersede(fake: FakeCluster) -> None:
+    def late_initialize(obj: dict[str, Any]) -> None:
+        if obj["metadata"]["generation"] == 1:
+            obj["metadata"]["generation"] = 2
+            obj["spec"] = {**obj["spec"], "objectOwnership": "BucketOwnerEnforced"}
+        ready(obj)
+
+    fake.react = late_initialize
+    out = run(grant())
+    assert out["resources"][f"{BUCKETS}/logs"] == {"generation": 1, "ready": True}
 
 
 def test_terminal_error_fails_the_request(fake: FakeCluster) -> None:
