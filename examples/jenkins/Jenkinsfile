@@ -42,6 +42,9 @@ pipeline {
                 python3 -m venv "$venv" && "$venv/bin/pip" install -q "$WEIRKEY_SDK"
                 cd "$WEIRKEY_WORKSPACE"
                 terraform init -input=false
+                # The saved plan holds Terraform's values: keep it out of the browsable workspace.
+                PLANFILE="$(mktemp -d)/weirkey.tfplan" && export PLANFILE
+                trap 'rm -rf "$(dirname "$PLANFILE")"' EXIT
                 "$venv/bin/weirkey" terraform run
               '''
             }
