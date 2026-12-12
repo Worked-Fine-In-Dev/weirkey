@@ -33,6 +33,7 @@ from weirkey_server.terraform.jenkins import Jenkins
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
 from weirkey_server.terraform.teamcity import TeamCity
+from weirkey_server.terraform.tekton import Tekton
 
 log = logging.getLogger(__name__)
 
@@ -127,6 +128,7 @@ def default_executors(
         CloudBuild(runs),
         buildkite,
         teamcity,
+        Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
     ]
     return {
         "kubernetes": KubernetesExecutor(settings.kubeconfig),

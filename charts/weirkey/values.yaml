@@ -96,6 +96,9 @@ rbac:
   namespaces: []
   # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
   clusterWide: false
+  # Namespaces of the Tekton runner's Pipelines: Weirkey may read Pipelines and create and
+  # cancel PipelineRuns there (Tekton systems with {"in_cluster": true}).
+  tektonNamespaces: []
 
 service:
   type: ClusterIP

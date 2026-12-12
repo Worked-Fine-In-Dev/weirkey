@@ -560,6 +560,28 @@ project where only Weirkey's user has the Run build permission, and only admins 
 settings or push to `ref` and the versioned-settings branch: the build runs the step and
 Terraform code from `ref` with those credentials.
 
+### Tekton
+
+```json
+{"runner": "tekton", "namespace": "weirkey-terraform", "pipeline": "weirkey", "service_account": "terraform", "in_cluster": true, "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with the params
+`revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
+at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
+Actions. Start from [`examples/tekton/pipeline.yaml`](examples/tekton/pipeline.yaml): set the
+image, the repository URL, `RELEASE_VERSION` and `WEIRKEY_API_URL`, and create the Secret
+`weirkey-runner` with the runner token. Weirkey reaches the cluster in-cluster
+(`"in_cluster": true`, with the chart's `rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG`
+and `context`; it needs only `get` on Pipelines and `create` and `patch` on PipelineRuns. Set
+`WEIRKEY_TEKTON_DASHBOARD_URL` to link runs to the Tekton Dashboard.
+
+Anyone who can create PipelineRuns, TaskRuns or Pods in the namespace, or read its Secrets, can
+use the runner token and the service account's cloud identity. Keep the Pipeline in a
+namespace where only Weirkey creates PipelineRuns, only admins can edit Pipelines, and nothing
+else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload Identity)
+to `service_account` only.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -741,6 +763,7 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_BUILDKITE_API_URL`       | `https://api.buildkite.com` |
 | `WEIRKEY_TEAMCITY_URL`            | unset (TeamCity runs refused) |
 | `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
+| `WEIRKEY_TEKTON_DASHBOARD_URL`    | unset (Tekton runs have no URL) |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
