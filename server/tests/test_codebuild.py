@@ -249,6 +249,9 @@ def test_config_is_checked(config: dict[str, str]) -> None:
         ex.plan(g)
 
 
+HASHED_INSTALL = "/bin/pip install -q --require-hashes --no-deps -r weirkey-requirements.txt"
+
+
 def test_the_example_buildspec() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/aws-codebuild/buildspec.yml").read_text())
@@ -256,7 +259,9 @@ def test_the_example_buildspec() -> None:
     assert list(doc["env"]["secrets-manager"]) == ["WEIRKEY_RUNNER_TOKEN"]
     assert float(doc["phases"]["install"]["runtime-versions"]["python"]) >= 3.12
     (script,) = doc["phases"]["build"]["commands"]
-    assert 'pip install -q "weirkey==RELEASE_VERSION"' in script, "pin a release"
+    lines = [line.strip() for line in script.splitlines()]
+    assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
+    assert "weirkey==" not in script
     last = script.rstrip().splitlines()[-1]
     assert re.fullmatch(r"WEIRKEY_API_URL=https://\S+ /tmp/weirkey/bin/weirkey terraform run", last)
     # The script's own checks match what Weirkey sends.
