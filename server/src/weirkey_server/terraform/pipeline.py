@@ -44,10 +44,11 @@ class Runs:
     def open(self, grant: Grant, plan: dict[str, Any], runner: str, key: str, ref: str) -> str:
         with self._factory() as s:
             held = s.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
-            # A pipeline that died mid-run never reports; its lock lapses after the window.
+            # A pipeline that died mid-run never reports; its lock lapses after the window. An
+            # apply may still be running, so it stays open to record its outcome if it does.
             if held is not None and utcnow() >= _as_utc(held.expires_at) + RUN_GRACE:
                 held.lock_key = None
-                held.state = "closed" if held.state in OPEN else held.state
+                held.state = "closed" if held.state in ("dispatched", "planned") else held.state
                 s.flush()
             elif held is not None:
                 raise ExecutorError(f"another Weirkey request is running {key}; try again later")

@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,9 @@ from typer.testing import CliRunner
 from tests.conftest import ADMIN_TOKEN, auth
 from weirkey import terraform_step
 from weirkey_server.config import Settings
-from weirkey_server.terraform import TerraformExecutor
+from weirkey_server.execution import Grant
+from weirkey_server.models import utcnow
+from weirkey_server.terraform import TerraformExecutor, pipeline
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.pipeline import Runs
 
@@ -258,7 +261,9 @@ def test_plan_outlasting_the_window_closes_the_run(client, fake, ask) -> None:  
     assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
 
 
-def test_apply_still_running_keeps_the_project_locked(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+def test_apply_still_running_keeps_the_project_locked(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    applying: list[str] = []
+
     def start_apply(command: str) -> None:
         if command == "apply":
             fake.step("plan")
@@ -274,6 +279,7 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask) -> None
             ).json()
             r = step.post(f"/v1/terraform/runs/{run['id']}/apply", json={"commit": "abc123"})
             assert r.status_code == 200, r.text
+            applying.append(run["id"])
             fake.slow.add("apply")
 
     fake.before_step = start_apply
@@ -284,6 +290,19 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask) -> None
     assert result["status"] == "applying" and result["applied"] is False
     r = ask.execute(ask())
     assert r.status_code == 502 and "another Weirkey request is running" in r.json()["detail"]
+
+    # Past the window plus grace the lock lapses, yet the apply can still report its outcome.
+    later = utcnow() + timedelta(hours=1)
+    monkeypatch.setattr(pipeline, "utcnow", lambda: later)
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, later + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"]}
+    key = "atlantis:acme/infra:payments"
+    Runs(app.state.session_factory).open(g, plan, "atlantis", key, "main")
+    step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
+    r = step.post(f"/v1/terraform/runs/{applying[0]}/result", json={"commit": "abc123", "ok": True})
+    assert r.status_code == 200 and r.json()["state"] == "applied", r.text
+    assert "terraform.run_applied" in [e["event_type"] for e in events(client, rid)]
 
 
 def test_a_request_cancelled_while_planning_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
