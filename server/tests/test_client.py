@@ -154,3 +154,16 @@ def test_admin_can_link_disable_and_revoke(connect, people) -> None:  # type: ig
     with pytest.raises(WeirkeyError):
         connect(fresh).whoami()
     assert admin.update_actor(dev["id"], disabled=True)["disabled"] is True
+
+
+def test_ids_cannot_reach_other_endpoints(connect, people, staging) -> None:  # type: ignore[no-untyped-def]
+    dev, lead = connect(people["dev"]["token"]), connect(people["lead"]["token"])
+    req = dev.request(
+        system=staging["id"],
+        scope=scope("kubernetes.scale", ["deployment/web"], 600, {"replicas": 3}),
+    )
+    lead.approve(req["id"])
+    for bad in (f"{req['id']}/execute?", f"{req['id']}/execute#", f"{req['id']}/../x"):
+        with pytest.raises(WeirkeyError):
+            dev.cancel(bad)
+    assert dev.get(req["id"])["status"] == "approved"

@@ -12,6 +12,7 @@ import json
 import os
 import time
 from typing import Any, Literal, Self
+from urllib.parse import quote
 
 import httpx
 
@@ -20,6 +21,11 @@ Request = dict[str, Any]
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
+
+
+def _seg(value: str) -> str:
+    """One URL path segment, so an id like "x/execute" can't reach another endpoint."""
+    return quote(value, safe="")
 
 
 class Unset:
@@ -161,7 +167,7 @@ class Client:
         return req
 
     def get(self, request_id: str) -> Request:
-        result: Request = self._call("GET", f"/v1/requests/{request_id}")
+        result: Request = self._call("GET", f"/v1/requests/{_seg(request_id)}")
         return result
 
     def list_requests(
@@ -178,14 +184,16 @@ class Client:
     def set_scope(self, request_id: str, system: str, scope: dict[str, Any]) -> Request:
         """Scope a request Weirkey could not scope by itself; policy then decides."""
         body = {"system_id": system, "scope": scope}
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/scope", json=body)
+        result: Request = self._call("POST", f"/v1/requests/{_seg(request_id)}/scope", json=body)
         return result
 
     def decide(
         self, request_id: str, verdict: Literal["approve", "deny"], comment: str | None = None
     ) -> Request:
         body = {"verdict": verdict, "comment": comment}
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/approvals", json=body)
+        result: Request = self._call(
+            "POST", f"/v1/requests/{_seg(request_id)}/approvals", json=body
+        )
         return result
 
     def approve(self, request_id: str, comment: str | None = None) -> Request:
@@ -196,17 +204,17 @@ class Client:
 
     def cancel(self, request_id: str) -> Request:
         """Cancel your request; live access is revoked."""
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/cancel")
+        result: Request = self._call("POST", f"/v1/requests/{_seg(request_id)}/cancel")
         return result
 
     def execute(self, request_id: str) -> Request:
         """Have Weirkey make the approved change itself (restart, scale); no credentials."""
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/execute")
+        result: Request = self._call("POST", f"/v1/requests/{_seg(request_id)}/execute")
         return result
 
     def credentials(self, request_id: str) -> dict[str, Any]:
         """Collect the short-lived credential for an approved request. Works only once."""
-        result: dict[str, Any] = self._call("POST", f"/v1/requests/{request_id}/credentials")
+        result: dict[str, Any] = self._call("POST", f"/v1/requests/{_seg(request_id)}/credentials")
         return result
 
     # Evidence
@@ -277,12 +285,12 @@ class Client:
             body["is_approver"] = approver
         if disabled is not None:
             body["disabled"] = disabled
-        result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{actor_id}", json=body)
+        result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{_seg(actor_id)}", json=body)
         return result
 
     def revoke_tokens(self, actor_id: str) -> int:
         """Revoke every API token an actor holds (admin). Returns how many were revoked."""
-        result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{actor_id}/tokens")
+        result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{_seg(actor_id)}/tokens")
         return int(result["revoked"])
 
     def rotate_token(self) -> str:
