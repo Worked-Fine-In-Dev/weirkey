@@ -534,8 +534,9 @@ access policy allows only this pipeline, `ref`, and builds Weirkey's user create
 ```
 
 Anyone who can create builds of the pipeline can set its environment, so the policy, not the
-build's variables, is what keeps the credentials to Weirkey's builds. If agents hold cloud
-credentials themselves instead, run them in a cluster only this pipeline uses.
+build's variables, is what keeps the credentials to Weirkey's builds. Don't give the agents cloud
+credentials themselves, such as an instance role: any build of the pipeline, on any branch,
+could use them.
 
 ## Policy
 
