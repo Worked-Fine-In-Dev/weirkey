@@ -43,7 +43,8 @@ trap - INT TERM
 
 if id=$(jq -r '.id // empty' "$out" 2>/dev/null) && [[ -n "$id" ]]; then
   status=$(jq -r '.status' "$out")
-  jq . "$out"
+  # The full request is visible to anyone who can read the logs; print only what the run needs.
+  jq '{id, status, system_id, scope, policy: (.decisions[-1] // null | if . then {outcome, reasons} else null end)}' "$out"
   {
     echo "request-id=$id"
     echo "status=$status"
