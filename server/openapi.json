@@ -985,6 +985,18 @@
               }
             ],
             "title": "Runner"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
         "title": "RunClaim",

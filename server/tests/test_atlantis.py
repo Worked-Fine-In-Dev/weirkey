@@ -296,7 +296,7 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, app, mo
     monkeypatch.setattr(pipeline, "utcnow", lambda: later)
     scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
     g = Grant(ask(), "infra", CONFIG, scope, later + timedelta(minutes=15))
-    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"]}
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "payments"}
     key = "atlantis:acme/infra:payments"
     Runs(app.state.session_factory).open(g, plan, "atlantis", key, "main")
     step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
@@ -380,6 +380,19 @@ def test_the_step_runs_the_projects_terraform_version(monkeypatch: pytest.Monkey
     monkeypatch.setenv("ATLANTIS_TERRAFORM_DISTRIBUTION", "opentofu")
     assert terraform_step._binary(None) == "opentofu1.9.8"
     assert terraform_step._binary("/opt/tofu") == "/opt/tofu"
+
+
+def test_a_run_is_claimed_by_id_only_for_its_directory(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, utcnow() + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "live/a"}
+    rid = Runs(app.state.session_factory).open(g, plan, "ci", "ci:acme/infra:live/a", "main")
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    for workspace in ["live/b", None]:
+        body = {"run_id": rid, "branch": "main", "workspace": workspace}
+        assert step.post("/v1/terraform/runs/claim", json=body).status_code == 404
+    body = {"run_id": rid, "branch": "main", "workspace": "live/a"}
+    assert step.post("/v1/terraform/runs/claim", json=body).json()["id"] == rid
 
 
 def test_runner_token_guards_the_callbacks(app, client: TestClient) -> None:  # type: ignore[no-untyped-def]

@@ -60,6 +60,7 @@ class Runs:
                 targets=plan["targets"],
                 state="dispatched",
                 ref=ref,
+                workspace=plan["workspace"],
                 expires_at=grant.expires_at,
             )
             s.add(run)
@@ -99,9 +100,14 @@ def claim(
     project: str | None,
     branch: str | None,
     head_repository: str | None = None,
+    workspace: str | None = None,
 ) -> TerraformRun:
     if run_id:
         run = session.get(TerraformRun, run_id)
+        # Someone who starts the pipeline by hand with this run's ID, but another directory,
+        # can't take the run over to apply the approved addresses there.
+        if run is not None and run.workspace != workspace:
+            run = None
     elif runner and repository and project:
         key = lock_key(runner, repository, project)
         run = session.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()

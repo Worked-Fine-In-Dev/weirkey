@@ -27,6 +27,7 @@ def upgrade() -> None:
         sa.Column("targets", sa.JSON(), nullable=False),
         sa.Column("state", sa.String(length=16), nullable=False),
         sa.Column("ref", sa.String(length=255), nullable=True),
+        sa.Column("workspace", sa.String(length=200), nullable=True),
         sa.Column("commit", sa.String(length=64), nullable=True),
         sa.Column("changes", sa.JSON(), nullable=True),
         sa.Column("detail", sa.Text(), nullable=True),

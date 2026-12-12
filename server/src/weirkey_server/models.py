@@ -198,6 +198,7 @@ class TerraformRun(Base):
     targets: Mapped[list[str]] = mapped_column(JSON)
     state: Mapped[str] = mapped_column(String(16))
     ref: Mapped[str | None] = mapped_column(String(255))
+    workspace: Mapped[str | None] = mapped_column(String(200))
     commit: Mapped[str | None] = mapped_column(String(64))
     changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     detail: Mapped[str | None] = mapped_column(Text)

@@ -18,6 +18,14 @@ app = typer.Typer(help="The Weirkey step in an Atlantis workflow or CI pipeline.
 RunOpt = Annotated[
     str | None, typer.Option("--run", envvar="WEIRKEY_RUN_ID", help="Weirkey run ID (CI).")
 ]
+WorkspaceOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--workspace",
+        envvar="WEIRKEY_WORKSPACE",
+        help="With --run: the directory Weirkey started the pipeline for.",
+    ),
+]
 ProjectOpt = Annotated[
     str | None, typer.Option("--project", envvar="PROJECT_NAME", help="Atlantis project.")
 ]
@@ -63,10 +71,15 @@ def _call(http: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]
 
 
 def _claim(
-    http: httpx.Client, run: str | None, project: str | None, branch: str | None
+    http: httpx.Client,
+    run: str | None,
+    project: str | None,
+    branch: str | None,
+    directory: str | None = None,
 ) -> dict[str, Any]:
     if run:
-        return _call(http, "/v1/terraform/runs/claim", {"run_id": run})
+        body = {"run_id": run, "workspace": directory}
+        return _call(http, "/v1/terraform/runs/claim", body)
     owner, name = os.environ.get("BASE_REPO_OWNER"), os.environ.get("BASE_REPO_NAME")
     if not (owner and name and project):
         _fail("pass --run, or run inside an Atlantis project (no PROJECT_NAME set)")
@@ -134,6 +147,7 @@ def _resource_changes(plan_json: dict[str, Any]) -> list[dict[str, Any]]:
 def plan(
     planfile: PlanfileOpt,
     run: RunOpt = None,
+    directory: WorkspaceOpt = None,
     project: ProjectOpt = None,
     branch: BranchOpt = None,
     commit: CommitOpt = None,
@@ -142,7 +156,7 @@ def plan(
     """Plan only the approved addresses, then have Weirkey check the plan."""
     terraform = _binary(terraform)
     with make_http() as http:
-        claimed = _claim(http, run, project, branch)
+        claimed = _claim(http, run, project, branch, directory)
         rid, action = claimed["id"], claimed["action"]
         args = [terraform, "plan", "-input=false", f"-out={planfile}"]
         args += ["-destroy"] if action == "terraform.destroy" else []
@@ -176,6 +190,7 @@ def plan(
 def apply(
     planfile: PlanfileOpt,
     run: RunOpt = None,
+    directory: WorkspaceOpt = None,
     project: ProjectOpt = None,
     branch: BranchOpt = None,
     commit: CommitOpt = None,
@@ -184,7 +199,7 @@ def apply(
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
     terraform = _binary(terraform)
     with make_http() as http:
-        rid = _claim(http, run, project, branch)["id"]
+        rid = _claim(http, run, project, branch, directory)["id"]
         _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
         code = _terraform(terraform, "apply", "-input=false", planfile).returncode
         result = {"commit": commit, "ok": code == 0}
