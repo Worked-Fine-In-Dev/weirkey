@@ -50,8 +50,10 @@ class FakeSpacelift:
         apply_polls: int = 1,
         failed_plan: str | None = None,
         replan_refused: bool = False,
+        moved: dict[str, str] | None = None,
     ) -> None:
         self.replan_refused = replan_refused
+        self.moved = moved or {}
         self.targeted = targeted if targeted is not None else [("aws_instance.web", "CHANGE")]
         self.full = full if full is not None else [*self.targeted, ("aws_instance.db", "CHANGE")]
         self.autodeploy, self.can_confirm, self.applied = autodeploy, can_confirm, applied
@@ -138,7 +140,10 @@ class FakeSpacelift:
             return httpx.Response(200, json={"data": {name: self.run()}})
         if "changesV3" in q:
             changes = self.targeted if self.targets is not None else self.full
-            res = [{"address": a, "metadata": {"type": t}} for a, t in changes]
+            res = [
+                {"address": a, "previousAddress": self.moved.get(a), "metadata": {"type": t}}
+                for a, t in changes
+            ]
             res.append({"address": "aws_iam_role.r", "metadata": {"type": "NOOP"}})
             return httpx.Response(
                 200, json={"data": {"stack": {"run": {"changesV3": [{"resources": res}]}}}}
@@ -209,6 +214,55 @@ def test_apply_only_creates_and_updates(kind: str) -> None:
     with pytest.raises(ExecutorError, match="may not make these changes"):
         run(fake)
     assert fake.ops[-1] == "runDiscard"
+
+
+@pytest.mark.parametrize("kind", ["NOOP", "CHANGE"])
+def test_moves_from_outside_the_approval_are_discarded(kind: str) -> None:
+    fake = FakeSpacelift(
+        [("aws_s3_bucket.scratch", kind)], moved={"aws_s3_bucket.scratch": "aws_s3_bucket.prod"}
+    )
+    with pytest.raises(ExecutorError, match="outside the approval: aws_s3_bucket.prod"):
+        run(fake, grant(resources=["aws_s3_bucket.scratch"]))
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
+def test_moves_within_the_approval_are_checked_and_confirmed() -> None:
+    fake = FakeSpacelift(
+        [("aws_s3_bucket.new", "NOOP")], moved={"aws_s3_bucket.new": "aws_s3_bucket.old"}
+    )
+    out = run(fake, grant(resources=["aws_s3_bucket.new", "aws_s3_bucket.old"]))
+    assert out["changes"] == [
+        {
+            "address": "aws_s3_bucket.new",
+            "actions": ["move"],
+            "previous_address": "aws_s3_bucket.old",
+        }
+    ]
+    assert fake.ops[-1] == "runConfirm"
+    with pytest.raises(ExecutorError, match="may not make"):
+        run(
+            fake,
+            grant(action="terraform.destroy", resources=["aws_s3_bucket.new", "aws_s3_bucket.old"]),
+        )
+
+
+@pytest.mark.parametrize("kind", ["MOVE", "IMPORT", "SOMETHING_NEW"])
+@pytest.mark.parametrize("action", ["terraform.apply", "terraform.destroy"])
+def test_unknown_change_types_are_refused(kind: str, action: str) -> None:
+    fake = FakeSpacelift([("aws_instance.web", kind)])
+    with pytest.raises(
+        ExecutorError, match=f"may not make these changes: aws_instance.web \\(unknown:{kind}\\)"
+    ):
+        run(fake, grant(action=action))
+    assert fake.ops[-1] == "runDiscard" and "runConfirm" not in fake.ops
+
+
+def test_plan_action_leaves_out_moves_from_outside_the_approval() -> None:
+    fake = FakeSpacelift(
+        full=[("aws_instance.web", "NOOP")], moved={"aws_instance.web": "aws_instance.db"}
+    )
+    out = run(fake, grant(action="terraform.plan"))
+    assert out["changes"] == [] and out["other_changes"] == 1
 
 
 def test_destroy_only_deletes() -> None:
