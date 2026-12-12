@@ -456,8 +456,8 @@ Weirkey runs the custom pipeline `weirkey` on `ref` with the variables `WEIRKEY_
 `WEIRKEY_WORKSPACE`. Its step runs `terraform init`, then `weirkey terraform run`, which works as
 on GitHub Actions. Start from
 [`examples/bitbucket-pipelines/bitbucket-pipelines.yml`](examples/bitbucket-pipelines/bitbucket-pipelines.yml),
-and set `RELEASE_VERSION` and `WEIRKEY_API_URL` in it. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud
-credentials as secured variables of the step's `weirkey` deployment environment, never as
+set `WEIRKEY_API_URL` in it and commit `weirkey-requirements.txt` as for GitLab CI. Keep
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials as secured variables of the step's `weirkey` deployment environment, never as
 repository or workspace variables, which every pipeline gets. On Bitbucket Premium, allow
 deployments to that environment only from `ref` and only by admins, and give Weirkey's token
 admin rights; otherwise anyone who can push to `ref` or run its pipelines can use them, so keep
