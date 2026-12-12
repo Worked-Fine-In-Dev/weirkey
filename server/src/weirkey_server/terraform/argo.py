@@ -102,8 +102,7 @@ class Argo(Tekton):
                     ns,
                     "workflows",
                     pipeline["id"],
-                    {"spec": {"shutdown": "Stop"}},
-                    _content_type="application/merge-patch+json",
+                    {"spec": {"shutdown": "Stop"}},  # a merge patch, the client's default
                     _request_timeout=TIMEOUT,
                 ),
             )
