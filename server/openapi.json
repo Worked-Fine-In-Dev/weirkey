@@ -926,6 +926,18 @@
             ],
             "title": "Branch"
           },
+          "head_repository": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Repository"
+          },
           "project": {
             "anyOf": [
               {
