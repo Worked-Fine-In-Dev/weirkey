@@ -265,7 +265,9 @@ def test_the_example_pipeline() -> None:
         "weirkey_workspace": "<+input>",
     }
     ((stage,),) = [[s["stage"] for s in doc["stages"]]]
-    (step,) = [s["step"] for s in stage["spec"]["execution"]["steps"]]
+    setup, step = [s["step"] for s in stage["spec"]["execution"]["steps"]]
+    assert setup["type"] == "Action" and setup["spec"]["with"]["python-version"] == "3.12"
+    assert setup["spec"]["uses"].startswith("actions/setup-python@")
     assert step["timeout"] == "1d"
     env = step["spec"]["envVariables"]
     assert env["BRANCH_NAME"] == "<+codebase.branch>"
