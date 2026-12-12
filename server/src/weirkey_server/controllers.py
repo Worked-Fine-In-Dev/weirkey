@@ -396,9 +396,71 @@ class AsoExecutor(ControllerExecutor):
     # ASO can be configured to keep Azure resources by default; never rely on that setting.
     explicit_annotations = {"serviceoperator.azure.com/reconcile-policy": "manage"}
 
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        """ASO manages, and on delete removes, whatever Azure resource a spec points at, and
+        takes over one that already exists. So a spec may only point at what the approver sees:
+        its owner is an object in the request's namespace, its Azure name is the object's name,
+        and any other ARM ID lies in a scope the system's admin allows."""
+        plan = super().plan(grant)
+        spec = plan.get("spec")
+        if spec is None:
+            return plan
+        cfg = grant.system_config
+        if "azureName" in spec and cfg.get("allow_azure_name") is not True:
+            raise InvalidInputError(
+                f"spec can't set azureName on {grant.system_name}: the Azure name is the "
+                "object's name, so approvers see it; set config.allow_azure_name to allow it"
+            )
+        owner = spec.get("owner")
+        if owner is not None and (
+            not isinstance(owner, dict)
+            or "armId" in owner
+            or not isinstance(owner.get("name"), str)
+            or not NAME.match(owner["name"])
+        ):
+            raise InvalidInputError(
+                'spec.owner must be {"name": ...}, an object in the request\'s namespace; '
+                "an armId could point outside the system"
+            )
+        scopes = cfg.get("arm_scopes") or []
+        if not isinstance(scopes, list) or not all(
+            isinstance(s, str) and s.lower().startswith("/subscriptions/") for s in scopes
+        ):
+            raise InvalidInputError(
+                "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
+            )
+        for path, arm_id in _arm_ids(spec, "spec"):
+            if not any(_arm_within(arm_id, s) for s in scopes):
+                raise InvalidInputError(
+                    f"{path} {arm_id!r} is outside the ARM scopes {grant.system_name} allows "
+                    "(config.arm_scopes)"
+                )
+        return plan
+
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
         ready = conditions.get("Ready")
         if ready and ready.get("status") == "False" and ready.get("severity") == "Error":
             return ready
         return None
+
+
+def _arm_ids(node: Any, path: str) -> list[tuple[str, Any]]:
+    """Every `armId` in a spec, with where it is."""
+    found: list[tuple[str, Any]] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            found += [(f"{path}.{k}", v)] if k == "armId" else _arm_ids(v, f"{path}.{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _arm_ids(v, f"{path}[{i}]")
+    return found
+
+
+def _arm_within(arm_id: Any, scope: str) -> bool:
+    """Whether an ARM ID is the scope or lies under it; ARM IDs are case-insensitive."""
+    if not isinstance(arm_id, str):
+        return False
+    parts = arm_id.lower().strip("/").split("/")
+    want = scope.lower().strip("/").split("/")
+    return "" not in parts and "." not in parts and ".." not in parts and parts[: len(want)] == want
