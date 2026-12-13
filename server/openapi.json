@@ -98,6 +98,19 @@
               }
             ],
             "title": "Owner Id"
+          },
+          "token_expires_in_days": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lifetime of the first token; defaults to the server's.",
+            "title": "Token Expires In Days"
           }
         },
         "required": [
@@ -264,6 +277,18 @@
           "token": {
             "title": "Token",
             "type": "string"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
           }
         },
         "required": [
@@ -276,7 +301,8 @@
           "is_approver",
           "disabled",
           "created_at",
-          "token"
+          "token",
+          "token_expires_at"
         ],
         "title": "ActorWithToken",
         "type": "object"
@@ -1558,15 +1584,127 @@
         "title": "SystemOut",
         "type": "object"
       },
+      "TokenCreate": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to WEIRKEY_DEFAULT_TOKEN_TTL_DAYS; at most WEIRKEY_MAX_TOKEN_TTL_DAYS.",
+            "title": "Expires In Days"
+          }
+        },
+        "title": "TokenCreate",
+        "type": "object"
+      },
+      "TokenInfo": {
+        "description": "An API token's metadata; the token itself is never shown again.",
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issued_by_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued By Id"
+          },
+          "issued_via_external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued Via External Id"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked": {
+            "title": "Revoked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "actor_id",
+          "issued_by_id",
+          "issued_via_external_id",
+          "created_at",
+          "expires_at",
+          "last_used_at",
+          "revoked"
+        ],
+        "title": "TokenInfo",
+        "type": "object"
+      },
       "TokenOut": {
         "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "token": {
             "title": "Token",
             "type": "string"
           }
         },
         "required": [
-          "token"
+          "token",
+          "expires_at"
         ],
         "title": "TokenOut",
         "type": "object"
@@ -1798,9 +1936,54 @@
       }
     },
     "/v1/actors/me/tokens": {
+      "get": {
+        "operationId": "my_tokens_v1_actors_me_tokens_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenInfo"
+                  },
+                  "title": "Response My Tokens V1 Actors Me Tokens Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
       "post": {
-        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer of the one used to rotate: whoever minted your token could\nhave rotated it too, so rotating never makes it count as independently yours.",
+        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer and sign-in of the one used to rotate: whoever minted your\ntoken could have rotated it too, so rotating never makes it count as independently yours.",
         "operationId": "rotate_my_token_v1_actors_me_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
@@ -1811,6 +1994,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -1927,6 +2120,55 @@
           "actors"
         ]
       },
+      "get": {
+        "operationId": "list_tokens_v1_actors__actor_id__tokens_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenInfo"
+                  },
+                  "title": "Response List Tokens V1 Actors  Actor Id  Tokens Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
       "post": {
         "operationId": "create_token_v1_actors__actor_id__tokens_post",
         "parameters": [
@@ -1940,6 +2182,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {

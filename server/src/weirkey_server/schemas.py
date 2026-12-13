@@ -29,6 +29,9 @@ class ActorCreate(BaseModel):
     owner_id: str | None = None
     is_admin: bool = False
     is_approver: bool = False
+    token_expires_in_days: int | None = Field(
+        default=None, ge=1, description="Lifetime of the first token; defaults to the server's."
+    )
 
     @model_validator(mode="after")
     def _agents_have_owners(self) -> "ActorCreate":
@@ -69,8 +72,33 @@ class ActorOut(_Out):
     created_at: datetime
 
 
+class TokenCreate(BaseModel):
+    expires_in_days: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Defaults to WEIRKEY_DEFAULT_TOKEN_TTL_DAYS; at most WEIRKEY_MAX_TOKEN_TTL_DAYS."
+        ),
+    )
+
+
 class TokenOut(BaseModel):
     token: str
+    expires_at: datetime | None
+
+
+class TokenInfo(_Out):
+    """An API token's metadata; the token itself is never shown again."""
+
+    id: str
+    actor_id: str
+    issued_by_id: str | None
+    # The sign-in it was minted through; relinking or unlinking that sign-in revokes it.
+    issued_via_external_id: str | None
+    created_at: datetime
+    expires_at: datetime | None
+    last_used_at: datetime | None
+    revoked: bool
 
 
 class OidcConfigOut(BaseModel):
@@ -89,6 +117,7 @@ class RevokedOut(BaseModel):
 
 class ActorWithToken(ActorOut):
     token: str
+    token_expires_at: datetime | None
 
 
 class SystemCreate(BaseModel):

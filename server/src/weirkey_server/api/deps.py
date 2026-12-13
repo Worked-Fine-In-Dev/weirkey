@@ -85,6 +85,11 @@ class Caller:
     actor: Actor
     token: ApiToken | None  # None when signed in with a Backstage or OIDC token
 
+    @property
+    def sign_in(self) -> str | None:
+        """The sign-in this call came through, directly or with a token minted through one."""
+        return self.actor.external_id if self.token is None else self.token.issued_via_external_id
+
 
 def current_caller(
     request: Request,
@@ -139,3 +144,11 @@ def admin_actor(actor: ActorDep) -> Actor:
 
 
 AdminDep = Annotated[Actor, Depends(admin_actor)]
+
+
+def admin_caller(caller: CallerDep) -> Caller:
+    admin_actor(caller.actor)
+    return caller
+
+
+AdminCallerDep = Annotated[Caller, Depends(admin_caller)]

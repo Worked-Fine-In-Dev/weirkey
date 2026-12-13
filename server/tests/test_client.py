@@ -153,6 +153,13 @@ def test_admin_can_link_disable_and_revoke(connect, people) -> None:  # type: ig
     assert admin.revoke_tokens(dev["id"]) == 1
     with pytest.raises(WeirkeyError):
         connect(fresh).whoami()
+
+    issued = admin.issue_token(dev["id"], expires_in_days=7)
+    assert issued["expires_at"]
+    assert connect(issued["token"]).whoami()["id"] == dev["id"]
+    mine = connect(issued["token"]).tokens()
+    assert [t["last_used_at"] is not None for t in mine if not t["revoked"]] == [True]
+    assert [t["id"] for t in admin.tokens(dev["id"])] == [t["id"] for t in mine]
     assert admin.update_actor(dev["id"], disabled=True)["disabled"] is True
 
 

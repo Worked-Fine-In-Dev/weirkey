@@ -94,6 +94,11 @@ class ApiToken(Base):
     # Who minted it; None for the bootstrap token from the environment.
     issued_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    # None: never expires (the bootstrap token, and tokens made before tokens expired).
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # The sign-in (external_id) it was minted through, directly or with a token that was.
+    issued_via_external_id: Mapped[str | None] = mapped_column(String(500), index=True)
 
     actor: Mapped[Actor] = relationship(foreign_keys=[actor_id])
 

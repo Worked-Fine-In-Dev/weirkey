@@ -613,10 +613,43 @@ def actors_revoke_tokens(actor_id: str) -> None:
     typer.echo(f"revoked {_api(lambda c: c.revoke_tokens(actor_id))} token(s)")
 
 
+@actors_app.command("tokens")
+def actors_tokens(actor_id: str, as_json: JsonOpt = False) -> None:
+    """List an actor's API tokens with expiry and last use (admin)."""
+    _print_tokens(_api(lambda c: c.tokens(actor_id)), as_json)
+
+
+ExpiresOpt = Annotated[
+    int | None, typer.Option(help="Days until the new token expires; defaults to the server's.")
+]
+
+
+@actors_app.command("issue-token")
+def actors_issue_token(actor_id: str, expires_in_days: ExpiresOpt = None) -> None:
+    """Issue another API token for an actor and print it (admin)."""
+    typer.echo(_api(lambda c: c.issue_token(actor_id, expires_in_days=expires_in_days))["token"])
+
+
 @token_app.command("rotate")
-def token_rotate() -> None:
+def token_rotate(expires_in_days: ExpiresOpt = None) -> None:
     """Revoke all your tokens and print a new one that only you have seen."""
-    typer.echo(_api(lambda c: c.rotate_token()))
+    typer.echo(_api(lambda c: c.rotate_token(expires_in_days=expires_in_days)))
+
+
+@token_app.command("list")
+def token_list(as_json: JsonOpt = False) -> None:
+    """List your API tokens with expiry and last use."""
+    _print_tokens(_api(lambda c: c.tokens()), as_json)
+
+
+def _print_tokens(tokens: list[dict[str, Any]], as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(tokens, indent=2))
+        return
+    for t in tokens:
+        state = "revoked" if t["revoked"] else f"expires {t['expires_at'] or 'never'}"
+        last_used = t["last_used_at"] or "never"
+        typer.echo(f"{t['id']} created {t['created_at']} {state} last used {last_used}")
 
 
 def main() -> None:

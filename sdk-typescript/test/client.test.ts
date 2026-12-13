@@ -139,10 +139,24 @@ describe("Client", () => {
   });
 
   it("returns the new token values", async () => {
-    const { fetch } = fake({ body: { token: "new" } }, { body: { revoked: 2 } });
+    const { seen, fetch } = fake(
+      { body: { token: "new", expires_at: null } },
+      { body: { revoked: 2 } },
+      { body: { token: "other", expires_at: null } },
+      { body: [] },
+      { body: [] },
+    );
     const wk = new Client({ url: "http://wk", token: "t", fetch });
     assert.equal(await wk.rotateToken(), "new");
     assert.equal(await wk.revokeTokens("a1"), 2);
+    assert.equal(await wk.issueToken("a1", { expiresInDays: 7 }), "other");
+    assert.deepEqual(await wk.tokens("a1"), []);
+    assert.deepEqual(await wk.tokens(), []);
+    assert.deepEqual(seen[2]?.body, { expires_in_days: 7 });
+    assert.deepEqual(
+      seen.slice(3).map((s) => `${s.method} ${s.url}`),
+      ["GET http://wk/v1/actors/a1/tokens", "GET http://wk/v1/actors/me/tokens"],
+    );
   });
 });
 

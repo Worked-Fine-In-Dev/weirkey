@@ -3,16 +3,33 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.api.deps import ActorDep, AdminDep, SessionDep, TokenDep
-from weirkey_server.auth import is_disabled, issue_token, record_control, revoke_tokens
+from weirkey_server.api.deps import (
+    ActorDep,
+    AdminCallerDep,
+    AdminDep,
+    SessionDep,
+    SettingsDep,
+    TokenDep,
+)
+from weirkey_server.auth import (
+    is_disabled,
+    issue_token,
+    lock_sign_in,
+    record_control,
+    revoke_sign_in_tokens,
+    revoke_tokens,
+    token_expiry,
+)
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
-from weirkey_server.models import Actor, ActorKind
+from weirkey_server.models import Actor, ActorKind, ApiToken
 from weirkey_server.schemas import (
     ActorCreate,
     ActorOut,
     ActorUpdate,
     ActorWithToken,
     RevokedOut,
+    TokenCreate,
+    TokenInfo,
     TokenOut,
 )
 
@@ -20,7 +37,12 @@ router = APIRouter(prefix="/v1/actors", tags=["actors"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=ActorWithToken)
-def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> ActorWithToken:
+def create_actor(
+    body: ActorCreate, caller: AdminCallerDep, session: SessionDep, settings: SettingsDep
+) -> ActorWithToken:
+    admin = caller.actor
+    lock_sign_in(session, caller.sign_in)
+    expires_at = token_expiry(settings, body.token_expires_in_days)
     _check_external_id_free(session, body.external_id)
     if body.owner_id is not None:
         owner = session.get(Actor, body.owner_id)
@@ -29,7 +51,7 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         if owner.disabled and body.kind is ActorKind.AGENT:
             raise InvalidInputError("owner is disabled")
     actor = Actor(
-        **body.model_dump(),
+        **body.model_dump(exclude={"token_expires_in_days"}),
         created_by_id=admin.id,
         external_id_set_by_id=admin.id if body.external_id else None,
     )
@@ -38,7 +60,9 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
     record_control(session, actor, admin, "created")
     if actor.external_id:
         record_control(session, actor, admin, "external_id", actor.external_id)
-    token = issue_token(session, actor, issued_by=admin)
+    token, row = issue_token(
+        session, actor, issued_by=admin, expires_at=expires_at, via_external_id=caller.sign_in
+    )
     evidence.record(
         session,
         "actor.created",
@@ -46,7 +70,9 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         payload={"actor": ActorOut.model_validate(actor).model_dump(mode="json")},
     )
     session.commit()
-    return ActorWithToken(**ActorOut.model_validate(actor).model_dump(), token=token)
+    return ActorWithToken(
+        **ActorOut.model_validate(actor).model_dump(), token=token, token_expires_at=row.expires_at
+    )
 
 
 @router.get("", response_model=list[ActorOut])
@@ -59,25 +85,50 @@ def me(actor: ActorDep) -> Actor:
     return actor
 
 
+@router.get("/me/tokens", response_model=list[TokenInfo])
+def my_tokens(actor: ActorDep, session: SessionDep) -> list[ApiToken]:
+    return _tokens(session, actor)
+
+
 @router.post("/me/tokens", status_code=status.HTTP_201_CREATED, response_model=TokenOut)
-def rotate_my_token(actor: ActorDep, current: TokenDep, session: SessionDep) -> TokenOut:
+def rotate_my_token(
+    actor: ActorDep,
+    current: TokenDep,
+    session: SessionDep,
+    settings: SettingsDep,
+    body: TokenCreate | None = None,
+) -> TokenOut:
     """Replace every token you hold with a new one.
 
-    The new token keeps the issuer of the one used to rotate: whoever minted your token could
-    have rotated it too, so rotating never makes it count as independently yours.
+    The new token keeps the issuer and sign-in of the one used to rotate: whoever minted your
+    token could have rotated it too, so rotating never makes it count as independently yours.
     """
+    expires_at = token_expiry(settings, body.expires_in_days if body else None)
+    lock_sign_in(session, current.issued_via_external_id)
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
-    token = issue_token(session, actor, issued_by=issuer or actor)
-    evidence.record(session, "token.rotated", actor_id=actor.id, payload={"for_actor": actor.id})
+    token, row = issue_token(
+        session,
+        actor,
+        issued_by=issuer or actor,
+        expires_at=expires_at,
+        via_external_id=current.issued_via_external_id,
+    )
+    evidence.record(
+        session,
+        "token.rotated",
+        actor_id=actor.id,
+        payload={"for_actor": actor.id, "expires_at": expires_at.isoformat()},
+    )
     session.commit()
-    return TokenOut(token=token)
+    return TokenOut(token=token, expires_at=row.expires_at)
 
 
 @router.patch("/{actor_id}", response_model=ActorOut)
 def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: SessionDep) -> Actor:
     # Locked so a concurrent relink can't pair one admin's external_id with another's attribution.
     actor = _get(session, actor_id, for_update=True)
+    previous_sign_in = actor.external_id
     changes = body.model_dump(exclude_unset=True)
     if "external_id" in changes and changes["external_id"] != actor.external_id:
         _check_external_id_free(session, changes["external_id"])
@@ -93,6 +144,8 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
     for field, value in changes.items():
         setattr(actor, field, value)
     payload: dict[str, object] = {"actor": actor.id, "changes": changes}
+    if previous_sign_in is not None and actor.external_id != previous_sign_in:
+        payload["sign_in_tokens_revoked"] = revoke_sign_in_tokens(session, previous_sign_in)
     if actor.disabled:
         revoke_tokens(session, actor)
         # Its agents act on its behalf, so they lose their tokens with it.
@@ -107,17 +160,38 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
     return actor
 
 
+@router.get("/{actor_id}/tokens", response_model=list[TokenInfo])
+def list_tokens(actor_id: str, _: AdminDep, session: SessionDep) -> list[ApiToken]:
+    return _tokens(session, _get(session, actor_id))
+
+
 @router.post("/{actor_id}/tokens", status_code=status.HTTP_201_CREATED, response_model=TokenOut)
-def create_token(actor_id: str, admin: AdminDep, session: SessionDep) -> TokenOut:
+def create_token(
+    actor_id: str,
+    caller: AdminCallerDep,
+    session: SessionDep,
+    settings: SettingsDep,
+    body: TokenCreate | None = None,
+) -> TokenOut:
+    admin = caller.actor
+    lock_sign_in(session, caller.sign_in)
+    expires_at = token_expiry(settings, body.expires_in_days if body else None)
     actor = _get(session, actor_id)
     if actor.disabled:
         raise InvalidInputError("actor is disabled")
     if is_disabled(session, actor):
         raise InvalidInputError("the actor's owner is disabled")
-    token = issue_token(session, actor, issued_by=admin)
-    evidence.record(session, "token.issued", actor_id=admin.id, payload={"for_actor": actor.id})
+    token, row = issue_token(
+        session, actor, issued_by=admin, expires_at=expires_at, via_external_id=caller.sign_in
+    )
+    evidence.record(
+        session,
+        "token.issued",
+        actor_id=admin.id,
+        payload={"for_actor": actor.id, "expires_at": expires_at.isoformat()},
+    )
     session.commit()
-    return TokenOut(token=token)
+    return TokenOut(token=token, expires_at=row.expires_at)
 
 
 @router.delete("/{actor_id}/tokens", response_model=RevokedOut)
@@ -131,6 +205,14 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
     )
     session.commit()
     return RevokedOut(revoked=count)
+
+
+def _tokens(session: Session, actor: Actor) -> list[ApiToken]:
+    return list(
+        session.scalars(
+            select(ApiToken).where(ApiToken.actor_id == actor.id).order_by(ApiToken.created_at)
+        )
+    )
 
 
 def _get(session: Session, actor_id: str, for_update: bool = False) -> Actor:

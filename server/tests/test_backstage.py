@@ -209,3 +209,44 @@ def test_a_backstage_link_with_an_unknown_linker_fails_closed(
     link(client, lee, "user:default/lee", by=other.json()["token"])
     r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
     assert r.status_code == 200, r.text
+
+
+def _sign_in_admin(client: TestClient, ref: str) -> tuple[dict[str, Any], dict[str, str]]:
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    assert ops.status_code == 201, ops.text
+    link(client, ops.json(), ref)
+    return ops.json(), auth(user_token(ref))
+
+
+def test_relinking_revokes_tokens_minted_through_the_old_sign_in(
+    client: TestClient,
+    make_actor,  # type: ignore[no-untyped-def]
+) -> None:
+    ops, sso = _sign_in_admin(client, "user:default/ops")
+    dev = make_actor("dev")
+    own = client.post(f"/v1/actors/{ops['id']}/tokens", headers=sso).json()["token"]
+    derived = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(own)).json()["token"]
+    unrelated = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(ops["token"])).json()
+    listed = client.get(f"/v1/actors/{dev['id']}/tokens").json()
+    assert [t["issued_via_external_id"] for t in listed] == [
+        None,
+        "backstage:user:default/ops",
+        None,
+    ]
+
+    link(client, ops, "user:default/ops2")
+    for token in (own, derived):
+        assert client.get("/v1/actors/me", headers=auth(token)).status_code == 401
+    for token in (unrelated["token"], ops["token"], dev["token"]):
+        assert client.get("/v1/actors/me", headers=auth(token)).status_code == 200
+    events = [e for e in client.get("/v1/evidence").json() if e["event_type"] == "actor.updated"]
+    assert events[-1]["payload"]["sign_in_tokens_revoked"] == 2
+
+
+def test_unlinking_revokes_tokens_minted_through_the_sign_in(client: TestClient) -> None:
+    ops, sso = _sign_in_admin(client, "user:default/ops")
+    own = client.post(f"/v1/actors/{ops['id']}/tokens", headers=sso).json()["token"]
+    rotated = client.post("/v1/actors/me/tokens", headers=auth(own)).json()["token"]
+    r = client.patch(f"/v1/actors/{ops['id']}", json={"external_id": None})
+    assert r.status_code == 200, r.text
+    assert client.get("/v1/actors/me", headers=auth(rotated)).status_code == 401

@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_SECRET_LENGTH = 32
@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     evidence_key: SecretStr | None = None
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
+    default_token_ttl_days: int = Field(default=90, ge=1)
+    max_token_ttl_days: int = Field(default=365, ge=1)
     opa_url: str | None = None
     opa_decision_path: str = "weirkey/decision"
     opa_timeout_seconds: float = 5.0
@@ -82,6 +84,12 @@ class Settings(BaseSettings):
                 "generate one with: openssl rand -hex 32"
             )
         return value
+
+    @model_validator(mode="after")
+    def _token_ttls(self) -> "Settings":
+        if self.default_token_ttl_days > self.max_token_ttl_days:
+            raise ValueError("default_token_ttl_days cannot exceed max_token_ttl_days")
+        return self
 
 
 @lru_cache

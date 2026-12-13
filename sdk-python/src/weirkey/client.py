@@ -320,9 +320,30 @@ class Client:
         result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{_seg(actor_id)}/tokens")
         return int(result["revoked"])
 
-    def rotate_token(self) -> str:
+    def issue_token(self, actor_id: str, *, expires_in_days: int | None = None) -> dict[str, Any]:
+        """Issue another API token for an actor (admin): `token` and `expires_at`.
+
+        Without `expires_in_days` it lasts the server's default lifetime.
+        """
+        body = {"expires_in_days": expires_in_days}
+        result: dict[str, Any] = self._call(
+            "POST", f"/v1/actors/{_seg(actor_id)}/tokens", json=body
+        )
+        return result
+
+    def tokens(self, actor_id: str | None = None) -> list[dict[str, Any]]:
+        """Metadata of an actor's API tokens (admin), or of yours without `actor_id`.
+
+        Shows when each expires and was last used; never the token itself.
+        """
+        path = f"/v1/actors/{_seg(actor_id)}/tokens" if actor_id else "/v1/actors/me/tokens"
+        result: list[dict[str, Any]] = self._call("GET", path)
+        return result
+
+    def rotate_token(self, *, expires_in_days: int | None = None) -> str:
         """Revoke all your tokens and return a new one only you have seen."""
-        result: dict[str, Any] = self._call("POST", "/v1/actors/me/tokens")
+        body = {"expires_in_days": expires_in_days}
+        result: dict[str, Any] = self._call("POST", "/v1/actors/me/tokens", json=body)
         return str(result["token"])
 
     def systems(self) -> list[dict[str, Any]]:

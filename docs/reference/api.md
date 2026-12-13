@@ -6,9 +6,12 @@
 | `POST /v1/actors`                     | admin          | Create a human or agent; returns token |
 | `GET /v1/actors`, `GET /v1/actors/me` | admin / any    | List actors / who am I               |
 | `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its and its agents' tokens) |
-| `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
+| `PATCH /v1/actors/{id}` relink/unlink | admin          | Also revokes tokens minted through the old sign-in |
+| `GET /v1/actors/{id}/tokens`          | admin          | List an actor's tokens: expiry, last use |
+| `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token (`expires_in_days` optional) |
 | `DELETE /v1/actors/{id}/tokens`       | admin          | Revoke all of an actor's tokens      |
-| `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak) |
+| `GET /v1/actors/me/tokens`            | any            | List your tokens: expiry, last use   |
+| `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak or before expiry) |
 | `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
