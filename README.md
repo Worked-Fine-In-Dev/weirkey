@@ -125,6 +125,34 @@ It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 
 There is no approve tool. Give the agent an agent token, which the API never lets approve.
 
+## Azure ML pipelines
+
+A pipeline step can ask Weirkey for access (say, a bigger GPU pool) and wait for the decision.
+`examples/azureml/request_access.yml` is a command component that runs
+`python -m weirkey.pipeline_step`: it fails unless the request is approved (or done, with
+`execute: true`), cancels a request still undecided after `timeout`, and writes the request's id,
+status, scope and policy result to its `approval` output. Give that output to the next step as
+an input so it runs only after approval; see `examples/azureml/pipeline.yml`.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Key Vault secret URL and grant the compute's managed
+  identity Key Vault Secrets User on it. The token never appears in the pipeline.
+- **Timeout:** set the step's `limits.timeout` above the Weirkey `timeout`, so Weirkey cancels
+  the request before Azure ML stops the step.
+- **Inputs** are pasted into the command inside single quotes, so they can't contain `'`.
+
+## SageMaker pipelines
+
+From Python, `weirkey.pipeline_step.request_access(...)` does the same as the Azure ML step and
+raises `AccessNotGranted` unless the request is approved (or done, with `execute=True`). In a
+SageMaker `@step`, that fails the step, so steps that take its result never run.
+`examples/sagemaker/pipeline.py` asks for more GPUs, then trains.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Secrets Manager ARN, install `weirkey[aws]`, and
+  grant the step's execution role `secretsmanager:GetSecretValue` on it.
+- **Python:** SageMaker's default images stop at Python 3.10, so set `image_uri` to an image
+  with Python 3.12, the same version you build the pipeline with.
+- **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
+
 ## LangChain tools
 
 `pip install 'weirkey[langchain]'` gives LangChain and LangGraph agents the same tools as the
