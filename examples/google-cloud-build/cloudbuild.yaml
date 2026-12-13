@@ -1,0 +1,41 @@
+# cloudbuild.yaml: the config of the manual trigger Weirkey runs for an approved Terraform request.
+# Weirkey passes the _WEIRKEY_RUN_ID and _WEIRKEY_WORKSPACE substitutions for its builds only.
+# The timeout must cover a slow apply; Weirkey cancels a build only before its apply starts.
+steps:
+  - name: python:3.13-slim-bookworm
+    secretEnv: [WEIRKEY_RUNNER_TOKEN]
+    script: |
+      #!/usr/bin/env bash
+      set -eu
+      if ! printf '%s' "${_WEIRKEY_RUN_ID:-}" | grep -Eqx '[0-9a-f-]{36}' ||
+         ! printf '%s' "${_WEIRKEY_WORKSPACE:-}" | grep -Eqx '\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+         printf '%s' "$_WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
+        echo "invalid _WEIRKEY_RUN_ID or _WEIRKEY_WORKSPACE"; exit 1
+      fi
+      export WEIRKEY_RUN_ID="$_WEIRKEY_RUN_ID" WEIRKEY_WORKSPACE="$_WEIRKEY_WORKSPACE"
+      export GIT_COMMIT="$COMMIT_SHA"
+      export WEIRKEY_PIPELINE_URL="https://console.cloud.google.com/cloud-build/builds;region=$LOCATION/$BUILD_ID?project=$PROJECT_ID"
+      # Or use an image with your own Terraform.
+      apt-get update -qq && apt-get install -qq -y --no-install-recommends ca-certificates gnupg wget
+      wget -qO- https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
+      echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com bookworm main" \
+        > /etc/apt/sources.list.d/hashicorp.list
+      apt-get update -qq && apt-get install -qq -y terraform
+      # This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed wheels in the
+      # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+      python3 -m venv --clear /tmp/weirkey
+      /tmp/weirkey/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt
+      cd "$WEIRKEY_WORKSPACE"
+      terraform init -input=false
+      # Set on the command, not as a substitution: a run can't send the token elsewhere.
+      WEIRKEY_API_URL=https://weirkey.example.com /tmp/weirkey/bin/weirkey terraform run
+availableSecrets:
+  secretManager:
+    - versionName: projects/$PROJECT_ID/secrets/weirkey-runner-token/versions/latest
+      env: WEIRKEY_RUNNER_TOKEN
+options:
+  # Substitutions reach the script as environment variables.
+  automapSubstitutions: true
+  substitutionOption: ALLOW_LOOSE
+  logging: CLOUD_LOGGING_ONLY
+timeout: 21600s

@@ -150,3 +150,13 @@ def test_explicit_token_wins_over_the_secret(
     with Client("http://weirkey.test") as wk:
         assert bearer(wk) == "Bearer plain"
     assert calls == []
+
+
+def test_cli_uses_the_token_secret(calls: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from weirkey import cli
+
+    monkeypatch.delenv("WEIRKEY_TOKEN", raising=False)
+    monkeypatch.setenv("WEIRKEY_TOKEN_SECRET", AWS)
+    monkeypatch.setenv("WEIRKEY_API_URL", "http://weirkey.test")
+    with cli.make_client() as wk:
+        assert bearer(wk) == "Bearer aws-token"

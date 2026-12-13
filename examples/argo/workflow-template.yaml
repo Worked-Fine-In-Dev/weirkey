@@ -1,0 +1,80 @@
+# The WorkflowTemplate Weirkey creates Workflows from. Apply it to a namespace only Weirkey runs
+# workflows in, with a Secret `weirkey-runner` whose `token` key is WEIRKEY_RUNNER_TOKEN.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: weirkey
+spec:
+  # The only service account with the cloud identity; Weirkey doesn't choose it.
+  serviceAccountName: terraform
+  entrypoint: weirkey
+  arguments:
+    parameters:
+      - name: revision
+      - name: weirkey-run-id
+      - name: weirkey-workspace
+  templates:
+    - name: weirkey
+      script:
+        # An image with git, Terraform and Python 3.12 or newer; pin it by digest.
+        image: REPLACE_WITH_IMAGE
+        command: [sh]
+        # Parameters reach the script only as variables, so a value can't change the script.
+        env:
+          - name: REVISION
+            value: "{{workflow.parameters.revision}}"
+          - name: WEIRKEY_RUN_ID
+            value: "{{workflow.parameters.weirkey-run-id}}"
+          - name: WEIRKEY_WORKSPACE
+            value: "{{workflow.parameters.weirkey-workspace}}"
+          - name: WEIRKEY_RUNNER_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: weirkey-runner
+                key: token
+        source: |
+          set -eu
+          if ! printf '%s' "$WEIRKEY_RUN_ID" | grep -Eqx '[0-9a-f-]{36}' ||
+             ! printf '%s' "$WEIRKEY_WORKSPACE" | grep -Eqx '\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+             printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
+            echo "invalid WEIRKEY_RUN_ID or WEIRKEY_WORKSPACE"; exit 1
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          # Replace with your Terraform repository; Weirkey checks the plan, not the clone.
+          git clone -q --depth 1 --branch "$REVISION" -- https://github.com/acme/infra.git "$tmp/src"
+          # Read by `weirkey terraform run` as evidence of what ran.
+          export BRANCH_NAME="$REVISION"
+          export GIT_COMMIT="$(git -C "$tmp/src" rev-parse HEAD)"
+          export PLANFILE="$tmp/weirkey.tfplan"
+          # This step gets WEIRKEY_RUNNER_TOKEN: install only the hashed wheels in the
+          # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+          python3 -m venv "$tmp/venv"
+          "$tmp/venv/bin/pip" install -q --require-hashes --only-binary :all: --no-deps \
+            -r "$tmp/src/weirkey-requirements.txt"
+          cd "$tmp/src/$WEIRKEY_WORKSPACE"
+          terraform init -input=false
+          WEIRKEY_API_URL=https://weirkey.example.com "$tmp/venv/bin/weirkey" terraform run
+---
+# Argo's executor saves each step's result as a WorkflowTaskResult, so the template's service
+# account needs this besides its cloud identity, or a finished run is reported as failed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: weirkey-executor
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: weirkey-executor
+subjects:
+  - kind: ServiceAccount
+    name: terraform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: weirkey-executor
