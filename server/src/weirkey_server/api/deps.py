@@ -1,15 +1,18 @@
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from weirkey_server.auth import token_for
+from weirkey_server.auth import TOKEN_PREFIX, token_for
+from weirkey_server.backstage import BackstageAuth
 from weirkey_server.config import Settings
 from weirkey_server.execution import Executor
 from weirkey_server.intake import Proposer
 from weirkey_server.models import Actor, ApiToken
+from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import PolicyEngine
 from weirkey_server.slack import Notifier, SlackClient
 
@@ -77,8 +80,53 @@ def current_token(
 TokenDep = Annotated[ApiToken, Depends(current_token)]
 
 
-def current_actor(token: TokenDep) -> Actor:
-    return token.actor
+@dataclass(frozen=True)
+class Caller:
+    actor: Actor
+    token: ApiToken | None  # None when signed in with a Backstage or OIDC token
+
+
+def current_caller(
+    request: Request,
+    session: SessionDep,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Caller:
+    if creds:
+        cred = creds.credentials
+        backstage: BackstageAuth | None = request.app.state.backstage
+        oidc: OidcAuth | None = request.app.state.oidc
+        # Verified before the first query: on SQLite that query takes the write lock, which
+        # would otherwise be held while signing keys are fetched.
+        ref = sub = None
+        if not cred.startswith(TOKEN_PREFIX):
+            if backstage is not None:
+                ref = backstage.user_ref(cred)
+            if ref is None and oidc is not None:
+                sub = oidc.subject(cred)
+        if backstage is not None and ref is not None:
+            actor = backstage.actor_for(session, ref)
+            if actor is not None:
+                return Caller(actor, None)
+        elif oidc is not None and sub is not None:
+            actor = oidc.actor_for(session, sub)
+            if actor is not None:
+                return Caller(actor, None)
+        else:
+            token = token_for(session, cred)
+            if token is not None:
+                return Caller(token.actor, token)
+    raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "missing or invalid token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+CallerDep = Annotated[Caller, Depends(current_caller)]
+
+
+def current_actor(caller: CallerDep) -> Actor:
+    return caller.actor
 
 
 ActorDep = Annotated[Actor, Depends(current_actor)]
