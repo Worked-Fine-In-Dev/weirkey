@@ -1,0 +1,63 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+type: command
+name: weirkey_request_access
+display_name: Ask Weirkey for access
+description: >-
+  Asks Weirkey for access and waits for policy and a human to decide. Fails unless the request
+  is approved (or done, with execute). Needs WEIRKEY_API_URL and WEIRKEY_TOKEN_SECRET.
+version: "1"
+is_deterministic: false
+inputs:
+  request:
+    type: string
+    description: What the pipeline needs, in plain words. No single quotes.
+  system:
+    type: string
+    optional: true
+  action:
+    type: string
+    optional: true
+  resources:
+    type: string
+    optional: true
+    description: Comma-separated, e.g. deployment/gpu-pool
+  params:
+    type: string
+    optional: true
+    description: Comma-separated key=value, e.g. replicas=8
+  justification:
+    type: string
+    optional: true
+  timeout:
+    type: integer
+    default: 3600
+    description: Seconds to wait for a decision before cancelling the request.
+  execute:
+    type: boolean
+    default: false
+    description: Have Weirkey make the approved change too.
+outputs:
+  approval:
+    type: uri_folder
+    description: request.json with the request's id, status, system, scope and policy result.
+environment:
+  image: mcr.microsoft.com/azureml/openmpi5.0-ubuntu24.04
+  conda_file:
+    name: weirkey
+    channels: [conda-forge]
+    dependencies:
+      - python=3.12
+      - pip
+      - pip:
+          - weirkey[azure]
+command: >-
+  python -m weirkey.pipeline_step
+  --request '${{inputs.request}}'
+  $[[--system '${{inputs.system}}']]
+  $[[--action '${{inputs.action}}']]
+  $[[--resources '${{inputs.resources}}']]
+  $[[--params '${{inputs.params}}']]
+  $[[--justification '${{inputs.justification}}']]
+  --timeout ${{inputs.timeout}}
+  --execute ${{inputs.execute}}
+  --output ${{outputs.approval}}
