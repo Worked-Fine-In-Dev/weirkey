@@ -6,8 +6,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
-from weirkey_server.auth import issue_token, token_expiry
+from weirkey_server.auth import issue_token, token_expiry, token_for
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, InvalidInputError
 from weirkey_server.models import Actor, ApiToken, utcnow
@@ -112,3 +113,27 @@ def test_tokens_are_not_minted_from_a_sign_in_that_was_relinked(
     assert dev is not None
     with pytest.raises(ConflictError):
         issue_token(session, dev, dev, expires_at=None, via_external_id="backstage:user:gone")
+
+
+def test_last_use_is_not_rewritten_when_another_request_just_wrote_it(
+    client: TestClient,
+    make_actor: Any,
+    session: Session,
+) -> None:
+    dev = session.get(Actor, make_actor("dev")["id"])
+    assert dev is not None
+    token, row = issue_token(session, dev, dev, expires_at=None)
+    session.commit()
+    assert row.last_used_at is None
+    written_by_other_request = utcnow() - timedelta(seconds=1)
+    with session.get_bind().connect() as other_request:
+        other_request.execute(
+            update(ApiToken)
+            .where(ApiToken.id == row.id)
+            .values(last_used_at=written_by_other_request)
+        )
+        other_request.commit()
+    set_committed_value(row, "last_used_at", None)  # this request read it before the write
+
+    assert token_for(session, token) is row
+    assert row.last_used_at == written_by_other_request
