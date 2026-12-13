@@ -36,15 +36,24 @@ __all__ = ["BASE_IMAGE", "request_access"]
 
 BASE_IMAGE = "python:3.12-slim"
 
-_component = dsl.component(
-    base_image=BASE_IMAGE, packages_to_install=[f"weirkey=={version('weirkey')}"]
-)(_request_access)
+
+def _component_with(extras: str) -> Any:
+    return dsl.component(
+        base_image=BASE_IMAGE, packages_to_install=[f"weirkey{extras}=={version('weirkey')}"]
+    )(_request_access)
+
+
+def _uncached(component: Any, *args: Any, **kwargs: Any) -> Any:
+    # A cached step would reuse an earlier run's request instead of asking again.
+    task = component(*args, **kwargs)
+    if task.state != TaskState.FINAL:  # KFP's local runner has already run it
+        task.set_caching_options(False)
+    return task
+
+
+_component = _component_with("")
 
 
 @functools.wraps(_request_access)
 def request_access(*args: Any, **kwargs: Any) -> Any:
-    # A cached step would reuse an earlier run's request instead of asking again.
-    task = _component(*args, **kwargs)
-    if task.state != TaskState.FINAL:  # KFP's local runner has already run it
-        task.set_caching_options(False)
-    return task
+    return _uncached(_component, *args, **kwargs)

@@ -95,8 +95,8 @@ jobs:
           kfp=(uv run --isolated --no-project --python 3.12 --with "$PWD/sdk-python"
             --with kfp==2.18.3 --with kfp-kubernetes==2.18.3 --with pytest)
           "${kfp[@]}" pytest -q -p no:cacheprovider sdk-python/tests/test_kubeflow.py
-          cd examples/kubeflow && "${kfp[@]}" python training_pipeline.py
-          test -s training_pipeline.yaml
+          (cd examples/kubeflow && "${kfp[@]}" python training_pipeline.py && test -s training_pipeline.yaml)
+          (cd examples/vertex && "${kfp[@]}" python training_pipeline.py && test -s training_pipeline.yaml)
 
   policy:
     runs-on: ubuntu-latest
