@@ -3,7 +3,7 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp,langchain,openai-agents,databricks]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain,openai-agents,agent-framework,google-adk,llama-index,azure-ai-foundry,databricks]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
@@ -49,6 +49,11 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 exclude = ["server/migrations/"]
+
+[[tool.mypy.overrides]]
+# CrewAI pins mcp<2, which the MCP server can't use, so it isn't in the dev environment.
+module = ["crewai", "crewai.*"]
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # Optional extras for WEIRKEY_TOKEN_SECRET; not installed in the dev environment.
