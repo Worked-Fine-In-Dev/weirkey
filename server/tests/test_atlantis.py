@@ -690,3 +690,19 @@ def test_the_step_is_undumpable_on_linux() -> None:
     run = [sys.executable, "-c", code]
     out = subprocess.run(run, check=True, capture_output=True, text=True).stdout  # noqa: S603
     assert out.split() == ["1", "0"]
+
+
+def test_an_apply_started_before_run_keys_can_still_report(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a")
+    token = "t" * 43
+    with app.state.session_factory() as s:
+        run = s.get(pipeline.TerraformRun, rid)
+        run.state, run.commit = "applying", "abc123"
+        run.apply_token_hash = pipeline._token_hash(token)
+        s.commit()
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    url = f"/v1/terraform/runs/{rid}/result"
+    body = {"commit": "abc123", "ok": True, "apply_token": "guess"}
+    assert step.post(url, json=body).status_code == 409
+    r = step.post(url, json={**body, "apply_token": token})
+    assert r.json()["state"] == "applied", r.text

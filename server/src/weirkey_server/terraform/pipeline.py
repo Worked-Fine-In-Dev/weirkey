@@ -325,7 +325,10 @@ def finish(
     apply_token: str | None = None,
 ) -> TerraformRun:
     """The step's outcome: an apply that finished, or a plan or apply that failed."""
-    run = _step_run(session, run_id, kinds, run_key)
+    run = _find(session, run_id)
+    # An apply started before run keys existed has none; its apply token alone proves the step.
+    if run is None or run.key_hash is not None or run.state != "applying":
+        run = _step_run(session, run_id, kinds, run_key)
     if run.state != "dispatched":
         _same_commit(run, commit)
     # Only the step that started an apply can say how it ended.
