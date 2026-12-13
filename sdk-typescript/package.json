@@ -1,0 +1,46 @@
+{
+  "name": "weirkey",
+  "version": "0.2.0",
+  "description": "TypeScript client for Weirkey: ask for infrastructure access in plain language; policy-checked, human-approved, short-lived.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Worked-Fine-In-Dev/weirkey.git",
+    "directory": "sdk-typescript"
+  },
+  "homepage": "https://github.com/Worked-Fine-In-Dev/weirkey/tree/main/sdk-typescript#readme",
+  "keywords": [
+    "weirkey",
+    "ai-agent",
+    "access-request",
+    "approval",
+    "policy-as-code",
+    "just-in-time-access"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "generate": "openapi-typescript ../server/openapi.json -o src/schema.ts",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}
