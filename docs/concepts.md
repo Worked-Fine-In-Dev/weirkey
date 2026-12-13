@@ -33,5 +33,8 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
   the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
 - **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,
-  covers the previous event's hash; `GET /v1/evidence/verify` re-walks the chain. Keep the key
-  outside the database: anyone holding both can rewrite the log undetected.
+  covers the previous event's hash, and the chain head (last `seq` and hash) carries its own
+  HMAC, so deleting the newest events is detected too; `GET /v1/evidence/verify` re-walks the
+  chain. Keep the key outside the database: anyone holding both can rewrite the log undetected.
+  A database writer who saved an earlier head row can still restore it to cut off the events
+  after it; to catch that, copy the head's `seq` and hash to storage they can't write.

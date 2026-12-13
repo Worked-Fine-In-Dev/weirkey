@@ -29,3 +29,35 @@ def test_main_migrates_then_serves(monkeypatch: pytest.MonkeyPatch) -> None:
     calls.clear()
     cli.main(["--no-migrate"])
     assert calls == [("weirkey_server.main:app", {"host": "127.0.0.1", "port": 8000})]
+
+
+def test_upgrade_authenticates_an_existing_evidence_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    from weirkey_server import evidence
+
+    key, digest = "e" * 32, "a" * 64
+    url = f"sqlite:///{tmp_path / 'serve.db'}"
+    monkeypatch.setenv("WEIRKEY_DATABASE_URL", url)
+    monkeypatch.setenv("WEIRKEY_EVIDENCE_KEY", key)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(cli.migrations_dir()))
+    get_settings.cache_clear()
+    engine = create_engine(url)
+    try:
+        command.upgrade(cfg, "5b9d2e7a4c18")
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO evidence_chain_head (id, seq, hash) VALUES (1, 7, :hash)"),
+                {"hash": digest},
+            )
+        command.upgrade(cfg, "head")
+    finally:
+        get_settings.cache_clear()
+    with engine.connect() as conn:
+        mac = conn.execute(text("SELECT mac FROM evidence_chain_head")).scalar_one()
+    assert mac == evidence.head_mac(key.encode(), 7, digest)

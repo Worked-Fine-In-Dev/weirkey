@@ -176,13 +176,17 @@ class EvidenceEvent(Base):
 
 
 class EvidenceChainHead(Base):
-    """Single-row table locked on append so concurrent writers serialize."""
+    """Single-row table locked on append so concurrent writers serialize.
+
+    `mac` authenticates `seq` and `hash` with the evidence key, so the tail can't be cut off.
+    """
 
     __tablename__ = "evidence_chain_head"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     seq: Mapped[int] = mapped_column(Integer)
     hash: Mapped[str] = mapped_column(String(64))
+    mac: Mapped[str | None] = mapped_column(String(64))
 
 
 class TerraformRun(Base):

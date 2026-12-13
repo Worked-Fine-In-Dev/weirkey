@@ -49,6 +49,11 @@ def compute_hash(
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
+def head_mac(key: bytes, seq: int, digest: str) -> str:
+    body = f"weirkey-evidence-head:v1:{seq}:{digest}"
+    return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
+
+
 def _key(session: Session) -> bytes | None:
     key: bytes | None = session.info.get("evidence_key")
     return key
@@ -81,6 +86,7 @@ def record(
 
     seq = head.seq + 1
     created_at = utcnow()
+    key = _key(session)
     digest = compute_hash(
         seq=seq,
         prev_hash=head.hash,
@@ -89,7 +95,7 @@ def record(
         actor_id=actor_id,
         payload=payload,
         created_at=created_at,
-        key=_key(session),
+        key=key,
     )
     event = EvidenceEvent(
         seq=seq,
@@ -102,6 +108,7 @@ def record(
         created_at=created_at,
     )
     head.seq, head.hash = seq, digest
+    head.mac = head_mac(key, seq, digest) if key is not None else None
     session.add(event)
     session.flush()
     return event
@@ -154,4 +161,11 @@ def verify_chain(session: Session) -> VerifyResult:
         return VerifyResult(
             False, count, count + 1, "chain head does not match last event", key is not None
         )
+    # Without this, a database writer could delete the newest events and move the head back.
+    if (
+        key is not None
+        and head is not None
+        and not hmac.compare_digest(head.mac or "", head_mac(key, head.seq, head.hash))
+    ):
+        return VerifyResult(False, count, count + 1, "chain head MAC does not match", True)
     return VerifyResult(True, count, keyed=key is not None)
