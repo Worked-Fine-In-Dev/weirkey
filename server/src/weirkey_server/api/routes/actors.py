@@ -14,6 +14,7 @@ from weirkey_server.api.deps import (
 from weirkey_server.auth import (
     is_disabled,
     issue_token,
+    lock_sign_in,
     record_control,
     revoke_sign_in_tokens,
     revoke_tokens,
@@ -40,6 +41,7 @@ def create_actor(
     body: ActorCreate, caller: AdminCallerDep, session: SessionDep, settings: SettingsDep
 ) -> ActorWithToken:
     admin = caller.actor
+    lock_sign_in(session, caller.sign_in)
     expires_at = token_expiry(settings, body.token_expires_in_days)
     _check_external_id_free(session, body.external_id)
     if body.owner_id is not None:
@@ -102,6 +104,7 @@ def rotate_my_token(
     token could have rotated it too, so rotating never makes it count as independently yours.
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
+    lock_sign_in(session, current.issued_via_external_id)
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
     token, row = issue_token(
@@ -171,6 +174,7 @@ def create_token(
     body: TokenCreate | None = None,
 ) -> TokenOut:
     admin = caller.actor
+    lock_sign_in(session, caller.sign_in)
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     actor = _get(session, actor_id)
     if actor.disabled:

@@ -36,6 +36,25 @@ def token_expiry(settings: Settings, days: int | None) -> datetime:
     return utcnow() + timedelta(days=days)
 
 
+def lock_sign_in(session: Session, external_id: str | None) -> None:
+    """Lock the actor a sign-in is linked to, refusing if it no longer is.
+
+    A relink locks that actor too, so it either runs first or sees, and revokes, what's minted
+    from the sign-in. Take it before other writes. NO KEY UPDATE leaves foreign-key checks
+    on the actor unblocked.
+    """
+    if external_id is None:
+        return
+    linked = session.scalars(
+        select(Actor)
+        .where(Actor.external_id == external_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if linked is None:
+        raise ConflictError("the sign-in this token would come from is no longer linked")
+
+
 def issue_token(
     session: Session,
     actor: Actor,
@@ -44,16 +63,7 @@ def issue_token(
     expires_at: datetime | None,
     via_external_id: str | None = None,
 ) -> tuple[str, ApiToken]:
-    if via_external_id is not None:
-        # Locked like a relink, so the relink either sees this token and revokes it, or ran first.
-        linked = session.scalars(
-            select(Actor)
-            .where(Actor.external_id == via_external_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).one_or_none()
-        if linked is None:
-            raise ConflictError("the sign-in this token would come from is no longer linked")
+    lock_sign_in(session, via_external_id)
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     row = ApiToken(
         actor_id=actor.id,
