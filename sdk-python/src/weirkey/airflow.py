@@ -23,6 +23,7 @@ reaches XCom; a later task collects one with `WeirkeyHook().credentials(request_
 import asyncio
 import time
 from collections.abc import AsyncIterator, Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -127,6 +128,9 @@ class WeirkeyDecisionTrigger(BaseTrigger):
                         return
                     self.log.warning("Weirkey unreachable, retrying: %s", exc)
                 else:
+                    if expired and _approved_late(req, self.deadline):
+                        yield _event({**event, "status": "timeout"})
+                        return
                     if req["status"] not in WAITING:
                         yield _event({**event, "status": req["status"]})
                         return
@@ -137,6 +141,20 @@ class WeirkeyDecisionTrigger(BaseTrigger):
                 await asyncio.sleep(max(0.0, min(self.poll_interval, left)))
         finally:
             client.close()
+
+    async def on_kill(self) -> None:
+        # Airflow calls this when someone clears or marks the deferred task, not on a move
+        # to another triggerer; the operator's on_kill doesn't run while it is deferred.
+        try:
+            client = await WeirkeyHook(self.weirkey_conn_id).aget_conn()
+            try:
+                req = await asyncio.to_thread(client.get, self.request_id)
+                if req["status"] in WAITING:
+                    await asyncio.to_thread(_cancel, client, self.request_id, self.log)
+            finally:
+                client.close()
+        except Exception as exc:
+            self.log.warning("couldn't cancel Weirkey request %s: %s", self.request_id, exc)
 
 
 class WeirkeyRequestOperator(BaseOperator):
@@ -282,6 +300,12 @@ class WeirkeyRequestOperator(BaseOperator):
 
 def _event(payload: dict[str, Any]) -> TriggerEvent:
     return TriggerEvent(payload)  # type: ignore[no-untyped-call]
+
+
+def _approved_late(req: Request, deadline: float) -> bool:
+    # The request is updated when it is approved, so updated_at is the approval time.
+    approved_at = datetime.fromisoformat(req["updated_at"].replace("Z", "+00:00"))
+    return req["status"] == "approved" and approved_at.timestamp() > deadline
 
 
 def _cancel(client: Client, request_id: str, log: Any) -> None:
