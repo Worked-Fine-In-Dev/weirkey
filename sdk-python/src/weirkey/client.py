@@ -2,7 +2,7 @@
 
 from weirkey import Client
 
-wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN from the environment
+wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN (or WEIRKEY_TOKEN_SECRET) from the environment
 req = wk.request("restart the payments pods in staging", wait=True)
 if req["status"] == "approved":
     kubeconfig = wk.credentials(req["id"])["kubeconfig"]
@@ -94,8 +94,15 @@ class Client:
         if http is None:
             url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
             token = token or os.environ.get("WEIRKEY_TOKEN")
+            if not token and (ref := os.environ.get("WEIRKEY_TOKEN_SECRET")):
+                from weirkey.secrets import read_secret
+
+                token = read_secret(ref).strip()
             if not token:
-                raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token")
+                raise WeirkeyError(
+                    "set WEIRKEY_TOKEN to your Weirkey API token, "
+                    "or WEIRKEY_TOKEN_SECRET to the cloud secret that holds it"
+                )
             http = httpx.Client(base_url=url, auth=_Bearer(token), timeout=timeout)
         self._http = http
 
