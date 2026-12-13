@@ -221,7 +221,10 @@ def _claim(
         body["head_repository"] = f"{head_owner}/{head_name}"
     claimed = _call(http, "/v1/terraform/runs/claim", body)
     if claimed.get("run_key"):
-        fd = os.open(_key_file(planfile), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # A new file, never one the checkout put there (a symlink would send the key elsewhere).
+        _forget_key(planfile)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(_key_file(planfile), flags, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(claimed["run_key"])
     else:
