@@ -138,7 +138,8 @@ jobs:
               echo "$spec is already on npm"
               continue
             fi
-            npm publish "$tarball" --access public --provenance --ignore-scripts
+            # ./ keeps npm from reading npm/<name>.tgz as a GitHub user/repo.
+            npm publish "./$tarball" --access public --provenance --ignore-scripts
           done
 
   image-and-chart:
