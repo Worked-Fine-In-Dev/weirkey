@@ -117,6 +117,8 @@ class WeirkeyDecisionTrigger(BaseTrigger):
             return
         try:
             while True:
+                # Read once more at the deadline, so a timeout means it was still undecided then.
+                expired = time.time() >= self.deadline
                 try:
                     req = await asyncio.to_thread(client.get, self.request_id)
                 except WeirkeyError as exc:
@@ -128,11 +130,11 @@ class WeirkeyDecisionTrigger(BaseTrigger):
                     if req["status"] not in WAITING:
                         yield _event({**event, "status": req["status"]})
                         return
-                left = self.deadline - time.time()
-                if left <= 0:
+                if expired:
                     yield _event({**event, "status": "timeout"})
                     return
-                await asyncio.sleep(min(self.poll_interval, left))
+                left = self.deadline - time.time()
+                await asyncio.sleep(max(0.0, min(self.poll_interval, left)))
         finally:
             client.close()
 
