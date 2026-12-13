@@ -94,6 +94,11 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 # (or npm stage list, then npm stage approve <stage-id>)
 ```
 
+`release-page` publishes the tag's GitHub Release as a prerelease before anything waits for
+approval, so nobody else can publish one for the tag; `github-release` fills in its notes and
+marks it latest at the end. If `release-page` fails because a release already exists for the
+tag, find out who created it before approving anything.
+
 `github-release` waits only for the npm job to stage the packages, not for their approval. If
 the npm job fails after staging one of them, approve that one before re-running the job, since
 npm can't stage a version twice and can't see staged versions.

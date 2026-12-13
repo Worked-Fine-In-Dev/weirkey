@@ -61,8 +61,24 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  build:
+  # Published (not a draft: anyone with write access can list and publish drafts) as a
+  # prerelease before any approval, so only one release can exist for this tag and it is this
+  # workflow's. github-release fills it in at the end.
+  release-page:
     needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag
+          --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)"
+          --notes "Still publishing. This page gets its release notes when every package is out."
+
+  build:
+    needs: [check, release-page]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +98,7 @@ jobs:
   # Packs the npm packages here, outside the `release` environment, so their dependencies and
   # build scripts never run next to a token that can publish.
   npm-pack:
-    needs: check
+    needs: [check, release-page]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -325,6 +341,11 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
-          --notes "Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."
+        run: |
+          author=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)
+          [[ $author == "github-actions[bot]" ]] \
+            || { echo "::error::the $GITHUB_REF_NAME release was created by $author, not this workflow"; exit 1; }
+          generated=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
+          notes="Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --prerelease=false --latest --notes "$notes"$'\n\n'"$generated"
