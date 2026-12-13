@@ -1,7 +1,7 @@
 """actor created_by
 
 Revision ID: 6e1a9d3b7f25
-Revises: c4d8a2e6f1b7
+Revises: c4e81a7d2b95
 Create Date: 2026-12-13 10:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "6e1a9d3b7f25"
-down_revision: str | None = "c4d8a2e6f1b7"
+down_revision: str | None = "c4e81a7d2b95"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
