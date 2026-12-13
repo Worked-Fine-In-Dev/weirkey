@@ -87,7 +87,9 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 # bump the versions above (npm version X.Y.Z --no-git-tag-version in each npm package, uv lock,
 # and regenerate server/openapi.json), merge to main, then:
 git tag vX.Y.Z && git push origin vX.Y.Z
-# then approve the run under Actions → release → Review deployments, and once the npm job has
+# then read the check job's "Changes since the last release" summary on the run page (every
+# workflow change since the last tag), approve the run under Actions → release → Review
+# deployments, and once the npm job has
 # staged both packages, approve them with 2FA under Staged Packages on npmjs.com
 # (or npm stage list, then npm stage approve <stage-id>)
 ```
