@@ -20,18 +20,21 @@ export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8
 `uvx` downloads and runs the server; it keeps its data in `weirkey.db` in that new directory. API docs are at
 <http://localhost:8000/docs>.
 
-## 2. Add a system, two people and an agent
+## 2. Add a system, two people, an agent and an admin
 
 ```bash
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
 DANA=$(uvx weirkey actors add dana --json)
-LEE=$(uvx weirkey actors add lee --approver --json | jq -r .token)
 BOT=$(uvx weirkey actors add dana-bot --kind agent --owner $(jq -r .id <<<"$DANA") --json | jq -r .token)
 DANA=$(jq -r .token <<<"$DANA")
+OPS=$(uvx weirkey actors add ops --admin --json | jq -r .token)
+LEE=$(WEIRKEY_TOKEN=$OPS uvx weirkey actors add lee --approver --json | jq -r .token)
 ```
 
 Dana is a developer, Lee may approve other people's requests, and `dana-bot` is an AI agent that
-acts for Dana. Every agent has a human owner.
+acts for Dana. Every agent has a human owner. Whoever issues a token could use it, so Lee's comes
+from a second admin, `ops`: had the bootstrap token issued both Lee's and the bot's, Lee couldn't
+approve the bot's requests.
 
 ## 3. The agent asks in plain language
 

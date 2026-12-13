@@ -487,8 +487,8 @@ def approve(
     if _overlap(session, request_side, approver_side):
         raise ForbiddenError(
             "segregation of duties: someone who could have made this request also issued your "
-            "token or linked your sign-in, directly or through an admin they set up; ask an "
-            "admin this request doesn't involve, and who didn't set up its credentials, to "
+            "token or linked your sign-in, directly or through an admin they set up; ask another "
+            "admin, one this request doesn't involve and who didn't set up its credentials, to "
             "issue your token or link your sign-in"
         )
     if not (approver.is_approver or approver.is_admin):
