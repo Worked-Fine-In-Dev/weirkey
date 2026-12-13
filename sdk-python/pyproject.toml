@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{ name = "Worked Fine In Dev LLC" }]
-keywords = ["ai-agents", "access-control", "approval", "policy", "opa", "kubernetes", "mcp", "langchain", "openai-agents", "agent-framework", "google-adk"]
+keywords = ["ai-agents", "access-control", "approval", "policy", "opa", "kubernetes", "mcp", "langchain", "openai-agents", "agent-framework", "google-adk", "crewai", "llama-index"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -33,6 +33,7 @@ agent-framework = ["agent-framework-core>=1.27,<2"]
 # google-adk holds opentelemetry-api, tenacity and websockets a little older in the shared
 # lockfile; none of those versions lacks a security fix, so it stays in the lockfile.
 google-adk = ["google-adk>=2.16,<3"]
+llama-index = ["llama-index-core>=0.14.25,<0.15"]
 aws = ["boto3>=1.34"]
 gcp = ["google-cloud-secret-manager>=2.20"]
 azure = ["azure-identity>=1.24", "azure-keyvault-secrets>=4.8"]
