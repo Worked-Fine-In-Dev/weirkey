@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/logo.png" alt="Weirkey logo" width="96" height="96">
+
 # Weirkey for Backstage
 
 Ask for infrastructure access in plain language and approve your teammates' requests, right in

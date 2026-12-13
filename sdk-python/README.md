@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/logo.png" alt="Weirkey logo" width="96" height="96">
+
 # weirkey
 
 Python client and `weirkey` CLI for [Weirkey](https://github.com/Worked-Fine-In-Dev/weirkey),

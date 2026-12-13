@@ -3,6 +3,13 @@
   "name": "io.github.Worked-Fine-In-Dev/weirkey",
   "title": "Weirkey",
   "description": "Ask for infrastructure access in plain language: policy-checked, human-approved, short-lived.",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/logo.png",
+      "mimeType": "image/png",
+      "sizes": ["256x256"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/Worked-Fine-In-Dev/weirkey",
     "source": "github",
