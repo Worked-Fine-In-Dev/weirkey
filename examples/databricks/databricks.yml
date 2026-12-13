@@ -1,0 +1,46 @@
+# A Databricks Asset Bundle whose job asks Weirkey for more GPUs before training.
+# Put Weirkey's URL and an agent's token in a secret scope that only the job's run-as identity
+# can read: databricks secrets create-scope weirkey; databricks secrets put-secret weirkey url
+# (and token). Then: databricks bundle deploy && databricks bundle run training
+bundle:
+  name: weirkey-training
+
+variables:
+  weirkey_system_id:
+    description: The Weirkey system id of the cluster that runs the GPU pool.
+
+resources:
+  jobs:
+    training:
+      name: training
+      environments:
+        - environment_key: weirkey
+          spec:
+            environment_version: "5"
+            dependencies:
+              - weirkey[databricks]
+      tasks:
+        - task_key: request_gpus
+          environment_key: weirkey
+          # Above gate's --timeout, so Databricks never stops the task mid-wait.
+          timeout_seconds: 7200
+          python_wheel_task:
+            package_name: weirkey
+            entry_point: request_access
+            parameters:
+              - --secret-scope=weirkey
+              - --system=${var.weirkey_system_id}
+              - --action=kubernetes.scale
+              - --resource=deployment/gpu-pool
+              - --param=replicas=8
+              - --execute
+              - --timeout=3600
+              - --justification=databricks job run {{job.run_id}}
+              - --
+              - scale the GPU pool for training
+        - task_key: train
+          depends_on:
+            - task_key: request_gpus
+          environment_key: weirkey
+          spark_python_task:
+            python_file: ./train.py
