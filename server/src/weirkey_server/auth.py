@@ -3,7 +3,7 @@ import hmac
 import secrets
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from weirkey_server.config import Settings
@@ -117,9 +117,20 @@ def token_for(session: Session, token: str) -> ApiToken | None:
     now = utcnow()
     if row.expires_at is not None and row.expires_at <= now:
         return None
-    if row.last_used_at is None or row.last_used_at <= now - LAST_USED_RESOLUTION:
-        row.last_used_at = now
+    stale = now - LAST_USED_RESOLUTION
+    if row.last_used_at is None or row.last_used_at <= stale:
+        # Re-checked in the UPDATE, so concurrent requests write once per window.
+        session.execute(
+            update(ApiToken)
+            .where(
+                ApiToken.id == row.id,
+                or_(ApiToken.last_used_at.is_(None), ApiToken.last_used_at <= stale),
+            )
+            .values(last_used_at=now)
+            .execution_options(synchronize_session=False)
+        )
         session.commit()
+        session.refresh(row)
     return row
 
 
