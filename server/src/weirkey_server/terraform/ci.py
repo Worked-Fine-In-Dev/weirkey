@@ -1,4 +1,4 @@
-"""CI pipelines (GitHub Actions, GitLab CI, Azure DevOps, Jenkins, Bitbucket) run Weirkey's step.
+"""CI pipelines (GitHub Actions, GitLab, Azure DevOps, Jenkins, Bitbucket, CircleCI) run our step.
 
 Weirkey starts the pipeline with the run's ID and workspace name (the pipeline maps it to a
 directory); the job's Weirkey step plans only the approved

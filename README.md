@@ -691,6 +691,32 @@ What Weirkey needs:
 - **Kubernetes:** `get` on the resource types, to read the outcome (the Helm chart's
   `rbac.gitopsCloudResources`). It never needs create, patch or delete.
 
+### CircleCI
+
+```json
+{"runner": "circleci", "repository": "gh/acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project slug from Project Settings and `workspace` the directory of the
+configuration. Projects in GitHub App organizations have slugs like
+`circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
+Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. CircleCI's
+API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for those. Set
+`WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
+pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
+needs no `definition`.
+
+Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
+`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/circleci/config.yml`](examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
+commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
+`weirkey` context, never in project environment variables, which every job gets. Restrict the
+context to this project and give it an expression restriction that allows only `ref`, such as
+`pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
+against a checkout of another, so add `and pipeline.config.ref == "refs/heads/main"` there.
+Anyone who can push to `ref` can still use the context, so protect `ref`.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -870,6 +896,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_BITBUCKET_TOKEN`         | unset (Bitbucket Pipelines runs refused) |
 | `WEIRKEY_BITBUCKET_USER`          | unset (access token)     |
 | `WEIRKEY_BITBUCKET_API_URL`       | `https://api.bitbucket.org/2.0` |
+| `WEIRKEY_CIRCLECI_TOKEN`          | unset (CircleCI runs refused) |
+| `WEIRKEY_CIRCLECI_URL`            | `https://circleci.com`   |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
