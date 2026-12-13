@@ -64,6 +64,19 @@ unknown system, duration over the cap, model unreachable), the request stays `su
 `pip install weirkey` gives agents and scripts a client with only `httpx` as a dependency
 (plus `typer` for the CLI). It reads `WEIRKEY_API_URL` and `WEIRKEY_TOKEN` like the CLI.
 
+In a cloud job (SageMaker, Vertex AI, Azure ML, Lambda, Cloud Run, ...), set
+`WEIRKEY_TOKEN_SECRET` instead of `WEIRKEY_TOKEN`. The job's own cloud identity then reads the
+token from the cloud's secret manager, so it never appears in the job's definition or logs:
+
+| Secret manager | `WEIRKEY_TOKEN_SECRET` | Install | The job's identity needs |
+|---|---|---|---|
+| AWS Secrets Manager | `arn:aws:secretsmanager:<region>:<account>:secret:<name>` | `weirkey[aws]` | `secretsmanager:GetSecretValue` on that secret |
+| Google Secret Manager | `projects/<project>/secrets/<name>[/versions/<v>]` (default `latest`) | `weirkey[gcp]` | `roles/secretmanager.secretAccessor` on that secret |
+| Azure Key Vault | `https://<vault>.vault.azure.net/secrets/<name>[/<version>]` | `weirkey[azure]` | Key Vault Secrets User, or a `get` secret access policy |
+
+On Azure, `DefaultAzureCredential` picks the identity; set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`
+to use only the compute's managed identity. `WEIRKEY_TOKEN` wins if both are set.
+
 ```python
 from weirkey import Client, WeirkeyError, scope
 
@@ -106,6 +119,65 @@ are only `request-id` and `status`, never a credential. The Secret `weirkey` hol
 `weirkey-package` to a mirror's requirement, or to empty with an image that already has it.
 Full workflow: [examples/argo-workflows](examples/argo-workflows/training.yaml).
 
+## Airflow
+
+`weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a
+GPU pool, a bucket or short-lived access once someone approves it. It works on Apache Airflow
+3 and 2.10+, and so on Amazon MWAA, Google Cloud Composer and Astronomer. Install `weirkey` in
+the Airflow environment and add a connection `weirkey_default` whose host is the Weirkey URL
+and whose password is the DAG's agent token. Example: [examples/airflow](examples/airflow).
+
+```python
+from weirkey.airflow import WeirkeyRequestOperator
+
+gpus = WeirkeyRequestOperator(
+    task_id="gpus",
+    system="{{ var.value.weirkey_ml_prod_system_id }}",
+    action="kubernetes.scale",
+    scope_resources=["deployment/gpu-pool"],
+    scope_params={"replicas": 8},
+    justification="nightly training run {{ run_id }}",
+)
+```
+
+`system` takes the system's ID, kept here in an Airflow Variable. Or ask in plain language
+with `text="..."`. The task waits in the triggerer, not a worker slot
+(`deferrable=False` polls from the worker instead). It fails unless the request is approved,
+and cancels the request if no one decides within `decision_timeout` seconds or the task is
+killed. Clearing the task or marking it failed while it waits in the triggerer doesn't cancel
+the request: Airflow stops the wait without running the task's cleanup. The request stays
+pending until someone decides it or it expires, and only this DAG's token can use an approval;
+cancel it with `weirkey cancel <id>` to be sure. `execute_change=True` also has Weirkey make the approved change. The task returns only
+the request's id and status, so no credential reaches XCom; a later task can collect one with
+`WeirkeyHook().credentials(request_id)`.
+
+## Kubeflow Pipelines
+
+`weirkey.kubeflow.request_access` is a pipeline component that asks Weirkey for access
+mid-run and waits for the decision. Install `kfp` and `kfp-kubernetes` beside `weirkey` where
+you compile pipelines:
+
+```python
+gpus = request_access(
+    text="scale the GPU pool for training",
+    system=weirkey_system_id,
+    action="kubernetes.scale",
+    resources=["deployment/gpu-pool"],
+    params={"replicas": 8},
+    execute=True,
+)
+kubernetes.use_secret_as_env(gpus, "weirkey", {"url": "WEIRKEY_API_URL", "token": "WEIRKEY_TOKEN"})
+train().after(gpus)
+```
+
+The step fails unless the request is approved (or completed, with `execute=True`), and
+cancels it if no one decides within `timeout_seconds`. Its output is only the request ID, so
+no credential is stored as a pipeline artifact. The step is never cached, so every run asks
+again. Give `params` literal values: KFP turns a pipeline parameter inside it into text. The
+step installs the same `weirkey` version
+from PyPI. Full pipeline:
+[examples/kubeflow](examples/kubeflow/training_pipeline.py).
+
 ## TypeScript SDK
 
 `npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
@@ -136,6 +208,75 @@ It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 | `list_my_requests`, `list_systems` | Look things up |
 
 There is no approve tool. Give the agent an agent token, which the API never lets approve.
+
+## Databricks Workflows
+
+A Databricks job task can ask Weirkey for access mid-run, for example for a bigger GPU pool, and
+wait for the decision. Run it as a Python wheel task with package `weirkey` and entry point
+`request_access`, and install `weirkey[databricks]` in the task's environment. Its parameters
+are `weirkey gate`'s, plus `--secret-scope`. It needs Python 3.12: serverless environment 5 or
+later, or Databricks Runtime 16.0 or later.
+
+```yaml
+python_wheel_task:
+  package_name: weirkey
+  entry_point: request_access
+  parameters: [--secret-scope=weirkey, --system=<system id>, --action=kubernetes.scale,
+    --resource=deployment/gpu-pool, --param=replicas=8, --execute, --, scale the GPU pool]
+```
+
+The task reads Weirkey's `url` and `token` from that secret scope, so they're never in the job's
+settings. Only the job's run-as identity should be able to read the scope. The task fails unless
+the request is approved (or completed, with `--execute`), so later tasks run only after that. It
+cancels the request if no one decides within `--timeout` seconds, so set the task's own timeout
+higher. It logs only the request's ID, status, system, scope and policy result. Full bundle:
+[examples/databricks](examples/databricks/databricks.yml).
+
+## Azure ML pipelines
+
+A pipeline step can ask Weirkey for access (say, a bigger GPU pool) and wait for the decision.
+`examples/azureml/request_access.yml` is a command component that runs
+`python -m weirkey.pipeline_step`: it fails unless the request is approved (or done, with
+`execute: true`), cancels a request still undecided after `timeout`, and writes the request's id,
+status, scope and policy result to its `approval` output. Give that output to the next step as
+an input so it runs only after approval; see `examples/azureml/pipeline.yml`.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Key Vault secret URL and grant the compute's managed
+  identity Key Vault Secrets User on it. The token never appears in the pipeline.
+- **Timeout:** set the step's `limits.timeout` above the Weirkey `timeout`, so Weirkey cancels
+  the request before Azure ML stops the step.
+- **Inputs** are pasted into the command inside single quotes, so they can't contain `'`.
+
+## SageMaker pipelines
+
+From Python, `weirkey.pipeline_step.request_access(...)` does the same as the Azure ML step and
+raises `AccessNotGranted` unless the request is approved (or done, with `execute=True`). In a
+SageMaker `@step`, that fails the step, so steps that take its result never run.
+`examples/sagemaker/pipeline.py` asks for more GPUs, then trains.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Secrets Manager ARN, install `weirkey[aws]`, and
+  grant the step's execution role `secretsmanager:GetSecretValue` on it.
+- **Python:** SageMaker's default images stop at Python 3.10, so set `image_uri` to an image
+  with Python 3.12, the same version you build the pipeline with.
+- **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
+
+## Vertex AI Pipelines
+
+`weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
+It installs `weirkey[gcp]`, so the step reads the Weirkey token from Secret Manager as the
+pipeline job's service account. Vertex AI can't mount Kubernetes Secrets, so pass the secret's
+name, not the token:
+
+```python
+gpus = request_access(text="scale the GPU pool for training", system=weirkey_system_id, ...)
+gpus.set_env_variable("WEIRKEY_API_URL", "https://weirkey.example.com")
+gpus.set_env_variable("WEIRKEY_TOKEN_SECRET", "projects/my-project/secrets/weirkey-token")
+train().after(gpus)
+```
+
+Submit the job with `service_account=` set to an account that has
+`roles/secretmanager.secretAccessor` on that secret. Full pipeline:
+[examples/vertex](examples/vertex/training_pipeline.py).
 
 ## LangChain tools
 
