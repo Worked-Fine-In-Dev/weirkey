@@ -24,10 +24,15 @@ def upgrade() -> None:
     with op.batch_alter_table("evidence_chain_head", schema=None) as batch_op:
         batch_op.add_column(sa.Column("mac", sa.String(64), nullable=True))
     # Authenticate the existing head so a keyed chain still verifies after the upgrade.
-    # Offline (--sql) runs can't read the head: sign it by running the upgrade online.
     key = get_settings().evidence_key
-    if key is None or context.is_offline_mode():
+    if key is None:
         return
+    if context.is_offline_mode():
+        # Skipping would leave an existing head unsigned for good, failing every verify.
+        raise RuntimeError(
+            "c4d8a2e6f1b7 signs the evidence chain head with WEIRKEY_EVIDENCE_KEY, which --sql "
+            "can't do: run this revision online, or unset the key if the database has no evidence"
+        )
     conn = op.get_bind()
     head = conn.execute(sa.text("SELECT seq, hash FROM evidence_chain_head WHERE id = 1")).first()
     if head is None:
