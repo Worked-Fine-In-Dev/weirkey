@@ -332,3 +332,19 @@ def test_the_action_and_example_workflow() -> None:
         job["steps"][-1]["uses"]
         == "Worked-Fine-In-Dev/weirkey/actions/terraform@RELEASE_COMMIT_SHA"
     )
+
+
+def test_the_gate_action_installs_only_locked_wheels() -> None:
+    action = yaml.safe_load((ROOT / "actions/gate/action.yml").read_text())
+    step = next(s for s in action["runs"]["steps"] if s.get("id") == "gate")
+    assert step["env"]["WEIRKEY_TOKEN"] == "${{ inputs.token }}"
+    script = (ROOT / "actions/gate/gate.sh").read_text()
+    # It holds the Weirkey token: install only locked, hashed wheels and build nothing.
+    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    assert "uvx" not in code and "pip install" not in code and "--from" not in code
+    sync = code[code.index("uv sync") : code.index("uv run")]
+    flags = ["--frozen", "--no-build", "--reinstall", "--no-install-project", "--package weirkey"]
+    for flag in flags:
+        assert flag in sync, flag
+    run = code[code.index("uv run") :]
+    assert "--no-sync" in run and "--frozen" in run and "python -P -m weirkey" in run

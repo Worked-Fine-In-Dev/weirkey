@@ -5,7 +5,7 @@
 | `GET /healthz`                        | anyone         | Liveness                             |
 | `POST /v1/actors`                     | admin          | Create a human or agent; returns token |
 | `GET /v1/actors`, `GET /v1/actors/me` | admin / any    | List actors / who am I               |
-| `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its tokens) |
+| `PATCH /v1/actors/{id}`               | admin          | Set `external_id`, `is_approver`, or `disabled` (revokes its and its agents' tokens) |
 | `POST /v1/actors/{id}/tokens`         | admin          | Issue another API token              |
 | `DELETE /v1/actors/{id}/tokens`       | admin          | Revoke all of an actor's tokens      |
 | `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak) |

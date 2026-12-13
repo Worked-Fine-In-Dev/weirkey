@@ -125,3 +125,72 @@ def test_unkeyed_chain_cannot_detect_recomputed_hashes(session: Session) -> None
     _forge(session)
     result = evidence.verify_chain(session)
     assert result.valid and not result.keyed
+
+
+def _keyed(app):  # type: ignore[no-untyped-def]
+    from weirkey_server.db import make_session_factory
+
+    return make_session_factory(app.state.engine, evidence_key=b"k" * 32)
+
+
+def test_keyed_chain_detects_truncated_tail_with_rewound_head(app) -> None:  # type: ignore[no-untyped-def]
+    with _keyed(app)() as s:
+        for i in range(3):
+            evidence.record(s, "evt", payload={"i": i})
+        s.commit()
+        assert evidence.verify_chain(s).valid
+        second = s.query(EvidenceEvent).filter(EvidenceEvent.seq == 2).one()
+        s.query(EvidenceEvent).filter(EvidenceEvent.seq == 3).delete()
+        s.query(EvidenceChainHead).update({"seq": 2, "hash": second.hash, "mac": None})
+        s.commit()
+        s.expire_all()
+        result = evidence.verify_chain(s)
+    assert not result.valid and result.keyed
+    assert result.first_invalid_seq == 3 and result.error == "chain head MAC does not match"
+
+
+def test_keyed_head_mac_from_another_key_is_rejected(app) -> None:  # type: ignore[no-untyped-def]
+    with _keyed(app)() as s:
+        for i in range(2):
+            evidence.record(s, "evt", payload={"i": i})
+        s.commit()
+        head = s.get(EvidenceChainHead, 1)
+        assert head is not None and head.mac == evidence.head_mac(b"k" * 32, 2, head.hash)
+        s.query(EvidenceChainHead).update({"mac": evidence.head_mac(b"x" * 32, 2, head.hash)})
+        s.commit()
+        s.expire_all()
+        assert not evidence.verify_chain(s).valid
+
+
+def test_unkeyed_chain_stores_no_head_mac(session: Session) -> None:
+    evidence.record(session, "evt")
+    session.commit()
+    head = session.get(EvidenceChainHead, 1)
+    assert head is not None and head.mac is None
+    assert evidence.verify_chain(session).valid
+
+
+def test_append_after_rewound_head_keeps_the_chain_invalid(app) -> None:  # type: ignore[no-untyped-def]
+    with _keyed(app)() as s:
+        for i in range(3):
+            evidence.record(s, "evt", payload={"i": i})
+        s.commit()
+        second = s.query(EvidenceEvent).filter(EvidenceEvent.seq == 2).one()
+        s.query(EvidenceEvent).filter(EvidenceEvent.seq == 3).delete()
+        s.query(EvidenceChainHead).update({"seq": 2, "hash": second.hash})
+        s.commit()
+        s.expire_all()
+        evidence.record(s, "evt", payload={"i": 3})
+        s.commit()
+        result = evidence.verify_chain(s)
+    assert not result.valid and result.error == "chain head MAC does not match"
+
+
+def test_keyed_genesis_head_is_signed(app) -> None:  # type: ignore[no-untyped-def]
+    with _keyed(app)() as s:
+        evidence.record(s, "evt")
+        s.rollback()
+        evidence._create_head_if_missing(s)
+        head = s.get(EvidenceChainHead, 1)
+        assert head is not None
+        assert head.mac == evidence.head_mac(b"k" * 32, 0, evidence.GENESIS_HASH)
