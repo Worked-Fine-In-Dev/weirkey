@@ -69,13 +69,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      id: ${{ steps.page.outputs.id }}
     steps:
-      - env:
+      - id: page
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag
-          --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)"
-          --notes "Still publishing. This page gets its release notes when every package is out."
+        run: |
+          if existing=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --json author,createdAt --jq '"\(.author.login) at \(.createdAt)"' 2>/dev/null); then
+            echo "::error::a $GITHUB_REF_NAME release already exists (by $existing). If an earlier attempt of this run made it, re-run only the failed jobs; otherwise find out who made it before approving anything."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)" \
+            --notes "Still publishing. This page gets its release notes when every package is out."
+          echo "id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: [check, release-page]
@@ -334,17 +343,19 @@ jobs:
           exit 1
 
   github-release:
-    needs: [pypi, npm, image-and-chart]
+    needs: [release-page, pypi, npm, image-and-chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # Edits the page release-page made; a page anyone recreated since then has another id. The
+      # title, notes and prerelease flag are all rewritten, so edits made meanwhile don't survive.
       - env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release-page.outputs.id }}
         run: |
-          author=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json author --jq .author.login)
-          [[ $author == "github-actions[bot]" ]] \
-            || { echo "::error::the $GITHUB_REF_NAME release was created by $author, not this workflow"; exit 1; }
+          [[ $(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id) == "$RELEASE_ID" ]] \
+            || { echo "::error::the $GITHUB_REF_NAME release is not the one release-page created"; exit 1; }
           generated=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
           notes="Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
