@@ -26,7 +26,9 @@ permissions:
 
 jobs:
   terraform:
-    runs-on: ubuntu-latest
+    # A self-hosted runner whose job user has no root or passwordless sudo. GitHub-hosted
+    # runners give the job passwordless sudo, and root can read the runner token.
+    runs-on: [self-hosted, weirkey]
     # Holds WEIRKEY_RUNNER_TOKEN and the cloud credentials. Limit its deployment branches to
     # the branch in the system's config.ref, so a workflow on another branch can't use them.
     environment: weirkey
