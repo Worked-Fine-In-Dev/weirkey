@@ -1,7 +1,7 @@
 """terraform run keys
 
 Revision ID: c4e81a7d2b95
-Revises: 5b9d2e7a4c18
+Revises: c4d8a2e6f1b7
 Create Date: 2026-12-13 10:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c4e81a7d2b95"
-down_revision: str | None = "5b9d2e7a4c18"
+down_revision: str | None = "c4d8a2e6f1b7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
