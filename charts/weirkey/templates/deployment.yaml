@@ -42,6 +42,8 @@ spec:
             - name: http
               containerPort: 8000
           env:
+            - name: WEIRKEY_KUBERNETES_ACCESS_NAMESPACE
+              value: {{ include "weirkey.accessNamespace" . | quote }}
             {{- if .Values.opa.enabled }}
             - name: WEIRKEY_OPA_URL
               value: http://127.0.0.1:8181

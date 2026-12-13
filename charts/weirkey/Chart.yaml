@@ -2,8 +2,8 @@ apiVersion: v2
 name: weirkey
 description: Weirkey control plane - policy-checked, human-approved, short-lived access for AI agents and developers.
 type: application
-version: 0.1.1
-appVersion: "0.1.1"
+version: 0.2.0
+appVersion: "0.2.0"
 home: https://github.com/Worked-Fine-In-Dev/weirkey
 sources:
   - https://github.com/Worked-Fine-In-Dev/weirkey
@@ -12,7 +12,7 @@ annotations:
   artifacthub.io/category: security
   artifacthub.io/images: |
     - name: weirkey-server
-      image: ghcr.io/worked-fine-in-dev/weirkey-server:0.1.1
+      image: ghcr.io/worked-fine-in-dev/weirkey-server:0.2.0
     - name: opa
       image: openpolicyagent/opa:1.23.2
   artifacthub.io/links: |

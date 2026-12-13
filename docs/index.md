@@ -1,0 +1,36 @@
+# Weirkey
+
+Weirkey is a self-service control layer for AI agents and developers. People and agents ask
+for infrastructure access or changes in plain language. AI turns the ask into a narrow scope,
+deterministic policy decides, a human approves when needed, and every step lands in a
+tamper-evident evidence log.
+
+[Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
+[How it works](concepts.md){ .md-button }
+
+## Why
+
+Agents are starting to change real infrastructure. Giving them standing credentials is unsafe,
+and asking a human to do every change by hand defeats the point. Weirkey sits in between:
+
+- **AI proposes, policy decides.** Model output is a suggestion, checked by OPA/Rego policy
+  that you version like code.
+- **Agents can't approve.** Not their own requests, not anyone's. Neither can the human they act for.
+- **Narrow and short-lived.** Weirkey makes approved changes itself, or issues credentials
+  that cover only the approved objects and expire with the approval.
+- **Evidence by default.** Requests, proposals, decisions, approvals, changes and revocations
+  are hash-chained, so tampering shows.
+
+## Works with
+
+| | |
+|---|---|
+| [MCP server](guides/mcp.md) | Claude, Cursor and any MCP client |
+| [Python SDK](guides/sdk-python.md) | Scripts and agent frameworks |
+| [CLI](guides/cli.md) | Humans and any CI system |
+| [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
+| [Slack](guides/slack.md) | Approve and deny from a channel |
+| [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
+
+Weirkey is open source under Apache-2.0: `pip install weirkey-server`, the
+`ghcr.io/worked-fine-in-dev/weirkey-server` image, or the Helm chart ([Install](deploy/install.md)).

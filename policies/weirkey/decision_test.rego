@@ -95,6 +95,15 @@ test_non_production_labels_are_case_insensitive if {
 	weirkey.decision.outcome == "allow" with input as req("kubernetes.rollout_restart", " Staging", "human")
 }
 
+test_staging_terraform_plan_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as req("terraform.plan", "staging", "human")
+}
+
+test_terraform_destroy_needs_approval if {
+	d := weirkey.decision with input as req("terraform.destroy", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
 test_cloud_apply_needs_approval_outside_prod if {
 	d := weirkey.decision with input as req("aws.apply", "staging", "human")
 	d.outcome == "require_approval"

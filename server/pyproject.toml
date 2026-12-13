@@ -1,6 +1,6 @@
 [project]
 name = "weirkey-server"
-version = "0.1.1"
+version = "0.2.0"
 description = "Weirkey control plane: request API, policy decisions, approvals, executors and evidence"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,6 +22,9 @@ classifiers = [
 ]
 dependencies = [
     "alembic>=1.13",
+    "botocore>=1.40",
+    "google-auth[urllib3]>=2.40",
+    "urllib3>=2.5",
     "fastapi>=0.133",
     "httpx>=0.27",
     "kubernetes>=31",
