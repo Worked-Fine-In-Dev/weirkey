@@ -260,6 +260,24 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
   with Python 3.12, the same version you build the pipeline with.
 - **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
 
+## Dagster and Prefect
+
+`weirkey.dagster.request_access` and `weirkey.prefect.request_access` take the same arguments
+as the [SageMaker step](#sagemaker-pipelines) and fail unless the request is approved (or done,
+with `execute=True`). A request still undecided after `timeout` is cancelled.
+
+- **Dagster:** call it at the start of the asset or op that needs the access, so materializing
+  that asset alone still asks. It raises `dagster.Failure` without retries, and cancels the
+  request if the run is terminated. Install `dagster` beside `weirkey`; Dagster needs
+  watchdog<7, so it can't share an environment with Google ADK.
+  [examples/dagster](examples/dagster/definitions.py)
+- **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
+  Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
+  Cancelling the flow run kills its process, so a pending request stays pending until someone
+  decides or it expires. [examples/prefect](examples/prefect/flow.py)
+- **Token:** set `WEIRKEY_API_URL` and `WEIRKEY_TOKEN`, or `WEIRKEY_TOKEN_SECRET` with the
+  matching cloud extra, on the code location or work pool.
+
 ## Vertex AI Pipelines
 
 `weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
@@ -585,9 +603,10 @@ export KUBECONFIG=./weirkey-<id>.kubeconfig
 kubectl logs deployment/payments
 ```
 
-For each such request Weirkey creates a ServiceAccount, Role, and RoleBinding named
-`weirkey-<request id>` in the target namespace, then issues a bound token (TokenRequest API)
-that expires with the approval. The Role names only the requested objects:
+For each such request Weirkey creates a Role and RoleBinding named `weirkey-<request id>` in the
+target namespace and a ServiceAccount of that name in the access namespace (below), then issues
+a bound token (TokenRequest API) that expires with the approval. The Role names only the
+requested objects:
 
 | Action                 | Resources                         | Allows                                                                    |
 |------------------------|-----------------------------------|---------------------------------------------------------------------------|
@@ -609,9 +628,15 @@ Each system's `config` picks the cluster and namespace:
 uses the pod's ServiceAccount instead. Requests run in `namespace` (default `default`); a
 request may pick another with `params.namespace` only if it is listed in `namespaces`. Policy
 judges a request by its system, so give production namespaces their own production system.
-Weirkey's own identity needs to get and patch
-deployments and `deployments/scale`, create and delete ServiceAccounts, Roles and RoleBindings,
-create `serviceaccounts/token`, and get and list pods, `pods/log` and ReplicaSets.
+
+Request ServiceAccounts go in the system's `access_namespace`, or for `in_cluster` systems in
+`WEIRKEY_KUBERNETES_ACCESS_NAMESPACE` (the Helm chart sets it), else in the target namespace.
+Use a namespace that holds nothing else: whoever may create `serviceaccounts/token` in a
+namespace can act as any ServiceAccount there, so Weirkey should hold that right only in its
+access namespace. Weirkey's own identity needs, in the target namespaces, to get and patch
+deployments, get and patch `deployments/scale`, create and delete Roles and RoleBindings, and get
+and list pods, `pods/log` and ReplicaSets; in the access namespace, to create and delete
+ServiceAccounts and create `serviceaccounts/token`.
 
 ## Terraform executor
 
@@ -1321,6 +1346,13 @@ reinstall must reuse the same key, or the existing evidence fails verification.
 
 The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
+Request ServiceAccounts go in `<release namespace>-access` (`rbac.accessNamespace`), the only
+namespace where Weirkey may create tokens. Set `rbac.restartableDeployments` to the deployments
+Weirkey may restart: without it Weirkey may patch every deployment in `rbac.namespaces`, so
+whoever takes over its pod can run any image as any ServiceAccount there. Upgrading from 0.1.1
+moves request ServiceAccounts, so let open log grants expire or cancel them first; Weirkey
+can't delete the old ones afterwards, so delete any `weirkey-<request id>` ServiceAccount left in
+those namespaces.
 `rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
 you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`
@@ -1412,6 +1444,7 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
+| `WEIRKEY_KUBERNETES_ACCESS_NAMESPACE` | unset (target namespace) |
 | `WEIRKEY_HCP_TERRAFORM_TOKEN`     | unset (HCP Terraform runs refused) |
 | `WEIRKEY_HCP_TERRAFORM_ADDRESS`   | `https://app.terraform.io` |
 | `WEIRKEY_SPACELIFT_ENDPOINT`      | unset (Spacelift runs refused) |

@@ -153,7 +153,9 @@ def default_executors(
     )
     argocd = ArgoCd(settings.argocd_url, argocd_token.get_secret_value() if argocd_token else None)
     return {
-        "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "kubernetes": KubernetesExecutor(
+            settings.kubeconfig, access_namespace=settings.kubernetes_access_namespace
+        ),
         "terraform": TerraformExecutor({r.name: r for r in runners}),
         "ack": AckExecutor(settings.kubeconfig, git=git, argocd=argocd),
         "aso": AsoExecutor(settings.kubeconfig, git=git, argocd=argocd),

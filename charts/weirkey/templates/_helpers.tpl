@@ -56,3 +56,8 @@ Deployment while the Secret's data is unchanged, else the current revision.
 {{- .Release.Revision -}}
 {{- end -}}
 {{- end }}
+
+{{- define "weirkey.accessNamespace" -}}
+{{- /* `dig` keeps `helm upgrade --reuse-values` from 0.1.1, whose values lack accessNamespace. */ -}}
+{{- dig "name" "" (.Values.rbac.accessNamespace | default dict) | default (printf "%s-access" .Release.Namespace | trunc 63 | trimSuffix "-") -}}
+{{- end -}}

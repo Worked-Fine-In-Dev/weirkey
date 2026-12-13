@@ -153,6 +153,31 @@ def test_an_approval_before_the_deadline_counts(
     assert event.payload["status"] == "approved"
 
 
+def test_an_approval_seen_after_the_deadline_is_a_timeout(dev: Client, lead: Client) -> None:
+    task = op(poll_interval=0)
+    trigger = deferred(task).trigger
+    trigger.deadline = time.time() - 1
+    lead.approve(trigger.request_id)
+    event = first(trigger)
+    assert event.payload["status"] == "timeout"
+    with pytest.raises(AirflowFailException, match="cancelled"):
+        task.execute_complete(CONTEXT, event.payload)
+    assert dev.get(trigger.request_id)["status"] == "cancelled"
+
+
+def test_killing_the_deferred_task_cancels_the_request(dev: Client) -> None:
+    trigger = deferred(op()).trigger
+    asyncio.run(trigger.on_kill())
+    assert dev.get(trigger.request_id)["status"] == "cancelled"
+
+
+def test_killing_after_a_decision_leaves_the_request(dev: Client, lead: Client) -> None:
+    trigger = deferred(op()).trigger
+    lead.approve(trigger.request_id)
+    asyncio.run(trigger.on_kill())
+    assert dev.get(trigger.request_id)["status"] == "approved"
+
+
 def test_an_error_from_weirkey_ends_the_wait(dev: Client) -> None:
     trigger = WeirkeyDecisionTrigger("nope", "weirkey_default", 0, 0)
     event = first(trigger)

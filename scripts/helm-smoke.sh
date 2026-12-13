@@ -7,6 +7,7 @@ set -euo pipefail
 cluster=${1:-weirkey}
 ns=weirkey-smoke
 apps=weirkey-smoke-apps
+access=$ns-access
 token=wk_smoke_$(openssl rand -hex 16)
 work=$(mktemp -d)
 # Act on the named kind cluster, whatever the current kubectl context is.
@@ -24,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Only ever delete namespaces this run created.
-for n in "$ns" "$apps"; do
+for n in "$ns" "$apps" "$access"; do
   if kubectl get ns "$n" >/dev/null 2>&1; then
     echo "namespace $n already exists; delete it or use another cluster"; exit 1
   fi
@@ -44,7 +45,19 @@ helm install weirkey charts/weirkey -n "$ns" --wait --timeout 3m \
   --set image.repository=weirkey-server --set image.tag=smoke \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$token" \
   --set secrets.WEIRKEY_EVIDENCE_KEY="$(openssl rand -hex 32)" \
-  --set "rbac.namespaces={$apps}"
+  --set "rbac.namespaces={$apps}" --set "rbac.restartableDeployments={payments}"
+created+=("$access")
+
+# Weirkey can't mint tokens outside its access namespace, nor patch deployments not named.
+as=system:serviceaccount:$ns:$(kubectl -n "$ns" get deployment/weirkey -o jsonpath='{.spec.template.spec.serviceAccountName}')
+can() { kubectl auth can-i --as="$as" "$@"; }
+for n in "$apps" "$ns"; do
+  [[ $(can create serviceaccounts/token -n "$n") == no ]] || { echo "Weirkey can mint tokens in $n"; exit 1; }
+  [[ $(can create serviceaccounts -n "$n") == no ]] || { echo "Weirkey can create ServiceAccounts in $n"; exit 1; }
+done
+[[ $(can create serviceaccounts/token -n "$access") == yes ]] || { echo "Weirkey can't mint tokens in $access"; exit 1; }
+[[ $(can patch deployment/ledger -n "$apps") == no ]] || { echo "Weirkey can patch ledger"; exit 1; }
+[[ $(can patch deployment/payments -n "$apps") == yes ]] || { echo "Weirkey can't patch payments"; exit 1; }
 
 kubectl -n "$ns" port-forward svc/weirkey 18000:8000 >/dev/null &
 pf=$!
@@ -76,6 +89,7 @@ at='{.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}'
 kubectl -n "$apps" rollout status deployment/payments --timeout 2m
 ask "show the logs for the payments pods in staging"
 wk credentials "$id" -o "$work/kubeconfig"
+kubectl -n "$access" get serviceaccount "weirkey-$id" >/dev/null
 k() { kubectl --kubeconfig "$work/kubeconfig" -n "$apps" "$@"; }
 pod=$(kubectl -n "$apps" get pods -l app=payments --field-selector status.phase=Running -o name | head -1)
 k logs "$pod" >/dev/null
@@ -87,7 +101,8 @@ for _ in $(seq 30); do
   kubectl -n "$apps" get role "weirkey-$id" >/dev/null 2>&1 || break
   sleep 1
 done
-if kubectl -n "$apps" get role "weirkey-$id" >/dev/null 2>&1; then
+if kubectl -n "$apps" get role "weirkey-$id" >/dev/null 2>&1 ||
+  kubectl -n "$access" get serviceaccount "weirkey-$id" >/dev/null 2>&1; then
   echo "access still present after cancel"; exit 1
 fi
 wk verify
