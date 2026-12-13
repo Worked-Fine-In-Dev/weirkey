@@ -10,9 +10,11 @@ evidence log.
 [How it works](docs/concepts.md) ·
 [Install](docs/deploy/install.md)
 
-> Status: 0.1 MVP. The API, OPA policy, AI intake, approvals (API, CLI, Slack), the Kubernetes
-> executor, the evidence log, the Python SDK, the MCP server, Docker Compose and the Helm chart
-> work today. See [Roadmap](#roadmap).
+> Status: 0.2. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
+> sign-in, the Kubernetes and Terraform executors, cloud resources (AWS, Azure, Google), the CI
+> gate, the evidence log, the Python and TypeScript SDKs, the MCP server, pipeline and
+> agent-framework integrations, Docker Compose and the Helm chart work today. Upgrading from
+> 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See [Roadmap](#roadmap).
 
 ```
 ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
@@ -29,7 +31,7 @@ export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
-uvx weirkey ask "restart the payments pods in staging for 2 hours"
+uvx weirkey ask "restart the payments deployment in staging"
 ```
 
 The [quickstart](docs/quickstart.md) continues from here: an agent asks, a different human
@@ -59,6 +61,7 @@ approves, the evidence is verified, and the change is made on a local kind clust
 | [Pipelines](docs/guides/pipelines.md) · [Agent frameworks](docs/guides/agents.md) | Ask for access from Airflow, Argo, Kubeflow, Databricks, cloud ML pipelines and agent frameworks |
 | [TypeScript SDK](docs/guides/sdk-typescript.md) · [Backstage](docs/guides/backstage.md) · [OIDC sign-in](docs/guides/oidc.md) | More ways in, and signing in with Okta, Entra ID or Google |
 | [Install](docs/deploy/install.md) · [Configuration](docs/reference/configuration.md) · [API](docs/reference/api.md) | Run it for your team |
+| [Upgrading to 0.2](docs/upgrading.md) | Breaking changes since 0.1 |
 | [Development](docs/development.md) · [Releasing](docs/releasing.md) | Work on Weirkey |
 
 ## Roadmap
@@ -71,7 +74,10 @@ approves, the evidence is verified, and the change is made on a local kind clust
 6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
 8. Terraform executor that hands approved, plan-checked runs to your Terraform runner — *done*
-9. Backstage plugin and thin web UI
+9. Backstage plugin and OIDC sign-in (Okta, Entra ID, Google) — *done*
+10. Cloud resources through ACK, ASO, Config Connector and Argo CD — *done*
+11. Pipeline and agent-framework integrations — *done*
+12. Thin web UI
 
 ## License
 

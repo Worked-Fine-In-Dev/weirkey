@@ -39,19 +39,21 @@ approve the bot's requests.
 ## 3. The agent asks in plain language
 
 ```bash
-WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments pods in staging for 2 hours"
+WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments deployment in staging"
 ```
 
 ```text
 ccdc3cb5-…  pending_approval
-  text:     restart the payments pods in staging for 2 hours
+  text:     restart the payments deployment in staging
   action:   kubernetes.rollout_restart on deployment/payments
-  duration: 120 min
+  duration: 60 min
   proposed: by builtin.rules: matched 'kubernetes.rollout_restart' on staging-cluster
   policy:   require_approval: default policy: every request needs human approval
 ```
 
-Weirkey turned the text into a narrow scope: one action on one deployment, for two hours. The
+Weirkey turned the text into a narrow scope: one action on one deployment. A restart happens
+once, so the duration is how long the approval stays usable (an hour by default); for access
+such as "show me the logs of the payments pods for 2 hours" it is how long the credentials last. The
 built-in rules did this with no LLM; point `WEIRKEY_LLM_URL` at a model to handle any wording
 ([AI intake](guides/intake.md)). Without a policy engine, every request needs a human
 ([Policy](guides/policy.md)).
@@ -86,7 +88,7 @@ anything else in the deployment.
 kind create cluster --name weirkey
 kubectl --context kind-weirkey create deployment payments --image=nginx
 SYS=$(uvx weirkey systems add kind --kind kubernetes --environment dev --config '{"context": "kind-weirkey"}')
-REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments pods for 10 minutes" --system $SYS --json | jq -r .id)
+REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments deployment" --system $SYS --json | jq -r .id)
 WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ
 WEIRKEY_TOKEN=$BOT uvx weirkey execute $REQ    # status: completed
 kubectl --context kind-weirkey get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'

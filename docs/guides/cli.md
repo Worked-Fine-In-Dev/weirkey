@@ -4,7 +4,7 @@
 `http://localhost:8000`) and `WEIRKEY_TOKEN`; add `--json` to any command for raw output.
 
 ```bash
-weirkey ask "restart the payments pods in staging for 2 hours"   # AI proposes the scope
+weirkey ask "restart the payments deployment in staging"         # AI proposes the scope
 weirkey ask "scale checkout" --system $SYS --action kubernetes.scale \
   --resource deployment/checkout --param replicas=3                # or give it yourself
 weirkey scope $REQ --system $SYS --action kubernetes.rollout_restart --resource deployment/payments

@@ -16,9 +16,9 @@ needs to run it at scale and pass audits are in Enterprise.
 | Approvals | Slack, CLI, API and Backstage approvals; requesters and agents can never approve their own requests | Multi-step approval chains, approver groups, delegation |
 | Access | Short-lived scoped credentials, revocation, all executors and runners | |
 | Integrations | CI/CD, GitOps, cloud controllers, ML pipelines, agent frameworks and platforms | Ticketing (ServiceNow, Jira) |
-| Identity | API tokens, Slack and Backstage sign-in, OIDC sign-in (planned) | SAML sign-in, SCIM provisioning |
+| Identity | API tokens, Slack, Backstage and OIDC sign-in | SAML sign-in, SCIM provisioning |
 | Roles | Admin, approver, requester, agent tokens | Fine-grained RBAC: roles per team and per system |
-| Evidence | Evidence log for every request, `weirkey verify` | Signed evidence, retention and write-once storage, export to SIEMs, compliance reports |
+| Evidence | Tamper-evident (HMAC-chained) evidence log for every request, `weirkey verify` | Evidence signed with keys held outside Weirkey (KMS, HSM), retention and write-once storage, export to SIEMs, compliance reports |
 | Operations | Helm chart, container images | Central management of several Weirkey deployments |
 
 Everything in the Enterprise column is planned; none of it is built yet.

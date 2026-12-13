@@ -30,7 +30,12 @@ and asking a human to do every change by hand defeats the point. Weirkey sits in
 | [CLI](guides/cli.md) | Humans and any CI system |
 | [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
 | [Slack](guides/slack.md) | Approve and deny from a channel |
+| [TypeScript SDK](guides/sdk-typescript.md) | Node.js, Deno and Bun |
+| [Backstage](guides/backstage.md) · [OIDC sign-in](guides/oidc.md) | Ask and approve as yourself, signed in with Backstage, Okta, Entra ID or Google |
 | [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [Terraform](guides/terraform.md) | Approved, plan-checked runs on your own Terraform runners |
+| [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector or Argo CD |
+| [Pipelines](guides/pipelines.md) · [Agent frameworks](guides/agents.md) | Airflow, Argo, Kubeflow, Dagster, Prefect, Databricks, LangChain, CrewAI and more |
 
 Weirkey is open source under Apache-2.0: `pip install weirkey-server`, the
 `ghcr.io/worked-fine-in-dev/weirkey-server` image, or the Helm chart ([Install](deploy/install.md)).
