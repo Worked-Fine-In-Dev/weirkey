@@ -5,11 +5,13 @@ They cannot approve: that needs a human, through Slack, the CLI or the API. Cred
 written to a private file and never returned to the model.
 """
 
+import inspect
 import os
 import tempfile
+import types
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Union, get_args, get_origin
 
 from weirkey.client import Client, Request, WeirkeyError
 
@@ -45,6 +47,43 @@ language with request_access; policy then allows it, denies it, or sends it to a
 approval. Ask for the narrowest access and shortest time that does the job, and cancel the
 request as soon as you are finished. You cannot approve requests yourself.
 """
+
+
+PARAMETERS = {
+    "request": (
+        "What you need, in plain language, e.g. "
+        "'restart deployment/payments in staging for 30 minutes'."
+    ),
+    "system": "A system id from list_systems, if you know it.",
+    "justification": "Why you need it.",
+    "wait_seconds": "Seconds (up to 600) to wait for a human to approve or deny before returning.",
+    "request_id": "The request's id.",
+    "status": "Only requests with this status, e.g. 'pending_approval'.",
+}
+JSON_TYPES = {str: "string", int: "integer", bool: "boolean", float: "number"}
+
+
+def description(name: str) -> str:
+    """The tool's description: its docstring, joined into plain text."""
+    return " ".join((inspect.getdoc(getattr(AccessTools, name)) or "").split())
+
+
+def parameters(name: str) -> dict[str, Any]:
+    """JSON schema for a tool's arguments, for platforms that take function definitions."""
+    sig = inspect.signature(getattr(AccessTools, name))
+    properties: dict[str, Any] = {}
+    required = []
+    for param in list(sig.parameters.values())[1:]:
+        annotation = param.annotation
+        if get_origin(annotation) in (Union, types.UnionType):
+            annotation = next(a for a in get_args(annotation) if a is not type(None))
+        properties[param.name] = {
+            "type": JSON_TYPES[annotation],
+            "description": PARAMETERS[param.name],
+        }
+        if param.default is inspect.Parameter.empty:
+            required.append(param.name)
+    return {"type": "object", "properties": properties, "required": required}
 
 
 def credentials_dir() -> Path:
