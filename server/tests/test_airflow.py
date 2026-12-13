@@ -1,4 +1,5 @@
 import asyncio
+import time
 from typing import Any
 
 import pytest
@@ -129,6 +130,29 @@ def test_an_approval_after_the_deadline_is_cancelled(dev: Client, lead: Client) 
     assert dev.get(trigger.request_id)["status"] == "cancelled"
 
 
+def test_an_approval_before_the_deadline_counts(
+    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = op(poll_interval=0)
+    trigger = deferred(task).trigger
+    trigger.deadline = time.time() + 60
+    reads = []
+    get = Client.get
+
+    def approve_after_first_read(self: Client, request_id: str) -> Any:
+        req = get(self, request_id)
+        if not reads:
+            lead.approve(request_id)
+            trigger.deadline = time.time()  # the deadline passes while the poll returns
+        reads.append(req["status"])
+        return req
+
+    monkeypatch.setattr(Client, "get", approve_after_first_read)
+    event = first(trigger)
+    assert reads == ["pending_approval", "approved"]
+    assert event.payload["status"] == "approved"
+
+
 def test_an_error_from_weirkey_ends_the_wait(dev: Client) -> None:
     trigger = WeirkeyDecisionTrigger("nope", "weirkey_default", 0, 0)
     event = first(trigger)
@@ -205,6 +229,8 @@ def test_operator_arguments_are_checked() -> None:
         WeirkeyRequestOperator(task_id="x")
     with pytest.raises(ValueError, match="needs a system and scope_resources"):
         WeirkeyRequestOperator(task_id="x", action="kubernetes.scale")
+    with pytest.raises(ValueError, match="need an explicit action"):
+        WeirkeyRequestOperator(task_id="x", text="scale", scope_resources=["deployment/a"])
 
 
 def test_credentials_come_from_the_hook_not_xcom(
