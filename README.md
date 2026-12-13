@@ -198,6 +198,33 @@ Submit the job with `service_account=` set to an account that has
 `roles/secretmanager.secretAccessor` on that secret. Full pipeline:
 [examples/vertex](examples/vertex/training_pipeline.py).
 
+## LangChain tools
+
+`pip install 'weirkey[langchain]'` gives LangChain and LangGraph agents the same tools as the
+MCP server. Setup: [examples/langchain](examples/langchain).
+
+```python
+from langchain.agents import create_agent
+from weirkey.langchain_tools import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = create_agent(model, tools=weirkey_tools(), system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
+## OpenAI Agents SDK tools
+
+`pip install 'weirkey[openai-agents]'` gives OpenAI Agents SDK agents the same tools as the
+MCP server. Example: [examples/openai-agents](examples/openai-agents/agent.py).
+
+```python
+from agents import Agent
+from weirkey.openai_agents import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(name="ops", instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors get the SDK's generic message. `get_credentials` returns only the kubeconfig's path.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
