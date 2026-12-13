@@ -1,5 +1,6 @@
 """Request lifecycle: submit -> scope -> policy decision -> approval (execution.py runs it)."""
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -7,6 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
+from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
@@ -150,10 +152,58 @@ def credential_controller(actor: Actor, token: ApiToken | None) -> str | None:
     return actor.external_id_set_by_id
 
 
-def _controls(controller: str | None, actor: Actor | None) -> bool:
-    if actor is None or controller is None:
-        return False
-    return controller == actor.id or (controller == ANY_ADMIN and actor.is_admin)
+def _identity_controllers(session: Session, actor: Actor) -> set[str]:
+    """Who else could act as ``actor``: whoever created it, minted any of its tokens (even
+    revoked ones, which were usable while live) or last set its external_id."""
+    found: set[str | None] = {actor.created_by_id}
+    found.update(
+        session.scalars(
+            select(ApiToken.issued_by_id).where(ApiToken.actor_id == actor.id).distinct()
+        )
+    )
+    if actor.external_id and actor.external_id != BOOTSTRAP_EXTERNAL_ID:
+        found.add(actor.external_id_set_by_id or ANY_ADMIN)
+    return {c for c in found if c is not None and c != actor.id}
+
+
+def controller_closure(session: Session, direct: Iterable[str | None]) -> set[str]:
+    """Everyone who could use a credential whose direct controllers are ``direct``.
+
+    Follows control recursively: whoever could act as a controller could have minted or linked
+    the credential as them. The bootstrap admin, which nobody else controls and which created
+    every first admin, is the root of trust: it counts only as a direct controller.
+    """
+    found = {c for c in direct if c is not None}
+    queue = list(found)
+    while queue:
+        current = queue.pop()
+        actor = session.get(Actor, current) if current != ANY_ADMIN else None
+        if actor is None:
+            continue
+        for c in _identity_controllers(session, actor):
+            if c in found:
+                continue
+            upstream = session.get(Actor, c) if c != ANY_ADMIN else None
+            if upstream is not None and not _identity_controllers(session, upstream):
+                continue  # the root of trust, reached through an admin it set up
+            found.add(c)
+            queue.append(c)
+    return found
+
+
+def _any_admin(session: Session, ids: set[str]) -> bool:
+    return any(
+        (a := session.get(Actor, i)) is not None and a.is_admin for i in ids if i != ANY_ADMIN
+    )
+
+
+def _overlap(session: Session, a: set[str], b: set[str]) -> bool:
+    """Whether one person could be in both sets; ANY_ADMIN stands for every admin."""
+    if (a & b) - {ANY_ADMIN}:
+        return True
+    if ANY_ADMIN in a and (ANY_ADMIN in b or _any_admin(session, b)):
+        return True
+    return ANY_ADMIN in b and _any_admin(session, a)
 
 
 def _add_controller(req: AccessRequest, controlled_by: str | None) -> None:
@@ -423,18 +473,23 @@ def approve(
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
     # None: made before controllers were recorded, so assume any admin could have made it.
     controllers = req.credential_controller_ids
-    if any(
-        _controls(c, approver) for c in (controllers if controllers is not None else [ANY_ADMIN])
-    ):
+    request_side = controller_closure(
+        session, controllers if controllers is not None else [ANY_ADMIN]
+    )
+    if _overlap(session, request_side, {approver.id}):
         raise ForbiddenError(
             "segregation of duties: you issued the token or linked the sign-in this request "
-            "was made with (or it was linked before Weirkey recorded who linked it)"
+            "was made with, or created or set up an admin who did (or it was linked before "
+            "Weirkey recorded who linked it)"
         )
-    involved_actors = [session.get(Actor, i) for i in involved if i is not None]
-    if controlled_by != approver.id and any(_controls(controlled_by, a) for a in involved_actors):
+    request_side |= {i for i in involved if i is not None}
+    approver_side = controller_closure(session, [controlled_by]) - {approver.id}
+    if _overlap(session, request_side, approver_side):
         raise ForbiddenError(
-            "segregation of duties: someone this request involves issued your token or linked "
-            "your sign-in; ask another admin to issue your token or link your sign-in"
+            "segregation of duties: someone who could have made this request also issued your "
+            "token or linked your sign-in, directly or through an admin they set up; ask an "
+            "admin this request doesn't involve, and who didn't set up its credentials, to "
+            "issue your token or link your sign-in"
         )
     if not (approver.is_approver or approver.is_admin):
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")

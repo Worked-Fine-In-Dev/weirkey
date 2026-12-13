@@ -62,6 +62,8 @@ class Actor(Base):
     # The admin who last set external_id: they control which Slack/OIDC/Backstage login acts as it.
     external_id_set_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
+    # The admin who created it and was shown its first token; None for the bootstrap admin.
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_approver: Mapped[bool] = mapped_column(Boolean, default=False)
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)

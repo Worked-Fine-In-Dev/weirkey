@@ -26,7 +26,11 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
             raise InvalidInputError("owner_id must reference a human actor")
-    actor = Actor(**body.model_dump(), external_id_set_by_id=admin.id if body.external_id else None)
+    actor = Actor(
+        **body.model_dump(),
+        created_by_id=admin.id,
+        external_id_set_by_id=admin.id if body.external_id else None,
+    )
     session.add(actor)
     session.flush()
     token = issue_token(session, actor, issued_by=admin)
