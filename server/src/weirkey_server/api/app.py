@@ -23,18 +23,24 @@ from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
+from weirkey_server.terraform.argo import Argo
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
+from weirkey_server.terraform.buildkite import Buildkite
 from weirkey_server.terraform.circleci import CircleCi
 from weirkey_server.terraform.cloud_build import CloudBuild
 from weirkey_server.terraform.codebuild import CodeBuild
+from weirkey_server.terraform.flux import Flux
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
+from weirkey_server.terraform.harness import Harness
 from weirkey_server.terraform.hcp import HcpTerraform
 from weirkey_server.terraform.jenkins import Jenkins
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
+from weirkey_server.terraform.teamcity import TeamCity
+from weirkey_server.terraform.tekton import Tekton
 
 log = logging.getLogger(__name__)
 
@@ -107,6 +113,18 @@ def default_executors(
     circleci = CircleCi(
         circle_token.get_secret_value() if circle_token else None, settings.circleci_url, runs
     )
+    bk_token = settings.buildkite_token
+    buildkite = Buildkite(
+        bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
+    )
+    harness_token = settings.harness_token
+    harness = Harness(
+        harness_token.get_secret_value() if harness_token else None, settings.harness_url, runs
+    )
+    tc_token = settings.teamcity_token
+    teamcity = TeamCity(
+        tc_token.get_secret_value() if tc_token else None, settings.teamcity_url, runs
+    )
     runners: list[Runner] = [
         hcp,
         spacelift,
@@ -119,6 +137,12 @@ def default_executors(
         circleci,
         CodeBuild(runs),
         CloudBuild(runs),
+        buildkite,
+        teamcity,
+        Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
+        Argo(settings.kubeconfig, settings.argo_url, runs),
+        harness,
+        Flux(settings.kubeconfig),
     ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
@@ -129,7 +153,9 @@ def default_executors(
     )
     argocd = ArgoCd(settings.argocd_url, argocd_token.get_secret_value() if argocd_token else None)
     return {
-        "kubernetes": KubernetesExecutor(settings.kubeconfig),
+        "kubernetes": KubernetesExecutor(
+            settings.kubeconfig, access_namespace=settings.kubernetes_access_namespace
+        ),
         "terraform": TerraformExecutor({r.name: r for r in runners}),
         "ack": AckExecutor(settings.kubeconfig, git=git, argocd=argocd),
         "aso": AsoExecutor(settings.kubeconfig, git=git, argocd=argocd),

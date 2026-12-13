@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
     kubeconfig: str | None = None
+    kubernetes_access_namespace: str | None = None
     hcp_terraform_token: SecretStr | None = None
     hcp_terraform_address: str = "https://app.terraform.io"
     spacelift_endpoint: str | None = None
@@ -52,6 +53,14 @@ class Settings(BaseSettings):
     bitbucket_api_url: str = "https://api.bitbucket.org/2.0"
     circleci_token: SecretStr | None = None
     circleci_url: str = "https://circleci.com"
+    buildkite_token: SecretStr | None = None
+    buildkite_api_url: str = "https://api.buildkite.com"
+    harness_token: SecretStr | None = None
+    harness_url: str = "https://app.harness.io"
+    teamcity_url: str | None = None
+    teamcity_token: SecretStr | None = None
+    tekton_dashboard_url: str | None = None
+    argo_url: str | None = None
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
