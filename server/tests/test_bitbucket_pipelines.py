@@ -269,7 +269,8 @@ def test_the_example_pipeline() -> None:
         (root / "examples/bitbucket-pipelines/bitbucket-pipelines.yml").read_text()
     )
     variables, step = doc["pipelines"]["custom"]["weirkey"]
-    assert [v["name"] for v in variables["variables"]] == ["WEIRKEY_RUN_ID", "WEIRKEY_WORKSPACE"]
+    names = [v["name"] for v in variables["variables"]]
+    assert names == ["WEIRKEY_RUN_ID", "WEIRKEY_RUN_KEY", "WEIRKEY_WORKSPACE"]
     step = step["step"]
     assert step["deployment"] == "weirkey"
     script = step["script"]

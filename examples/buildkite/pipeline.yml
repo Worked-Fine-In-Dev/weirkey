@@ -1,6 +1,6 @@
 # .buildkite/pipeline.yml: the build Weirkey creates for an approved Terraform request. Weirkey
-# sets WEIRKEY_RUN_ID and WEIRKEY_WORKSPACE for its builds only. `$$` defers a variable to the job,
-# so pipeline upload doesn't paste values into the command.
+# sets WEIRKEY_RUN_ID, WEIRKEY_RUN_KEY and WEIRKEY_WORKSPACE for its builds only. `$$` defers a
+# variable to the job, so pipeline upload doesn't paste values into the command.
 steps:
   - label: "weirkey"
     # A secret whose access policy allows only Weirkey's builds of this pipeline and branch.

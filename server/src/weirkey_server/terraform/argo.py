@@ -1,11 +1,11 @@
 """Argo Workflows: Weirkey creates a Workflow from a WorkflowTemplate that runs Weirkey's step.
 
-The WorkflowTemplate (`config.template`, in `config.namespace`) sets the service account, checks
-out the `revision` parameter and runs `weirkey terraform run` after `terraform init`; see
-`examples/argo/workflow-template.yaml`. Weirkey passes the parameters `revision`,
-`weirkey-run-id` and `weirkey-workspace`, and sets only fields Argo's `templateReferencing:
-Strict` allows, so the template's service account can't be overridden. It reaches the cluster
-like the Tekton runner and may only get WorkflowTemplates and create and patch Workflows.
+The WorkflowTemplate (`config.template`, in `config.namespace`) sets the service account, checks out
+the `revision` parameter and runs `weirkey terraform run` after `terraform init`; see
+`examples/argo/workflow-template.yaml`. Weirkey passes the parameters `revision`, `weirkey-run-id`,
+`weirkey-run-key` and `weirkey-workspace`, and sets only fields Argo's `templateReferencing: Strict`
+allows, so the template's service account can't be overridden. It reaches the cluster like the
+Tekton runner and may only get WorkflowTemplates and create and patch Workflows.
 """
 
 import contextlib
@@ -51,7 +51,7 @@ class Argo(Tekton):
             "context": context,
         }
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         ns, template = plan["namespace"], plan["template"]
         self._call(
             plan,
@@ -78,6 +78,7 @@ class Argo(Tekton):
                     "parameters": [
                         {"name": "revision", "value": plan["ref"]},
                         {"name": "weirkey-run-id", "value": run_id},
+                        {"name": "weirkey-run-key", "value": run_key},
                         {"name": "weirkey-workspace", "value": plan["workspace"]},
                     ]
                 },

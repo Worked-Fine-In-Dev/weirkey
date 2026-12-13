@@ -1,9 +1,9 @@
 """CircleCI: Weirkey triggers a pipeline whose `weirkey` workflow runs Weirkey's step.
 
-The project's config on `config.ref` declares the `weirkey_run` and `workspace` pipeline
-parameters and a job that runs `weirkey terraform run` after `terraform init`; see
-`examples/circleci/config.yml`. Weirkey's token is a personal API token of a user who may
-trigger the project's pipelines (CircleCI API v2 takes no project tokens).
+The project's config on `config.ref` declares the `weirkey_run`, `weirkey_run_key` and `workspace`
+pipeline parameters and a job that runs `weirkey terraform run` after `terraform init`; see
+`examples/circleci/config.yml`. Weirkey's token is a personal API token of a user who may trigger
+the project's pipelines (CircleCI API v2 takes no project tokens).
 """
 
 import contextlib
@@ -71,9 +71,13 @@ class CircleCi(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"CircleCI request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         slug, ref = plan["repository"], plan["ref"]
-        parameters = {"weirkey_run": run_id, "workspace": plan["workspace"]}
+        parameters = {
+            "weirkey_run": run_id,
+            "weirkey_run_key": run_key,
+            "workspace": plan["workspace"],
+        }
         if plan.get("definition"):
             # GitHub App projects can only be triggered by pipeline definition.
             body: dict[str, Any] = {
@@ -95,7 +99,8 @@ class CircleCi(CiRunner):
         if resp.status_code != 201:
             raise ExecutorError(
                 f"CircleCI didn't start a pipeline on {ref} ({resp.status_code}): "
-                f"{_message(resp)}; its config needs the weirkey_run and workspace parameters"
+                f"{_message(resp)}; its config needs the weirkey_run, weirkey_run_key and "
+                "workspace parameters"
             )
         try:
             doc = resp.json()

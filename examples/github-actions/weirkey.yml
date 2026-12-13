@@ -7,6 +7,10 @@ on:
         description: Weirkey run ID
         required: true
         type: string
+      weirkey_run_key:
+        description: Weirkey run key
+        required: true
+        type: string
       workspace:
         description: Directory of the approved Terraform configuration
         required: true
@@ -41,4 +45,5 @@ jobs:
           api-url: ${{ vars.WEIRKEY_API_URL }}
           runner-token: ${{ secrets.WEIRKEY_RUNNER_TOKEN }}
           run: ${{ inputs.weirkey_run }}
+          run-key: ${{ inputs.weirkey_run_key }}
           working-directory: ${{ inputs.workspace }}

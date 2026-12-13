@@ -1,5 +1,6 @@
 # cloudbuild.yaml: the config of the manual trigger Weirkey runs for an approved Terraform request.
-# Weirkey passes the _WEIRKEY_RUN_ID and _WEIRKEY_WORKSPACE substitutions for its builds only.
+# Weirkey passes the _WEIRKEY_RUN_ID, _WEIRKEY_RUN_KEY and _WEIRKEY_WORKSPACE substitutions for
+# its builds only.
 # The timeout must cover a slow apply; Weirkey cancels a build only before its apply starts.
 steps:
   - name: python:3.13-slim-bookworm
@@ -13,6 +14,7 @@ steps:
         echo "invalid _WEIRKEY_RUN_ID or _WEIRKEY_WORKSPACE"; exit 1
       fi
       export WEIRKEY_RUN_ID="$_WEIRKEY_RUN_ID" WEIRKEY_WORKSPACE="$_WEIRKEY_WORKSPACE"
+      export WEIRKEY_RUN_KEY="${_WEIRKEY_RUN_KEY:-}"
       export GIT_COMMIT="$COMMIT_SHA"
       export WEIRKEY_PIPELINE_URL="https://console.cloud.google.com/cloud-build/builds;region=$LOCATION/$BUILD_ID?project=$PROJECT_ID"
       # Or use an image with your own Terraform.

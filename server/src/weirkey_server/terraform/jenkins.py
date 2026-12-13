@@ -1,10 +1,10 @@
 """Jenkins: Weirkey builds a Pipeline job whose Jenkinsfile runs Weirkey's step.
 
 The job (`config.job`, its full name such as `infra/weirkey`) takes the `weirkey_run` and
-`weirkey_workspace` string parameters (Jenkins would mix up `workspace` with `WORKSPACE`) and
-runs `weirkey terraform run` after `terraform init`; see `examples/jenkins/Jenkinsfile`.
-Weirkey signs in with a Jenkins user's API token, which needs Job/Build, Job/Cancel and Job/Read
-on that job.
+`weirkey_workspace` string parameters and the `weirkey_run_key` password parameter (Jenkins would
+mix up `workspace` with `WORKSPACE`) and runs `weirkey terraform run` after `terraform init`; see
+`examples/jenkins/Jenkinsfile`. Weirkey signs in with a Jenkins user's API token, which needs
+Job/Build, Job/Cancel and Job/Read on that job.
 """
 
 import base64
@@ -72,8 +72,12 @@ class Jenkins(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Jenkins request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
-        params = {"weirkey_run": run_id, "weirkey_workspace": plan["workspace"]}
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
+        params = {
+            "weirkey_run": run_id,
+            "weirkey_run_key": run_key,
+            "weirkey_workspace": plan["workspace"],
+        }
         resp = self._send("POST", f"{self._job(plan)}/buildWithParameters", data=params)
         if resp.status_code in (401, 403):
             raise ExecutorError(f"Jenkins refused the token ({resp.status_code})")
@@ -82,7 +86,7 @@ class Jenkins(CiRunner):
         if not resp.is_success:
             raise ExecutorError(
                 f"Jenkins didn't build {plan['repository']} ({resp.status_code}); "
-                "it needs the weirkey_run and weirkey_workspace parameters"
+                "it needs the weirkey_run, weirkey_run_key and weirkey_workspace parameters"
             )
         queued = QUEUE.search(urlsplit(resp.headers.get("location", "")).path)
         return {"run": run_id, "queue": int(queued.group(1)) if queued else None}

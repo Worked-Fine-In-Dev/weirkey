@@ -2,8 +2,8 @@
 
 The build configuration (its ID in `config.build_configuration`) builds `config.ref` with a step
 that runs `weirkey terraform run` after `terraform init`; see `examples/teamcity/`. Weirkey passes
-`WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE` as `env.` build parameters. Its token is an access token
-of a TeamCity user who may run that configuration's builds.
+`WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE` as `env.` build parameters. Its token is
+an access token of a TeamCity user who may run that configuration's builds.
 """
 
 import contextlib
@@ -62,7 +62,7 @@ class TeamCity(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"TeamCity request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         build_type, ref = plan["repository"], plan["ref"]
         body = {
             "buildType": {"id": build_type},
@@ -72,6 +72,7 @@ class TeamCity(CiRunner):
             "properties": {
                 "property": [
                     {"name": "env.WEIRKEY_RUN_ID", "value": run_id},
+                    {"name": "env.WEIRKEY_RUN_KEY", "value": run_key},
                     {"name": "env.WEIRKEY_WORKSPACE", "value": plan["workspace"]},
                 ]
             },

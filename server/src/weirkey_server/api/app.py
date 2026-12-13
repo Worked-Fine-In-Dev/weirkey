@@ -79,11 +79,14 @@ def default_executors(
         secret.get_secret_value() if secret else None,
     )
     runs = Runs(session_factory) if session_factory and settings.runner_token else None
+    atlantis_runs = (
+        Runs(session_factory) if session_factory and settings.atlantis_runner_token else None
+    )
     atlantis_token = settings.atlantis_token
     atlantis = Atlantis(
         settings.atlantis_url,
         atlantis_token.get_secret_value() if atlantis_token else None,
-        runs,
+        atlantis_runs,
     )
     gh_token = settings.github_actions_token
     github = GitHubActions(

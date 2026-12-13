@@ -54,7 +54,7 @@ class Atlantis:
         if not (self._url and self._token and self._runs):
             raise ExecutorError(
                 "Atlantis is not set up here; set WEIRKEY_ATLANTIS_URL, WEIRKEY_ATLANTIS_TOKEN "
-                "and WEIRKEY_RUNNER_TOKEN"
+                "and WEIRKEY_ATLANTIS_RUNNER_TOKEN"
             )
         runs, project = self._runs, plan["workspace"]
         key = lock_key(self.name, plan["repository"], project)

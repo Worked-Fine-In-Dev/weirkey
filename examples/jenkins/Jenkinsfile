@@ -9,6 +9,7 @@ pipeline {
   }
   parameters {
     string(name: 'weirkey_run', defaultValue: '', description: 'Weirkey run ID, set only by Weirkey')
+    password(name: 'weirkey_run_key', defaultValue: '', description: 'Weirkey run key, set only by Weirkey')
     string(name: 'weirkey_workspace', defaultValue: '.', description: 'Directory of the approved Terraform configuration')
   }
   environment {
@@ -26,7 +27,10 @@ pipeline {
             "GIT_COMMIT=${source.GIT_COMMIT}",
           ]) {
             // Scope this credential and the cloud credentials to a folder holding only this job.
-            withCredentials([string(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN')]) {
+            // A secret file, not a variable: Terraform runs as the agent's user, who can read
+            // the environment of the processes Jenkins runs the script under. The step removes
+            // the file before Terraform starts.
+            withCredentials([file(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN_FILE')]) {
               sh '''
                 set -eu
                 if [ -z "$WEIRKEY_RUN_ID" ]; then echo "only Weirkey builds this job"; exit 1; fi
@@ -45,7 +49,7 @@ pipeline {
                 # The saved plan holds Terraform's values: keep it out of the browsable workspace.
                 PLANFILE="$(mktemp -d)/weirkey.tfplan" && export PLANFILE
                 trap 'rm -rf "$(dirname "$PLANFILE")"' EXIT
-                "$venv/bin/weirkey" terraform run
+                WEIRKEY_RUN_KEY="$weirkey_run_key" "$venv/bin/weirkey" terraform run
               '''
             }
           }

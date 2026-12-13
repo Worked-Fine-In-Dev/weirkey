@@ -82,6 +82,7 @@ class FakeCircleCi:
         env = {
             **self.env,
             "WEIRKEY_RUN_ID": parameters["weirkey_run"],
+            "WEIRKEY_RUN_KEY": parameters["weirkey_run_key"],
             "WEIRKEY_WORKSPACE": parameters["workspace"],
             "CIRCLE_BRANCH": self.branch,
         }
@@ -225,7 +226,11 @@ def test_a_github_app_project_triggers_its_pipeline_definition(client, fake, ask
     [
         (401, "CircleCI refused the token (401)"),
         (404, "CircleCI has no project gh/acme/infra"),
-        (400, "Project not set up; its config needs the weirkey_run and workspace parameters"),
+        (
+            400,
+            "Project not set up; its config needs the weirkey_run, weirkey_run_key and workspace "
+            "parameters",
+        ),
         (200, "CircleCI didn't start a pipeline on main (200)"),
     ],
 )
@@ -272,11 +277,12 @@ HASHED_INSTALL = (
 def test_the_example_config() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/circleci/config.yml").read_text())
-    assert list(doc["parameters"]) == ["weirkey_run", "workspace"]
+    assert list(doc["parameters"]) == ["weirkey_run", "weirkey_run_key", "workspace"]
     job = doc["jobs"]["weirkey"]
     env = job["environment"]
     assert env["WEIRKEY_API_URL"].startswith("https://")
     assert env["WEIRKEY_RUN_ID"] == "<< pipeline.parameters.weirkey_run >>"
+    assert env["WEIRKEY_RUN_KEY"] == "<< pipeline.parameters.weirkey_run_key >>"
     (run,) = [s["run"] for s in job["steps"] if isinstance(s, dict) and "run" in s]
     script = run["command"]
     lines = [line.strip() for line in script.splitlines()]

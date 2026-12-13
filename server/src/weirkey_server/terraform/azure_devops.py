@@ -1,7 +1,7 @@
 """Azure DevOps Pipelines: Weirkey runs a pipeline whose job runs Weirkey's step.
 
-The pipeline (`config.pipeline`, its numeric ID) declares the `weirkey_run` and `workspace`
-runtime parameters and runs `weirkey terraform run` after `terraform init`; see
+The pipeline (`config.pipeline`, its numeric ID) declares the `weirkey_run`, `weirkey_run_key` and
+`workspace` runtime parameters and runs `weirkey terraform run` after `terraform init`; see
 `examples/azure-devops/weirkey.azure-pipelines.yml`. Weirkey's token (a personal access token,
 or a service principal's Entra token) needs the Build "Read & execute" scope.
 """
@@ -88,10 +88,14 @@ class AzureDevOps(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Azure DevOps request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         body = {
             "resources": {"repositories": {"self": {"refName": f"refs/heads/{plan['ref']}"}}},
-            "templateParameters": {"weirkey_run": run_id, "workspace": plan["workspace"]},
+            "templateParameters": {
+                "weirkey_run": run_id,
+                "weirkey_run_key": run_key,
+                "workspace": plan["workspace"],
+            },
         }
         url = f"{self._project(plan)}/pipelines/{int(plan['pipeline'])}/runs"
         resp = self._send("POST", url, body)
@@ -105,7 +109,8 @@ class AzureDevOps(CiRunner):
         if not resp.is_success:
             raise ExecutorError(
                 f"Azure DevOps didn't run the pipeline on {plan['ref']} ({resp.status_code}): "
-                f"{_message(resp)}; it needs the weirkey_run and workspace parameters"
+                f"{_message(resp)}; it needs the weirkey_run, weirkey_run_key and workspace "
+                "parameters"
             )
         try:
             doc = resp.json()

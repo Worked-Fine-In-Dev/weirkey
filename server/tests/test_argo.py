@@ -93,7 +93,7 @@ class FakeArgo:
         assert spec["workflowTemplateRef"] == {"name": "weirkey"}
         assert set(spec) <= STRICT, "Argo's templateReferencing: Strict would reject the Workflow"
         params = {p["name"]: p["value"] for p in spec["arguments"]["parameters"]}
-        assert set(params) == {"revision", "weirkey-run-id", "weirkey-workspace"}
+        assert set(params) == {"revision", "weirkey-run-id", "weirkey-run-key", "weirkey-workspace"}
         assert params["revision"] == "main" and params["weirkey-workspace"] == "live/pay"
         self.calls.append("create")
         if self.status:
@@ -102,6 +102,7 @@ class FakeArgo:
             self.step(
                 {
                     "WEIRKEY_RUN_ID": params["weirkey-run-id"],
+                    "WEIRKEY_RUN_KEY": params["weirkey-run-key"],
                     "WEIRKEY_WORKSPACE": params["weirkey-workspace"],
                 }
             )
@@ -295,7 +296,7 @@ def test_a_controller_instance_id_labels_the_workflow() -> None:
     scope = {"action": "terraform.apply", "resources": ["a_b.c"]}
     argo = Argo(None, None, None, lambda plan: Api())
     plan = argo.describe(Grant("r", "infra", {**CONFIG, "instance_id": "prod"}, scope, utcnow()))
-    argo._start({**plan, "workspace": "live/pay"}, "run")
+    argo._start({**plan, "workspace": "live/pay"}, "run", "key")
     assert created["metadata"]["labels"][INSTANCE_LABEL] == "prod"
 
 
@@ -324,13 +325,21 @@ def test_the_example_template() -> None:
     assert [p["name"] for p in spec["arguments"]["parameters"]] == [
         "revision",
         "weirkey-run-id",
+        "weirkey-run-key",
         "weirkey-workspace",
     ]
     (template,) = spec["templates"]
     step = template["script"]
     env = {e["name"]: e for e in step["env"]}
     assert env["WEIRKEY_RUN_ID"]["value"] == "{{workflow.parameters.weirkey-run-id}}"
-    assert env["WEIRKEY_RUNNER_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "weirkey-runner"
+    assert env["WEIRKEY_RUN_KEY"]["value"] == "{{workflow.parameters.weirkey-run-key}}"
+    # The token reaches the step as a file only the init container copied from the Secret.
+    assert not any("valueFrom" in e for e in step["env"])
+    (copy,) = template["initContainers"]
+    secret = next(v["name"] for v in spec["volumes"] if "secret" in v)
+    assert secret in [m["name"] for m in copy["volumeMounts"]]
+    assert secret not in [m["name"] for m in step["volumeMounts"]]
+    assert copy["command"][-1] == env["WEIRKEY_RUNNER_TOKEN_FILE"]["value"]
     script = step["source"]
     assert "{{" not in script, "Argo would substitute parameters into the script"
     # A fresh venv in the step's own temporary directory, with only the hashed wheels.

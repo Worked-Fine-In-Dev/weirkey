@@ -1,14 +1,22 @@
 """`weirkey terraform plan|apply|run`: the Weirkey step in an Atlantis workflow or CI job.
 
 The step plans only what Weirkey approved, has Weirkey check the plan, and applies that saved
-plan only if Weirkey allows it. It reads WEIRKEY_API_URL and WEIRKEY_RUNNER_TOKEN, and finds
+plan only if Weirkey allows it. It reads WEIRKEY_API_URL and the runner token, and finds
 its branch and commit in the variables Atlantis or the CI system sets. Atlantis
 runs `plan` and `apply` in its two phases; a CI job runs both at once with `run`.
+
+The runner token comes from file descriptor WEIRKEY_RUNNER_TOKEN_FD, the file
+WEIRKEY_RUNNER_TOKEN_FILE (removed once read) or WEIRKEY_RUNNER_TOKEN. A CI job also gets the
+run's key, WEIRKEY_RUN_KEY, from Weirkey; an Atlantis plan step gets it when it claims the run and
+leaves it beside the planfile for the apply phase. Terraform never gets either.
 """
 
+import contextlib
+import ctypes
 import json
 import os
 import subprocess
+import sys
 from typing import Annotated, Any, NoReturn
 
 import httpx
@@ -25,6 +33,15 @@ WorkspaceOpt = Annotated[
         "--workspace",
         envvar="WEIRKEY_WORKSPACE",
         help="With --run: the directory Weirkey started the pipeline for.",
+    ),
+]
+RunKeyOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--run-key",
+        envvar="WEIRKEY_RUN_KEY",
+        help="With --run: the run key Weirkey started the pipeline with.",
+        show_default=False,
     ),
 ]
 ProjectOpt = Annotated[
@@ -88,7 +105,14 @@ TerraformOpt = Annotated[
 ]
 
 
-SECRETS = {"WEIRKEY_RUNNER_TOKEN", "WEIRKEY_TOKEN"}
+SECRETS = {
+    "WEIRKEY_RUNNER_TOKEN",
+    "WEIRKEY_RUNNER_TOKEN_FD",
+    "WEIRKEY_RUNNER_TOKEN_FILE",
+    "WEIRKEY_RUN_KEY",
+    "WEIRKEY_TOKEN",
+}
+PR_SET_DUMPABLE = 4
 
 
 def _fail(message: str) -> NoReturn:
@@ -96,10 +120,45 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(1)
 
 
-def make_http() -> httpx.Client:
-    token = os.environ.get("WEIRKEY_RUNNER_TOKEN")
+def _undumpable() -> None:
+    """Keep other processes of this user, Terraform's among them, out of this one's memory,
+    environment and file descriptors (/proc/<pid>/mem, environ, fd)."""
+    if sys.platform != "linux":
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        _fail(f"could not protect the runner token: {os.strerror(ctypes.get_errno())}")
+
+
+def _runner_token() -> str:
+    """The runner token, gone from wherever it came from before Terraform starts."""
+    if fd := os.environ.pop("WEIRKEY_RUNNER_TOKEN_FD", None):
+        try:
+            with os.fdopen(int(fd), encoding="utf-8") as f:
+                token = f.read()
+        except (OSError, ValueError) as exc:
+            _fail(f"could not read the runner token from WEIRKEY_RUNNER_TOKEN_FD: {exc}")
+    elif path := os.environ.pop("WEIRKEY_RUNNER_TOKEN_FILE", None):
+        try:
+            with open(path, encoding="utf-8") as f:
+                token = f.read()
+            os.unlink(path)
+        except OSError as exc:
+            _fail(f"could not read and remove WEIRKEY_RUNNER_TOKEN_FILE: {exc}")
+    else:
+        token = os.environ.pop("WEIRKEY_RUNNER_TOKEN", "")
+    token = token.strip()
     if not token:
-        _fail("set WEIRKEY_RUNNER_TOKEN to the Weirkey server's runner token")
+        _fail(
+            "pass the Weirkey server's runner token in WEIRKEY_RUNNER_TOKEN_FD, "
+            "WEIRKEY_RUNNER_TOKEN_FILE or WEIRKEY_RUNNER_TOKEN"
+        )
+    return token
+
+
+def make_http() -> httpx.Client:
+    _undumpable()
+    token = _runner_token()
     url = os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
     return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
 
@@ -119,22 +178,35 @@ def _call(http: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]
     return doc
 
 
+def _key_file(planfile: str) -> str:
+    return f"{planfile}.weirkey-key"
+
+
 def _claim(
     http: httpx.Client,
     run: str | None,
+    run_key: str | None,
     project: str | None,
     branch: str | None,
     directory: str | None = None,
     commit: str | None = None,
+    planfile: str | None = None,
 ) -> dict[str, Any]:
+    """Claim the run; the result's `run_key` is the key every later call for it sends."""
     if branch:
         branch = branch.removeprefix("refs/heads/")  # Azure DevOps gives the full ref
     if run:
-        body = {"run_id": run, "branch": branch, "workspace": directory}
-        return _call(http, "/v1/terraform/runs/claim", body)
+        if not run_key:
+            _fail("pass --run-key or set WEIRKEY_RUN_KEY to the key Weirkey started the run with")
+        body = {"run_id": run, "run_key": run_key, "branch": branch, "workspace": directory}
+        return {**_call(http, "/v1/terraform/runs/claim", body), "run_key": run_key}
     owner, name = os.environ.get("BASE_REPO_OWNER"), os.environ.get("BASE_REPO_NAME")
-    if not (owner and name and project):
+    if not (owner and name and project and planfile):
         _fail("pass --run, or run inside an Atlantis project (no PROJECT_NAME set)")
+    # A plan step got the run's key when it claimed the run, and left it for the next phase.
+    saved = None
+    with contextlib.suppress(FileNotFoundError), open(_key_file(planfile), encoding="utf-8") as f:
+        saved = f.read().strip() or None
     body = {
         "runner": "atlantis",
         "repository": f"{owner}/{name}",
@@ -142,11 +214,24 @@ def _claim(
         "branch": branch,
         "pull_num": os.environ.get("PULL_NUM"),
         "commit": commit,
+        "run_key": saved,
     }
     head_owner, head_name = os.environ.get("HEAD_REPO_OWNER"), os.environ.get("HEAD_REPO_NAME")
     if head_owner and head_name:
         body["head_repository"] = f"{head_owner}/{head_name}"
-    return _call(http, "/v1/terraform/runs/claim", body)
+    claimed = _call(http, "/v1/terraform/runs/claim", body)
+    if claimed.get("run_key"):
+        fd = os.open(_key_file(planfile), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(claimed["run_key"])
+    else:
+        claimed["run_key"] = saved
+    return claimed
+
+
+def _forget_key(planfile: str) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(_key_file(planfile))
 
 
 def _binary(terraform: str | None) -> str:
@@ -167,7 +252,8 @@ def _atlantis_workspace() -> str | None:
 def _env() -> dict[str, str]:
     """Atlantis's project workspace, whatever workspace the checkout was left in.
 
-    Weirkey's tokens stay out: providers, modules and `external` programs see the environment.
+    Weirkey's token and run key stay out of it, since providers, modules and `external`
+    programs can read it.
 
     `default` is left unset: Atlantis doesn't select it either, and a `cloud` block naming its
     own workspace rejects TF_WORKSPACE=default.
@@ -213,7 +299,7 @@ def _plan(
     terraform: str,
     url: str | None,
 ) -> dict[str, Any]:
-    rid, action = claimed["id"], claimed["action"]
+    rid, action, key = claimed["id"], claimed["action"], claimed["run_key"]
     args = [terraform, "plan", "-input=false", f"-out={planfile}"]
     args += ["-destroy"] if action == "terraform.destroy" else []
     args += [f"-target={t}" for t in claimed["targets"]]
@@ -222,15 +308,16 @@ def _plan(
         # Atlantis's own plan step uses this file too.
         args += ["-var-file", f"env/{workspace}.tfvars"]
     if _terraform(*args).returncode != 0:
-        failed = {"commit": commit, "ok": False, "detail": "terraform plan failed"}
+        failed = {"run_key": key, "commit": commit, "ok": False, "detail": "terraform plan failed"}
         _call(http, f"/v1/terraform/runs/{rid}/result", failed)
         _fail("terraform plan failed")
     shown = _terraform(terraform, "show", "-json", planfile, capture=True)
     if shown.returncode != 0:
-        failed = {"commit": commit, "ok": False, "detail": "terraform show failed"}
+        failed = {"run_key": key, "commit": commit, "ok": False, "detail": "terraform show failed"}
         _call(http, f"/v1/terraform/runs/{rid}/result", failed)
         _fail(f"terraform show failed: {shown.stderr.strip()}")
     report = {
+        "run_key": key,
         "commit": commit,
         "url": url,
         "resource_changes": _resource_changes(json.loads(shown.stdout)),
@@ -247,10 +334,19 @@ def _plan(
     return verdict
 
 
-def _apply(http: httpx.Client, rid: str, planfile: str, commit: str | None, terraform: str) -> None:
-    started = _call(http, f"/v1/terraform/runs/{rid}/apply", {"commit": commit})
+def _apply(
+    http: httpx.Client, claimed: dict[str, Any], planfile: str, commit: str | None, terraform: str
+) -> None:
+    rid, key = claimed["id"], claimed["run_key"]
+    started = _call(http, f"/v1/terraform/runs/{rid}/apply", {"run_key": key, "commit": commit})
+    _forget_key(planfile)
     code = _terraform(terraform, "apply", "-input=false", planfile).returncode
-    result = {"commit": commit, "ok": code == 0, "apply_token": started["apply_token"]}
+    result = {
+        "run_key": key,
+        "commit": commit,
+        "ok": code == 0,
+        "apply_token": started["apply_token"],
+    }
     if code != 0:
         result["detail"] = f"terraform apply exited {code}"
     _call(http, f"/v1/terraform/runs/{rid}/result", result)
@@ -262,6 +358,7 @@ def _apply(http: httpx.Client, rid: str, planfile: str, commit: str | None, terr
 def plan(
     planfile: PlanfileOpt,
     run: RunOpt = None,
+    run_key: RunKeyOpt = None,
     directory: WorkspaceOpt = None,
     project: ProjectOpt = None,
     branch: BranchOpt = None,
@@ -272,7 +369,7 @@ def plan(
     """Plan only the approved addresses, then have Weirkey check the plan."""
     terraform = _binary(terraform)
     with make_http() as http:
-        claimed = _claim(http, run, project, branch, directory, commit)
+        claimed = _claim(http, run, run_key, project, branch, directory, commit, planfile)
         _plan(http, claimed, planfile, commit, terraform, url)
 
 
@@ -280,6 +377,7 @@ def plan(
 def apply(
     planfile: PlanfileOpt,
     run: RunOpt = None,
+    run_key: RunKeyOpt = None,
     directory: WorkspaceOpt = None,
     project: ProjectOpt = None,
     branch: BranchOpt = None,
@@ -289,18 +387,14 @@ def apply(
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
     terraform = _binary(terraform)
     with make_http() as http:
-        _apply(
-            http,
-            _claim(http, run, project, branch, directory, commit)["id"],
-            planfile,
-            commit,
-            terraform,
-        )
+        claimed = _claim(http, run, run_key, project, branch, directory, commit, planfile)
+        _apply(http, claimed, planfile, commit, terraform)
 
 
 @app.command("run")
 def run_(
     run: RunOpt = None,
+    run_key: RunKeyOpt = None,
     directory: WorkspaceOpt = None,
     branch: BranchOpt = None,
     commit: CommitOpt = None,
@@ -313,7 +407,7 @@ def run_(
     if not run:
         _fail("pass --run or set WEIRKEY_RUN_ID to the run Weirkey started this pipeline for")
     with make_http() as http:
-        claimed = _claim(http, run, None, branch, directory)
+        claimed = _claim(http, run, run_key, None, branch, directory)
         verdict = _plan(http, claimed, planfile, commit, terraform, url)
         if verdict["apply"]:
-            _apply(http, claimed["id"], planfile, commit, terraform)
+            _apply(http, claimed, planfile, commit, terraform)

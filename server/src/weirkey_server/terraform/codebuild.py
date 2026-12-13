@@ -2,7 +2,8 @@
 
 The project (`config.project` in `config.region`) builds `config.ref` with a buildspec that runs
 `weirkey terraform run` after `terraform init`; see `examples/aws-codebuild/buildspec.yml`.
-Weirkey passes `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE` as environment variable overrides. It signs
+Weirkey passes `WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE` as environment variable
+overrides. It signs
 in with AWS's default credentials (IRSA, EKS Pod Identity, an instance role or the usual
 variables), which need `codebuild:StartBuild` and `codebuild:StopBuild` on that project.
 """
@@ -88,7 +89,7 @@ class CodeBuild(CiRunner):
             raise ExecutorError(f"CodeBuild request failed: {type(exc).__name__}") from None
         return result
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         project = plan["repository"].split("/", 1)[1]
         build = self._call(
             plan,
@@ -99,6 +100,7 @@ class CodeBuild(CiRunner):
             idempotencyToken=run_id,
             environmentVariablesOverride=[
                 {"name": "WEIRKEY_RUN_ID", "value": run_id, "type": "PLAINTEXT"},
+                {"name": "WEIRKEY_RUN_KEY", "value": run_key, "type": "PLAINTEXT"},
                 {"name": "WEIRKEY_WORKSPACE", "value": plan["workspace"], "type": "PLAINTEXT"},
             ],
         ).get("build")

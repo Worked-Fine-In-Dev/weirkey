@@ -1,5 +1,6 @@
 # buildspec.yml (or the CodeBuild project's buildspec): the build Weirkey starts for an approved
-# Terraform request. Weirkey sets WEIRKEY_RUN_ID and WEIRKEY_WORKSPACE for its builds only.
+# Terraform request. Weirkey sets WEIRKEY_RUN_ID, WEIRKEY_RUN_KEY and WEIRKEY_WORKSPACE for its
+# builds only.
 # Set the project's build timeout long enough for a slow apply; Weirkey stops a build only
 # before its apply starts.
 version: 0.2

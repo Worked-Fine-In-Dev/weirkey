@@ -12,26 +12,49 @@ spec:
     parameters:
       - name: revision
       - name: weirkey-run-id
+      - name: weirkey-run-key
       - name: weirkey-workspace
+  volumes:
+    - name: weirkey-runner
+      secret:
+        secretName: weirkey-runner
+    - name: weirkey-token
+      emptyDir:
+        medium: Memory
   templates:
     - name: weirkey
+      # Terraform runs as the step's user, who can read the environment of Argo's executor, the
+      # step's parent. So the token isn't a variable: this container copies it to a file the
+      # step removes before Terraform starts, and only it mounts the Secret.
+      initContainers:
+        - name: weirkey-token
+          image: REPLACE_WITH_IMAGE
+          command: [install, -m, "600", /var/run/weirkey-runner/token, /var/run/weirkey/token]
+          volumeMounts:
+            - name: weirkey-runner
+              mountPath: /var/run/weirkey-runner
+              readOnly: true
+            - name: weirkey-token
+              mountPath: /var/run/weirkey
       script:
         # An image with git, Terraform and Python 3.12 or newer; pin it by digest.
         image: REPLACE_WITH_IMAGE
         command: [sh]
+        volumeMounts:
+          - name: weirkey-token
+            mountPath: /var/run/weirkey
         # Parameters reach the script only as variables, so a value can't change the script.
         env:
           - name: REVISION
             value: "{{workflow.parameters.revision}}"
           - name: WEIRKEY_RUN_ID
             value: "{{workflow.parameters.weirkey-run-id}}"
+          - name: WEIRKEY_RUN_KEY
+            value: "{{workflow.parameters.weirkey-run-key}}"
           - name: WEIRKEY_WORKSPACE
             value: "{{workflow.parameters.weirkey-workspace}}"
-          - name: WEIRKEY_RUNNER_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: weirkey-runner
-                key: token
+          - name: WEIRKEY_RUNNER_TOKEN_FILE
+            value: /var/run/weirkey/token
         source: |
           set -eu
           if ! printf '%s' "$WEIRKEY_RUN_ID" | grep -Eqx '[0-9a-f-]{36}' ||
