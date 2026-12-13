@@ -125,12 +125,14 @@ jobs:
           node-version: "24"
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Trusted publishing needs npm 11.5.1 or later
+      - name: Staged publishing needs npm 11.15.0 or later
         run: |
           found=$(npm --version)
-          printf '%s\n' 11.5.1 "$found" | sort -V -C \
-            || { echo "::error::npm $found is older than 11.5.1"; exit 1; }
-      - name: Publish, skipping versions already on npm so a re-run finishes the rest
+          printf '%s\n' 11.15.0 "$found" | sort -V -C \
+            || { echo "::error::npm $found is older than 11.15.0"; exit 1; }
+      # Stages each version; a maintainer approves it with 2FA on npmjs.com before it goes
+      # public. npm can't see staged versions, so approve them before re-running this job.
+      - name: Stage, skipping versions already on npm so a re-run finishes the rest
         run: |
           for tarball in npm/*.tgz; do
             spec=$(tar -xOzf "$tarball" package/package.json | jq -r '.name + "@" + .version')
@@ -139,7 +141,8 @@ jobs:
               continue
             fi
             # ./ keeps npm from reading npm/<name>.tgz as a GitHub user/repo.
-            npm publish "./$tarball" --access public --provenance --ignore-scripts
+            npm stage publish "./$tarball" --access public --provenance --ignore-scripts
+            echo "- \`$spec\` is staged: approve it under *Staged Packages* on npmjs.com" >> "$GITHUB_STEP_SUMMARY"
           done
 
   image-and-chart:

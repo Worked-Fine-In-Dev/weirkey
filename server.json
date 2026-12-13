@@ -16,12 +16,12 @@
     "subfolder": "sdk-python"
   },
   "websiteUrl": "https://github.com/Worked-Fine-In-Dev/weirkey",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "weirkey",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {

@@ -44,8 +44,10 @@ in the `release` environment.
    that already exists, so publish a first version of `weirkey` and `backstage-plugin-weirkey` by
    hand. Then on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
    organization `Worked-Fine-In-Dev`, repository `weirkey`, workflow `release.yml`, environment
-   `release`. Under *Publishing access* choose *Require two-factor authentication and disallow
-   tokens*. Trusted publishing also adds npm provenance to each version.
+   `release`. Leave *Allowed actions → npm publish* unchecked, so the workflow can only stage
+   versions (`npm stage publish`) and a maintainer approves each one with 2FA. Under *Publishing
+   access* choose *Require two-factor authentication and disallow tokens*. Trusted publishing
+   also adds npm provenance to each version.
 8. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
    grants the `io.github.Worked-Fine-In-Dev/*` namespace. The registry only accepts the listing if
    the `weirkey` PyPI description contains `<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->`
@@ -76,8 +78,14 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 # bump the versions above (npm version X.Y.Z --no-git-tag-version in each npm package, uv lock,
 # and regenerate server/openapi.json), merge to main, then:
 git tag vX.Y.Z && git push origin vX.Y.Z
-# then approve the run under Actions → release → Review deployments
+# then approve the run under Actions → release → Review deployments, and once the npm job has
+# staged both packages, approve them with 2FA under Staged Packages on npmjs.com
+# (or npm stage list, then npm stage approve <stage-id>)
 ```
+
+`github-release` waits only for the npm job to stage the packages, not for their approval. If
+the npm job fails after staging one of them, approve that one before re-running the job, since
+npm can't stage a version twice and can't see staged versions.
 
 ## Verifying a release
 
@@ -85,6 +93,6 @@ The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attes
 repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image:
 
 ```bash
-gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.1 --repo Worked-Fine-In-Dev/weirkey
-gh attestation verify weirkey-0.2.1-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
+gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.2 --repo Worked-Fine-In-Dev/weirkey
+gh attestation verify weirkey-0.2.2-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
 ```
