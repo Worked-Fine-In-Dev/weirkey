@@ -54,6 +54,7 @@
 | `WEIRKEY_HARNESS_TOKEN`           | unset (Harness runs refused) |
 | `WEIRKEY_HARNESS_URL`             | `https://app.harness.io` |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
+| `WEIRKEY_ATLANTIS_RUNNER_TOKEN`   | unset (Atlantis step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
 | `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
@@ -62,8 +63,8 @@
 | `WEIRKEY_ARGOCD_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
-`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY` and `WEIRKEY_RUNNER_TOKEN` must be at
-least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
+`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY`, `WEIRKEY_RUNNER_TOKEN` and
+`WEIRKEY_ATLANTIS_RUNNER_TOKEN` must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set

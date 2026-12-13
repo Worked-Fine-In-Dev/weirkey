@@ -8,6 +8,7 @@ spec:
   params:
     - name: revision
     - name: weirkey-run-id
+    - name: weirkey-run-key
     - name: weirkey-workspace
   tasks:
     - name: weirkey
@@ -18,30 +19,54 @@ spec:
           value: $(params.revision)
         - name: weirkey-run-id
           value: $(params.weirkey-run-id)
+        - name: weirkey-run-key
+          value: $(params.weirkey-run-key)
         - name: weirkey-workspace
           value: $(params.weirkey-workspace)
       taskSpec:
         params:
           - name: revision
           - name: weirkey-run-id
+          - name: weirkey-run-key
           - name: weirkey-workspace
+        volumes:
+          - name: weirkey-runner
+            secret:
+              secretName: weirkey-runner
+          - name: weirkey-token
+            emptyDir:
+              medium: Memory
         steps:
+          # Terraform runs as the step's user, who can read the environment of Tekton's
+          # entrypoint, the step's parent. So the token isn't a variable: this step copies it to
+          # a file the next one removes before Terraform starts, and only it mounts the Secret.
+          - name: weirkey-token
+            image: REPLACE_WITH_IMAGE
+            command: [install, -m, "600", /var/run/weirkey-runner/token, /var/run/weirkey/token]
+            volumeMounts:
+              - name: weirkey-runner
+                mountPath: /var/run/weirkey-runner
+                readOnly: true
+              - name: weirkey-token
+                mountPath: /var/run/weirkey
           - name: weirkey
             # An image with git, Terraform and Python 3.12 or newer; pin it by digest.
             image: REPLACE_WITH_IMAGE
+            volumeMounts:
+              - name: weirkey-token
+                mountPath: /var/run/weirkey
             # Params reach the script only as variables, so a value can't change the script.
             env:
               - name: REVISION
                 value: $(params.revision)
               - name: WEIRKEY_RUN_ID
                 value: $(params.weirkey-run-id)
+              - name: WEIRKEY_RUN_KEY
+                value: $(params.weirkey-run-key)
               - name: WEIRKEY_WORKSPACE
                 value: $(params.weirkey-workspace)
-              - name: WEIRKEY_RUNNER_TOKEN
-                valueFrom:
-                  secretKeyRef:
-                    name: weirkey-runner
-                    key: token
+              - name: WEIRKEY_RUNNER_TOKEN_FILE
+                value: /var/run/weirkey/token
             script: |
               #!/bin/sh
               set -eu

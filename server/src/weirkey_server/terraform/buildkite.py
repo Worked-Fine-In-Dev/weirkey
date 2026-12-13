@@ -2,8 +2,9 @@
 
 The pipeline (`config.repository`, as `org/pipeline`) builds `config.ref` with a step that runs
 `weirkey terraform run` after `terraform init`; see `examples/buildkite/pipeline.yml`. Weirkey
-passes `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE` as build environment variables. Its token is a
-Buildkite API access token with the write_builds scope for the pipeline's organization.
+passes `WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE` as build environment variables.
+Its token is a Buildkite API access token with the write_builds scope for the pipeline's
+organization.
 """
 
 import contextlib
@@ -61,13 +62,17 @@ class Buildkite(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Buildkite request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         repo, ref = plan["repository"], plan["ref"]
         body = {
             "commit": "HEAD",
             "branch": ref,
             "message": f"Weirkey run {run_id}",
-            "env": {"WEIRKEY_RUN_ID": run_id, "WEIRKEY_WORKSPACE": plan["workspace"]},
+            "env": {
+                "WEIRKEY_RUN_ID": run_id,
+                "WEIRKEY_RUN_KEY": run_key,
+                "WEIRKEY_WORKSPACE": plan["workspace"],
+            },
         }
         resp = self._send(repo, "POST", "", body)
         if resp.status_code in (401, 403):

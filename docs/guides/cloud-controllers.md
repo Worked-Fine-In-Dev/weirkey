@@ -101,10 +101,18 @@ another project or a `folders/<number>` or `organizations/<number>` path, outsid
 Google's public image projects such as `debian-cloud` and from those listed in the system's
 `config.image_projects`, except in IAM `resourceRef`s). Google writes some paths with the project number
 (`projects/123456789/...`); those are refused unless the system's config sets
-`"project_number": "123456789"`; so are folder or organization annotations in the system's config. A `projectRef`, or a
+`"project_number": "123456789"`; so are folder or organization annotations in the system's config. Service
+accounts and workload identity pools name their project too, so any other project's service
+account email (`x@acme-prod.iam.gserviceaccount.com`, or a Google service agent such as
+`service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com` for another project number) or
+`<project>.svc.id.goog` is refused, in a reference or any other string. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
 `resourceRef` must name an object in the namespace, or carry an `external` with the system's
-project in it; a bare global name, such as a bucket's, could be in any project. `resourceID`
+project in it; a bare global name, such as a bucket's, could be in any project. Other
+references with a bare `external` (no project path or service account) are refused too, unless
+the system's config lists the field in `allow_bare_refs`, e.g. `["networkRef"]` for a network
+that resolves in the resource's own project; never list a field, such as `bucketRef`, that
+takes a global name. `resourceID`
 is refused unless the system's config sets `"allow_resource_id": true`, so the cloud name is
 the object's name. Some resources, such as `BigQueryConnectionConnection`,
 ignore the annotation and take their project from `projectRef` or, without one, from the

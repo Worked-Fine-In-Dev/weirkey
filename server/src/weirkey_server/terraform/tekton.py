@@ -1,11 +1,11 @@
 """Tekton: Weirkey creates a PipelineRun of a Pipeline whose task runs Weirkey's step.
 
 The Pipeline (`config.pipeline`, in `config.namespace`) checks out the `revision` param and runs
-`weirkey terraform run` after `terraform init`; see `examples/tekton/pipeline.yaml`. Weirkey
-passes the params `revision`, `weirkey-run-id` and `weirkey-workspace`, and runs the
-PipelineRun as `config.service_account`. It reaches the cluster in-cluster
-(`config.in_cluster`) or through WEIRKEY_KUBECONFIG and `config.context`, and may only get
-Pipelines and create and patch PipelineRuns in the namespace.
+`weirkey terraform run` after `terraform init`; see `examples/tekton/pipeline.yaml`. Weirkey passes
+the params `revision`, `weirkey-run-id`, `weirkey-run-key` and `weirkey-workspace`, and runs the
+PipelineRun as `config.service_account`. It reaches the cluster in-cluster (`config.in_cluster`) or
+through WEIRKEY_KUBECONFIG and `config.context`, and may only get Pipelines and create and patch
+PipelineRuns in the namespace.
 """
 
 import contextlib
@@ -101,7 +101,7 @@ class Tekton(CiRunner):
         except Exception as exc:  # config errors, connection failures
             raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         ns, pipeline = plan["namespace"], plan["pipeline"]
         self._call(
             plan,
@@ -123,6 +123,7 @@ class Tekton(CiRunner):
                 "params": [
                     {"name": "revision", "value": plan["ref"]},
                     {"name": "weirkey-run-id", "value": run_id},
+                    {"name": "weirkey-run-key", "value": run_key},
                     {"name": "weirkey-workspace", "value": plan["workspace"]},
                 ],
                 "taskRunTemplate": {"serviceAccountName": plan["service_account"]},

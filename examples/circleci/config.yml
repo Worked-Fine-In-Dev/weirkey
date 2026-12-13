@@ -7,6 +7,9 @@ parameters:
   weirkey_run:
     type: string
     default: ""
+  weirkey_run_key:
+    type: string
+    default: ""
   workspace:
     type: string
     default: "."
@@ -20,6 +23,7 @@ jobs:
       WEIRKEY_API_URL: https://weirkey.example.com
       # Parameters go through the environment, never into a command.
       WEIRKEY_RUN_ID: << pipeline.parameters.weirkey_run >>
+      WEIRKEY_RUN_KEY: << pipeline.parameters.weirkey_run_key >>
       WEIRKEY_WORKSPACE: << pipeline.parameters.workspace >>
     steps:
       - checkout

@@ -9,6 +9,7 @@ pipeline {
   }
   parameters {
     string(name: 'weirkey_run', defaultValue: '', description: 'Weirkey run ID, set only by Weirkey')
+    password(name: 'weirkey_run_key', defaultValue: '', description: 'Weirkey run key, set only by Weirkey')
     string(name: 'weirkey_workspace', defaultValue: '.', description: 'Directory of the approved Terraform configuration')
   }
   environment {
@@ -21,12 +22,17 @@ pipeline {
           def source = checkout scm
           withEnv([
             "WEIRKEY_RUN_ID=${params.weirkey_run}",
+            // Here, not in the script, whose commands Jenkins prints as it runs them.
+            "WEIRKEY_RUN_KEY=${params.weirkey_run_key}",
             "WEIRKEY_WORKSPACE=${params.weirkey_workspace}",
             "BRANCH_NAME=${source.GIT_BRANCH.replaceFirst('^origin/', '')}",
             "GIT_COMMIT=${source.GIT_COMMIT}",
           ]) {
             // Scope this credential and the cloud credentials to a folder holding only this job.
-            withCredentials([string(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN')]) {
+            // A secret file, not a variable: Terraform runs as the agent's user, who can read
+            // the environment of the processes Jenkins runs the script under. The step removes
+            // the file before Terraform starts.
+            withCredentials([file(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN_FILE')]) {
               sh '''
                 set -eu
                 if [ -z "$WEIRKEY_RUN_ID" ]; then echo "only Weirkey builds this job"; exit 1; fi

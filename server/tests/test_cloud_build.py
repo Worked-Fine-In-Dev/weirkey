@@ -74,6 +74,7 @@ class FakeCloudBuild:
         env = {
             **self.env,
             "WEIRKEY_RUN_ID": substitutions["_WEIRKEY_RUN_ID"],
+            "WEIRKEY_RUN_KEY": substitutions["_WEIRKEY_RUN_KEY"],
             "WEIRKEY_WORKSPACE": substitutions["_WEIRKEY_WORKSPACE"],
             "BRANCH_NAME": self.branch,
         }

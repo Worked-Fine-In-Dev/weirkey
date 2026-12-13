@@ -79,7 +79,7 @@ class FakeBuildkite:
         body = json.loads(req.content)
         assert body["branch"] == "main" and body["commit"] == "HEAD"
         variables = body["env"]
-        assert set(variables) == {"WEIRKEY_RUN_ID", "WEIRKEY_WORKSPACE"}
+        assert set(variables) == {"WEIRKEY_RUN_ID", "WEIRKEY_RUN_KEY", "WEIRKEY_WORKSPACE"}
         assert variables["WEIRKEY_WORKSPACE"] == "live/pay"
         self.calls.append("create")
         if self.status != 201:

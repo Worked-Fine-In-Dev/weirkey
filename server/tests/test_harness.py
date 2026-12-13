@@ -101,7 +101,7 @@ class FakeHarness:
         build = doc["properties"]["ci"]["codebase"]["build"]
         assert build == {"type": "branch", "spec": {"branch": "main"}}
         variables = {v["name"]: v["value"] for v in doc["variables"]}
-        assert set(variables) == {"weirkey_run_id", "weirkey_workspace"}
+        assert set(variables) == {"weirkey_run_id", "weirkey_run_key", "weirkey_workspace"}
         assert variables["weirkey_workspace"] == "live/pay"
         self.calls.append("execute")
         if self.status != 200:
@@ -110,6 +110,7 @@ class FakeHarness:
             self.step(
                 {
                     "WEIRKEY_RUN_ID": variables["weirkey_run_id"],
+                    "WEIRKEY_RUN_KEY": variables["weirkey_run_key"],
                     "WEIRKEY_WORKSPACE": variables["weirkey_workspace"],
                 }
             )
@@ -270,6 +271,7 @@ def test_the_example_pipeline() -> None:
     assert doc["properties"]["ci"]["codebase"]["build"] == "<+input>"
     assert {v["name"]: v["value"] for v in doc["variables"]} == {
         "weirkey_run_id": "<+input>",
+        "weirkey_run_key": "<+input>",
         "weirkey_workspace": "<+input>",
     }
     ((stage,),) = [[s["stage"] for s in doc["stages"]]]
@@ -280,6 +282,7 @@ def test_the_example_pipeline() -> None:
     env = step["spec"]["envVariables"]
     assert env["BRANCH_NAME"] == "<+codebase.branch>"
     assert env["WEIRKEY_RUN_ID"] == "<+pipeline.variables.weirkey_run_id>"
+    assert env["WEIRKEY_RUN_KEY"] == "<+pipeline.variables.weirkey_run_key>"
     assert env["WEIRKEY_RUNNER_TOKEN"].startswith("<+secrets.getValue(")
     script = step["spec"]["command"]
     # Harness resolves expressions in the script's text; inputs must arrive as variables.

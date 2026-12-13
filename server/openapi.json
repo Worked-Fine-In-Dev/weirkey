@@ -443,6 +443,83 @@
         "title": "AuthConfigOut",
         "type": "object"
       },
+      "ClaimedRun": {
+        "description": "The run this step serves. `run_key` is set only for the Atlantis step that claimed it\nfirst: send it with every later call for this run, including the apply phase's claim.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Key"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "targets",
+          "state",
+          "changes",
+          "detail",
+          "expires_at"
+        ],
+        "title": "ClaimedRun",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "expires_at": {
@@ -606,6 +683,19 @@
             "maxItems": 10000,
             "title": "Resource Changes",
             "type": "array"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run key; required.",
+            "title": "Run Key"
           },
           "url": {
             "anyOf": [
@@ -1124,6 +1214,19 @@
             ],
             "title": "Run Id"
           },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run key Weirkey started the pipeline with, or an Atlantis plan step got when it claimed the run.",
+            "title": "Run Key"
+          },
           "runner": {
             "anyOf": [
               {
@@ -1293,6 +1396,19 @@
               }
             ],
             "title": "Commit"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run key; required.",
+            "title": "Run Key"
           }
         },
         "title": "StepReport",
@@ -1339,6 +1455,19 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run key; required.",
+            "title": "Run Key"
           }
         },
         "required": [
@@ -2494,7 +2623,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunOut"
+                  "$ref": "#/components/schemas/ClaimedRun"
                 }
               }
             },

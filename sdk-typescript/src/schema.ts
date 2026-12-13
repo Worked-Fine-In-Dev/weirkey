@@ -543,6 +543,34 @@ export interface components {
         AuthConfigOut: {
             oidc: components["schemas"]["OidcConfigOut"] | null;
         };
+        /**
+         * ClaimedRun
+         * @description The run this step serves. `run_key` is set only for the Atlantis step that claimed it
+         *     first: send it with every later call for this run, including the apply phase's claim.
+         */
+        ClaimedRun: {
+            /** Action */
+            action: string;
+            /** Changes */
+            changes: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Run Key */
+            run_key?: string | null;
+            /** State */
+            state: string;
+            /** Targets */
+            targets: string[];
+        };
         /** CredentialOut */
         CredentialOut: {
             /**
@@ -614,6 +642,11 @@ export interface components {
             commit?: string | null;
             /** Resource Changes */
             resource_changes?: components["schemas"]["PlannedResource"][];
+            /**
+             * Run Key
+             * @description The run key; required.
+             */
+            run_key?: string | null;
             /**
              * Url
              * @description The pipeline job's URL.
@@ -763,6 +796,11 @@ export interface components {
             repository?: string | null;
             /** Run Id */
             run_id?: string | null;
+            /**
+             * Run Key
+             * @description The run key Weirkey started the pipeline with, or an Atlantis plan step got when it claimed the run.
+             */
+            run_key?: string | null;
             /** Runner */
             runner?: string | null;
             /** Workspace */
@@ -824,6 +862,11 @@ export interface components {
         StepReport: {
             /** Commit */
             commit?: string | null;
+            /**
+             * Run Key
+             * @description The run key; required.
+             */
+            run_key?: string | null;
         };
         /** StepResult */
         StepResult: {
@@ -835,6 +878,11 @@ export interface components {
             detail?: string | null;
             /** Ok */
             ok: boolean;
+            /**
+             * Run Key
+             * @description The run key; required.
+             */
+            run_key?: string | null;
         };
         /** SystemCreate */
         SystemCreate: {
@@ -1535,7 +1583,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunOut"];
+                    "application/json": components["schemas"]["ClaimedRun"];
                 };
             };
             /** @description Validation Error */

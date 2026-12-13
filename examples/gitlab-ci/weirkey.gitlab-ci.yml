@@ -7,6 +7,10 @@ spec:
       description: Weirkey run ID, set only by Weirkey
       default: ""
       regex: ^([0-9a-f-]{36})?$
+    weirkey_run_key:
+      description: Weirkey run key, set only by Weirkey
+      default: ""
+      regex: ^[A-Za-z0-9_-]{0,100}$
     workspace:
       description: Directory of the approved Terraform configuration
       default: "."
@@ -14,6 +18,7 @@ spec:
 ---
 variables:
   WEIRKEY_RUN_ID: $[[ inputs.weirkey_run ]]
+  WEIRKEY_RUN_KEY: $[[ inputs.weirkey_run_key ]]
   WEIRKEY_WORKSPACE: $[[ inputs.workspace ]]
 
 weirkey:
@@ -25,14 +30,16 @@ weirkey:
   # One Weirkey run per directory at a time; GitLab queues the next instead of cancelling.
   resource_group: weirkey-$WEIRKEY_WORKSPACE
   interruptible: false
-  # WEIRKEY_API_URL, and WEIRKEY_RUNNER_TOKEN and the cloud credentials as protected, masked
+  # WEIRKEY_API_URL, the runner token as WEIRKEY_RUNNER_TOKEN_FILE, a protected variable of type
+  # File (the step removes the file before Terraform starts; a variable would stay readable to
+  # Terraform in the job shell's environment), and the cloud credentials as protected, masked
   # variables. GitLab gives those to every protected branch and tag, so keep config.ref the only
   # protected ref, or scope them to this protected environment (GitLab Premium).
   environment:
     name: weirkey
   script:
     - apk add --no-cache python3 >/dev/null
-    # This job gets WEIRKEY_RUNNER_TOKEN: install only the hashed versions in the
+    # This job gets the runner token: install only the hashed versions in the
     # weirkey-requirements.txt you commit (see the README), so no new release can run here.
     - python3 -m venv --clear /tmp/weirkey
     - '/tmp/weirkey/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt'

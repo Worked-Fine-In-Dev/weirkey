@@ -75,8 +75,9 @@ class FakeAzureDevOps:
         )
         self.outputs: list[str] = []
 
-    def step(self, run_id: str) -> int:
-        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "BUILD_SOURCEBRANCH": self.branch}
+    def step(self, run_id: str, run_key: str = "") -> int:
+        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "WEIRKEY_RUN_KEY": run_key}
+        env["BUILD_SOURCEBRANCH"] = self.branch
         result = CliRunner().invoke(terraform_step.app, ["run"], env=env)
         self.outputs.append(result.output)
         return result.exit_code
@@ -104,7 +105,7 @@ class FakeAzureDevOps:
         if self.status != 200:
             return httpx.Response(self.status, json={"message": "Unexpected parameter"})
         if not self.idle:
-            self.step(params["weirkey_run"])
+            self.step(params["weirkey_run"], params["weirkey_run_key"])
         links = {"web": {"href": RUN_URL}}
         return httpx.Response(200, json={"id": 61, "state": "inProgress", "_links": links})
 
@@ -208,7 +209,7 @@ def test_another_branch_cannot_take_over_the_run(client, fake, ask, branch) -> N
         (203, "Azure DevOps refused the token (203)"),
         (401, "Azure DevOps refused the token (401)"),
         (404, "Azure DevOps has no pipeline 12 in acme/Platform Infra"),
-        (400, "needs the weirkey_run and workspace parameters"),
+        (400, "needs the weirkey_run, weirkey_run_key and workspace parameters"),
     ],
 )
 def test_pipeline_errors_free_the_project(client, fake, ask, status, error) -> None:  # type: ignore[no-untyped-def]
@@ -266,7 +267,7 @@ def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/azure-devops/weirkey.azure-pipelines.yml").read_text())
     assert doc["trigger"] == "none" and doc["pr"] == "none"
-    assert [p["name"] for p in doc["parameters"]] == ["weirkey_run", "workspace"]
+    assert [p["name"] for p in doc["parameters"]] == ["weirkey_run", "weirkey_run_key", "workspace"]
     assert {"group": "weirkey"} in doc["variables"]
     (step,) = [s for s in doc["jobs"][0]["steps"] if "script" in s]
     lines = [line.strip() for line in step["script"].splitlines()]
@@ -278,6 +279,7 @@ def test_the_example_pipeline() -> None:
     ), "parameters go through env, never into the script"
     assert step["script"].rstrip().endswith("weirkey terraform run")
     assert step["env"]["WEIRKEY_RUN_ID"] == "${{ parameters.weirkey_run }}"
+    assert step["env"]["WEIRKEY_RUN_KEY"] == "${{ parameters.weirkey_run_key }}"
     # The script's own checks match what Weirkey sends.
     ws = re.search(r"grep -Eqx '(\\\.\|[^']+)'", step["script"])
     assert ws is not None

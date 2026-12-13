@@ -2,10 +2,10 @@
 
 The trigger (`config.trigger` in `config.project`, `config.location`) builds `config.ref` with a
 config that runs `weirkey terraform run` after `terraform init`; see
-`examples/google-cloud-build/cloudbuild.yaml`. Weirkey passes the `_WEIRKEY_RUN_ID` and
-`_WEIRKEY_WORKSPACE` substitutions. It signs in with Google's Application Default Credentials
-(GKE Workload Identity, an attached service account or GOOGLE_APPLICATION_CREDENTIALS), which may
-run and cancel the project's builds.
+`examples/google-cloud-build/cloudbuild.yaml`. Weirkey passes the `_WEIRKEY_RUN_ID`,
+`_WEIRKEY_RUN_KEY` and `_WEIRKEY_WORKSPACE` substitutions. It signs in with Google's Application
+Default Credentials (GKE Workload Identity, an attached service account or
+GOOGLE_APPLICATION_CREDENTIALS), which may run and cancel the project's builds.
 """
 
 import contextlib
@@ -116,7 +116,7 @@ class CloudBuild(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Cloud Build request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         project, location, trigger = plan["repository"].split("/")
         body = {
             "projectId": project,
@@ -125,6 +125,7 @@ class CloudBuild(CiRunner):
                 "branchName": plan["ref"],
                 "substitutions": {
                     "_WEIRKEY_RUN_ID": run_id,
+                    "_WEIRKEY_RUN_KEY": run_key,
                     "_WEIRKEY_WORKSPACE": plan["workspace"],
                 },
             },

@@ -1,9 +1,9 @@
 """GitLab CI: Weirkey starts a pipeline whose `weirkey` job runs Weirkey's step.
 
-The project's `.gitlab-ci.yml` declares the `weirkey_run` and `workspace` pipeline inputs
-(GitLab 17.10 or later) and a job that runs `weirkey terraform run` after `terraform init`; see
-`examples/gitlab-ci/weirkey.gitlab-ci.yml`. Weirkey's token needs the `api` scope and a role
-that may run pipelines on `config.ref`.
+The project's `.gitlab-ci.yml` declares the `weirkey_run`, `weirkey_run_key` and `workspace`
+pipeline inputs (GitLab 17.10 or later) and a job that runs `weirkey terraform run` after `terraform
+init`; see `examples/gitlab-ci/weirkey.gitlab-ci.yml`. Weirkey's token needs the `api` scope and a
+role that may run pipelines on `config.ref`.
 """
 
 import contextlib
@@ -46,11 +46,15 @@ class GitLabCi(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"GitLab request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         project = quote(plan["repository"], safe="")
         body = {
             "ref": plan["ref"],
-            "inputs": {"weirkey_run": run_id, "workspace": plan["workspace"]},
+            "inputs": {
+                "weirkey_run": run_id,
+                "weirkey_run_key": run_key,
+                "workspace": plan["workspace"],
+            },
         }
         resp = self._post(f"/projects/{project}/pipeline", body)
         if resp.status_code in (401, 403):
@@ -60,7 +64,8 @@ class GitLabCi(CiRunner):
         if not resp.is_success:
             raise ExecutorError(
                 f"GitLab didn't start a pipeline on {plan['ref']} ({resp.status_code}): "
-                f"{_message(resp)}; .gitlab-ci.yml needs the weirkey_run and workspace inputs"
+                f"{_message(resp)}; .gitlab-ci.yml needs the weirkey_run, weirkey_run_key and "
+                "workspace inputs"
             )
         try:
             doc = resp.json()

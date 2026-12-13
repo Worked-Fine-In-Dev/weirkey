@@ -10,6 +10,7 @@ from weirkey_server.api.deps import SessionDep, SettingsDep
 from weirkey_server.models import TerraformRun
 from weirkey_server.schemas import (
     ApplyStarted,
+    ClaimedRun,
     PlanReport,
     PlanVerdict,
     RunClaim,
@@ -26,40 +27,59 @@ _bearer = HTTPBearer(auto_error=False)
 def runner_token(
     settings: SettingsDep,
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> None:
-    expected = settings.runner_token
-    if expected is None:
+) -> frozenset[str]:
+    """Which runs the caller's token serves: CI pipelines' (WEIRKEY_RUNNER_TOKEN), Atlantis's
+    (WEIRKEY_ATLANTIS_RUNNER_TOKEN), or both if they're the same."""
+    tokens = {pipeline.CI: settings.runner_token, pipeline.ATLANTIS: settings.atlantis_runner_token}
+    if not any(tokens.values()):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "pipeline runs are off here")
-    given = creds.credentials if creds else ""
-    if not hmac.compare_digest(given.encode(), expected.get_secret_value().encode()):
+    given = (creds.credentials if creds else "").encode()
+    kinds = frozenset(
+        k
+        for k, expected in tokens.items()
+        if expected is not None and hmac.compare_digest(given, expected.get_secret_value().encode())
+    )
+    if not kinds:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "missing or invalid runner token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    return kinds
 
 
-Runner = Annotated[None, Depends(runner_token)]
+Runner = Annotated[frozenset[str], Depends(runner_token)]
 
 
-@router.post("/claim", response_model=RunOut)
-def claim(body: RunClaim, _: Runner, session: SessionDep) -> TerraformRun:
-    return pipeline.claim(session, **body.model_dump())
+@router.post("/claim", response_model=ClaimedRun)
+def claim(body: RunClaim, kinds: Runner, session: SessionDep) -> dict[str, Any]:
+    run, run_key = pipeline.claim(session, kinds=kinds, **body.model_dump())
+    return {**RunOut.model_validate(run).model_dump(), "run_key": run_key}
 
 
 @router.post("/{run_id}/plan", response_model=PlanVerdict)
-def report_plan(run_id: str, body: PlanReport, _: Runner, session: SessionDep) -> dict[str, Any]:
-    plan = body.model_dump(exclude_none=True)
-    run, apply = pipeline.submit_plan(session, run_id, body.commit, plan, body.url)
+def report_plan(
+    run_id: str, body: PlanReport, kinds: Runner, session: SessionDep
+) -> dict[str, Any]:
+    plan = body.model_dump(exclude_none=True, exclude={"run_key"})
+    run, apply = pipeline.submit_plan(
+        session, run_id, kinds, body.run_key, body.commit, plan, body.url
+    )
     return {**RunOut.model_validate(run).model_dump(), "apply": apply}
 
 
 @router.post("/{run_id}/apply", response_model=ApplyStarted)
-def start_apply(run_id: str, body: StepReport, _: Runner, session: SessionDep) -> dict[str, Any]:
-    run, token = pipeline.start_apply(session, run_id, body.commit)
+def start_apply(
+    run_id: str, body: StepReport, kinds: Runner, session: SessionDep
+) -> dict[str, Any]:
+    run, token = pipeline.start_apply(session, run_id, kinds, body.run_key, body.commit)
     return {**RunOut.model_validate(run).model_dump(), "apply_token": token}
 
 
 @router.post("/{run_id}/result", response_model=RunOut)
-def report_result(run_id: str, body: StepResult, _: Runner, session: SessionDep) -> TerraformRun:
-    return pipeline.finish(session, run_id, body.commit, body.ok, body.detail, body.apply_token)
+def report_result(
+    run_id: str, body: StepResult, kinds: Runner, session: SessionDep
+) -> TerraformRun:
+    return pipeline.finish(
+        session, run_id, kinds, body.run_key, body.commit, body.ok, body.detail, body.apply_token
+    )
