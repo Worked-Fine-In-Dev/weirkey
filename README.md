@@ -789,6 +789,28 @@ build's variables, is what keeps the credentials to Weirkey's builds. Don't give
 credentials themselves, such as an instance role: any build of the pipeline, on any branch,
 could use them.
 
+### TeamCity
+
+```json
+{"runner": "teamcity", "build_configuration": "Infra_Weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
+prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
+build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
+specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
+`WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
+and `WEIRKEY_RUNNER_TOKEN`.
+
+Anyone who may run builds of the configuration can start a custom build with any branch and
+parameters, and so can use its runner token and cloud credentials. Keep the configuration in a
+project where only Weirkey's user has the Run build permission, and only admins can edit
+settings or push to `ref` and the versioned-settings branch: the build runs the step and
+Terraform code from `ref` with those credentials.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
@@ -972,6 +994,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_CIRCLECI_URL`            | `https://circleci.com`   |
 | `WEIRKEY_BUILDKITE_TOKEN`         | unset (Buildkite runs refused) |
 | `WEIRKEY_BUILDKITE_API_URL`       | `https://api.buildkite.com` |
+| `WEIRKEY_TEAMCITY_URL`            | unset (TeamCity runs refused) |
+| `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

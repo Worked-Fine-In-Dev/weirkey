@@ -36,6 +36,7 @@ from weirkey_server.terraform.hcp import HcpTerraform
 from weirkey_server.terraform.jenkins import Jenkins
 from weirkey_server.terraform.pipeline import Runs
 from weirkey_server.terraform.spacelift import Spacelift
+from weirkey_server.terraform.teamcity import TeamCity
 
 log = logging.getLogger(__name__)
 
@@ -112,6 +113,10 @@ def default_executors(
     buildkite = Buildkite(
         bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
     )
+    tc_token = settings.teamcity_token
+    teamcity = TeamCity(
+        tc_token.get_secret_value() if tc_token else None, settings.teamcity_url, runs
+    )
     runners: list[Runner] = [
         hcp,
         spacelift,
@@ -125,6 +130,7 @@ def default_executors(
         CodeBuild(runs),
         CloudBuild(runs),
         buildkite,
+        teamcity,
     ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
