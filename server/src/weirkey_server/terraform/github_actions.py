@@ -1,8 +1,8 @@
 """GitHub Actions: Weirkey dispatches a workflow whose job runs Weirkey's step.
 
-The workflow (`config.workflow`, default `weirkey.yml`) takes `weirkey_run` and `workspace`
-inputs and runs the `actions/terraform` action of this repository after `terraform init`; see
-`examples/github-actions/weirkey.yml`.
+The workflow (`config.workflow`, default `weirkey.yml`) takes `weirkey_run`, `weirkey_run_key`
+and `workspace` inputs and runs the `actions/terraform` action of this repository after
+`terraform init`; see `examples/github-actions/weirkey.yml`.
 Weirkey's token only needs Actions write access to dispatch and cancel runs.
 """
 
@@ -61,11 +61,15 @@ class GitHubActions(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"GitHub request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         repo, workflow = plan["repository"], quote(plan["workflow"], safe="")
         body = {
             "ref": plan["ref"],
-            "inputs": {"weirkey_run": run_id, "workspace": plan["workspace"]},
+            "inputs": {
+                "weirkey_run": run_id,
+                "weirkey_run_key": run_key,
+                "workspace": plan["workspace"],
+            },
             "return_run_details": True,
         }
         resp = self._post(f"/repos/{repo}/actions/workflows/{workflow}/dispatches", body)
@@ -76,7 +80,7 @@ class GitHubActions(CiRunner):
         if not resp.is_success:
             raise ExecutorError(
                 f"GitHub didn't start {plan['workflow']} ({resp.status_code}): "
-                f"{_message(resp)}; it needs the weirkey_run and workspace inputs"
+                f"{_message(resp)}; it needs the weirkey_run, weirkey_run_key and workspace inputs"
             )
         try:
             doc = resp.json() if resp.content else {}

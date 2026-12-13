@@ -1,7 +1,7 @@
 """Bitbucket Pipelines: Weirkey runs a custom pipeline whose step runs Weirkey's step.
 
 The repository's `bitbucket-pipelines.yml` on `config.ref` declares the custom pipeline `weirkey`
-with the `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE` variables, and a step that runs
+with the `WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE` variables, and a step that runs
 `weirkey terraform run` after `terraform init`; see
 `examples/bitbucket-pipelines/bitbucket-pipelines.yml`. Weirkey's token (a repository, project or
 workspace access token, or an Atlassian API token with its account's email) needs the
@@ -76,7 +76,7 @@ class BitbucketPipelines(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Bitbucket request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         body = {
             "target": {
                 "type": "pipeline_ref_target",
@@ -86,6 +86,7 @@ class BitbucketPipelines(CiRunner):
             },
             "variables": [
                 {"key": "WEIRKEY_RUN_ID", "value": run_id},
+                {"key": "WEIRKEY_RUN_KEY", "value": run_key, "secured": True},
                 {"key": "WEIRKEY_WORKSPACE", "value": plan["workspace"]},
             ],
         }

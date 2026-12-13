@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     tekton_dashboard_url: str | None = None
     argo_url: str | None = None
     runner_token: SecretStr | None = None
+    atlantis_runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
     gitops_author_name: str = "Weirkey"
@@ -70,7 +71,9 @@ class Settings(BaseSettings):
     argocd_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
-    @field_validator("bootstrap_admin_token", "evidence_key", "runner_token")
+    @field_validator(
+        "bootstrap_admin_token", "evidence_key", "runner_token", "atlantis_runner_token"
+    )
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:

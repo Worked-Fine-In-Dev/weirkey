@@ -21,7 +21,7 @@ from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
 from weirkey_server.terraform import WORKSPACE, TerraformExecutor, pipeline
 from weirkey_server.terraform.gitlab_ci import GitLabCi
-from weirkey_server.terraform.pipeline import Runs
+from weirkey_server.terraform.pipeline import Runs, new_key
 
 URL = "https://gitlab.example.com"
 CONFIG = {"runner": "gitlab-ci", "repository": "acme/platform/infra", "workspace": "live/pay"}
@@ -60,8 +60,9 @@ class FakeGitLab:
         )
         self.outputs: list[str] = []
 
-    def step(self, run_id: str) -> int:
-        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "CI_COMMIT_REF_NAME": self.branch}
+    def step(self, run_id: str, run_key: str = "") -> int:
+        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "WEIRKEY_RUN_KEY": run_key}
+        env["CI_COMMIT_REF_NAME"] = self.branch
         result = CliRunner().invoke(terraform_step.app, ["run"], env=env)
         self.outputs.append(result.output)
         return result.exit_code
@@ -83,7 +84,7 @@ class FakeGitLab:
         if self.status != 201:
             return httpx.Response(self.status, json={"message": {"base": ["Insufficient"]}})
         if not self.idle:
-            self.step(body["inputs"]["weirkey_run"])
+            self.step(body["inputs"]["weirkey_run"], body["inputs"]["weirkey_run_key"])
         return httpx.Response(201, json={"id": 61, "status": "pending", "web_url": PIPELINE_URL})
 
 
@@ -183,7 +184,7 @@ def test_another_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # 
     [
         (401, "GitLab refused the token (401)"),
         (404, "GitLab has no project acme/platform/infra"),
-        (400, "needs the weirkey_run and workspace inputs"),
+        (400, "needs the weirkey_run, weirkey_run_key and workspace inputs"),
     ],
 )
 def test_pipeline_errors_free_the_project(client, fake, ask, status, error) -> None:  # type: ignore[no-untyped-def]
@@ -211,7 +212,10 @@ def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     header, ci = yaml.safe_load_all((root / "examples/gitlab-ci/weirkey.gitlab-ci.yml").read_text())
     inputs = header["spec"]["inputs"]
-    assert set(inputs) == {"weirkey_run", "workspace"}
+    assert set(inputs) == {"weirkey_run", "weirkey_run_key", "workspace"}
+    assert ci["variables"]["WEIRKEY_RUN_KEY"] == "$[[ inputs.weirkey_run_key ]]"
+    key = re.compile(inputs["weirkey_run_key"]["regex"])
+    assert key.match("") and key.match(new_key()) and not key.match("a b")
     for i in inputs.values():
         assert "(?" not in i["regex"], "GitLab uses RE2, which has no lookaround"
     run = re.compile(inputs["weirkey_run"]["regex"])

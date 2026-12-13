@@ -91,7 +91,7 @@ class FakeTekton:
         assert spec["pipelineRef"] == {"name": "weirkey"}
         assert spec["taskRunTemplate"] == {"serviceAccountName": "terraform"}
         params = {p["name"]: p["value"] for p in spec["params"]}
-        assert set(params) == {"revision", "weirkey-run-id", "weirkey-workspace"}
+        assert set(params) == {"revision", "weirkey-run-id", "weirkey-run-key", "weirkey-workspace"}
         assert params["revision"] == "main" and params["weirkey-workspace"] == "live/pay"
         self.calls.append("create")
         if self.status:
@@ -100,6 +100,7 @@ class FakeTekton:
             self.step(
                 {
                     "WEIRKEY_RUN_ID": params["weirkey-run-id"],
+                    "WEIRKEY_RUN_KEY": params["weirkey-run-key"],
                     "WEIRKEY_WORKSPACE": params["weirkey-workspace"],
                 }
             )
@@ -293,14 +294,21 @@ def test_the_example_pipeline() -> None:
     assert [p["name"] for p in doc["spec"]["params"]] == [
         "revision",
         "weirkey-run-id",
+        "weirkey-run-key",
         "weirkey-workspace",
     ]
     (task,) = doc["spec"]["tasks"]
     assert task["timeout"] == "24h0m0s"
-    (step,) = task["taskSpec"]["steps"]
+    copy, step = task["taskSpec"]["steps"]
     env = {e["name"]: e for e in step["env"]}
     assert env["WEIRKEY_RUN_ID"]["value"] == "$(params.weirkey-run-id)"
-    assert env["WEIRKEY_RUNNER_TOKEN"]["valueFrom"]["secretKeyRef"]["name"] == "weirkey-runner"
+    assert env["WEIRKEY_RUN_KEY"]["value"] == "$(params.weirkey-run-key)"
+    # The token reaches the step as a file only the step before copied from the Secret.
+    assert not any("valueFrom" in e for e in step["env"])
+    secret = next(v["name"] for v in task["taskSpec"]["volumes"] if "secret" in v)
+    assert secret in [m["name"] for m in copy["volumeMounts"]]
+    assert secret not in [m["name"] for m in step["volumeMounts"]]
+    assert copy["command"][-1] == env["WEIRKEY_RUNNER_TOKEN_FILE"]["value"]
     script = step["script"]
     assert "$(params" not in script, "Tekton would substitute params into the script"
     # A fresh venv in the step's own temporary directory, with only the hashed wheels.

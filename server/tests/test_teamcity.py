@@ -81,7 +81,7 @@ class FakeTeamCity:
         assert body["buildType"] == {"id": "Infra_Weirkey"} and body["branchName"] == "main"
         assert body["personal"] is False
         props = {p["name"]: p["value"] for p in body["properties"]["property"]}
-        assert set(props) == {"env.WEIRKEY_RUN_ID", "env.WEIRKEY_WORKSPACE"}
+        assert set(props) == {"env.WEIRKEY_RUN_ID", "env.WEIRKEY_RUN_KEY", "env.WEIRKEY_WORKSPACE"}
         assert props["env.WEIRKEY_WORKSPACE"] == "live/pay"
         self.calls.append("queue")
         if self.status != 200:

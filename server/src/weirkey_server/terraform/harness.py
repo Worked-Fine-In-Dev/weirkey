@@ -2,9 +2,9 @@
 
 The pipeline (`config.pipeline` in `config.org`/`config.project` of `config.account`) builds its
 codebase at `config.ref` with a Run step that runs `weirkey terraform run` after `terraform init`;
-see `examples/harness/pipeline.yaml`. Weirkey passes the codebase branch and the pipeline
-variables `weirkey_run_id` and `weirkey_workspace` as runtime inputs. Its token is a Harness API
-key token that may execute the pipeline.
+see `examples/harness/pipeline.yaml`. Weirkey passes the codebase branch and the pipeline variables
+`weirkey_run_id`, `weirkey_run_key` and `weirkey_workspace` as runtime inputs. Its token is a
+Harness API key token that may execute the pipeline.
 """
 
 import contextlib
@@ -86,7 +86,7 @@ class Harness(CiRunner):
         except httpx.HTTPError as exc:
             raise ExecutorError(f"Harness request failed: {type(exc).__name__}") from None
 
-    def _start(self, plan: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _start(self, plan: dict[str, Any], run_id: str, run_key: str) -> dict[str, Any]:
         account, org, project, pipeline = plan["repository"].split("/")
         ref = plan["ref"]
         inputs = {
@@ -97,6 +97,7 @@ class Harness(CiRunner):
                 },
                 "variables": [
                     {"name": "weirkey_run_id", "type": "String", "value": run_id},
+                    {"name": "weirkey_run_key", "type": "String", "value": run_key},
                     {"name": "weirkey_workspace", "type": "String", "value": plan["workspace"]},
                 ],
             }

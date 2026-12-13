@@ -4,7 +4,13 @@ A pipeline can't be asked for its plan, so the Weirkey step inside it reports th
 `weirkey terraform plan` claims the open run, plans only its approved addresses and sends the
 planned changes; Weirkey checks them and answers whether the step may apply.
 `weirkey terraform apply` applies that saved plan only if Weirkey still allows it, then
-reports how it went. Steps authenticate with WEIRKEY_RUNNER_TOKEN, which can do nothing else.
+reports how it went. Steps authenticate with WEIRKEY_RUNNER_TOKEN (CI) or
+WEIRKEY_ATLANTIS_RUNNER_TOKEN (Atlantis), which can do nothing else, and with the run's key.
+
+The runner token alone can't touch a run: every call also needs the run key, which only one
+step holds. Weirkey mints a CI run's key when it opens the run and starts the pipeline with
+it; Atlantis's API can't pass one, so an Atlantis run's key is minted for the first step that
+claims it, and a second claim without it fails the run. Only the key's hash is stored.
 
 A run moves dispatched -> planned -> applying -> applied, or ends refused, failed or closed
 (Weirkey stopped waiting before the apply started). Its `lock_key` is held while it is open,
@@ -31,6 +37,12 @@ from weirkey_server.models import AccessRequest, RequestStatus, TerraformRun, ut
 from weirkey_server.terraform import changes, check
 
 OPEN = {"dispatched", "planned", "applying"}
+CI, ATLANTIS = "ci", "atlantis"
+
+
+def kind(runner: str) -> str:
+    """Which runner token serves a run: Atlantis's, or the CI pipelines'."""
+    return ATLANTIS if runner == "atlantis" else CI
 
 
 def lock_key(runner: str, *parts: str) -> str:
@@ -54,7 +66,16 @@ class Runs:
         self._poll = poll
         self._sleep = sleep
 
-    def open(self, grant: Grant, plan: dict[str, Any], runner: str, key: str, ref: str) -> str:
+    def open(
+        self,
+        grant: Grant,
+        plan: dict[str, Any],
+        runner: str,
+        key: str,
+        ref: str,
+        run_key: str | None = None,
+    ) -> str:
+        """Open a run; returns its ID. Without `run_key`, the first step to claim it gets one."""
         with self._factory() as s:
             held = s.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
             # A pipeline that died mid-run never reports; its lock lapses after the window. An
@@ -74,6 +95,7 @@ class Runs:
                 state="dispatched",
                 ref=ref,
                 workspace=plan["workspace"],
+                key_hash=_token_hash(run_key) if run_key else None,
                 expires_at=grant.expires_at,
             )
             s.add(run)
@@ -118,6 +140,7 @@ class Runs:
 def claim(
     session: Session,
     *,
+    kinds: frozenset[str],
     run_id: str | None,
     runner: str | None,
     repository: str | None,
@@ -127,17 +150,21 @@ def claim(
     workspace: str | None = None,
     pull_num: str | None = None,
     commit: str | None = None,
-) -> TerraformRun:
+    run_key: str | None = None,
+) -> tuple[TerraformRun, str | None]:
+    """Find the open run this step serves; returns it and the run key, if minted for this step."""
+    run: TerraformRun | None
     if run_id:
-        run = session.get(TerraformRun, run_id)
+        run = _find(session, run_id)
         # Someone who starts the pipeline by hand with this run's ID, but another directory,
         # can't take the run over to apply the approved addresses there.
         if run is not None and run.workspace != workspace:
             run = None
     elif runner == "atlantis" and repository and project:
-        # Only Atlantis runs are found by project; a CI run needs its ID and directory.
+        # Only Atlantis runs are found by project; a CI run needs its ID, key and directory.
         key = lock_key(runner, repository, project)
-        run = session.scalars(select(TerraformRun).where(TerraformRun.lock_key == key)).first()
+        found = session.scalars(select(TerraformRun.id).where(TerraformRun.lock_key == key)).first()
+        run = _find(session, found) if found else None
         # A fork's branch of the same name can't take over the run either, nor can a pull
         # request's plan: only Atlantis's run for Weirkey's API call.
         fork = head_repository is not None and head_repository.lower() != repository.lower()
@@ -146,11 +173,25 @@ def claim(
     else:
         raise NotFoundError("name the run, or the runner, repository and project")
     # Only the branch Weirkey asked for: a pull request's pipeline can't take over the run.
-    if run is not None and run.ref != branch:
+    if run is not None and (run.ref != branch or kind(run.runner) not in kinds):
         run = None
     if run is None or run.state not in OPEN:
         raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
-    return run
+    if run.key_hash is None and kind(run.runner) == ATLANTIS:
+        minted = new_key()
+        run.key_hash = _token_hash(minted)
+        _record(session, run, "claimed")
+        session.commit()
+        return run, minted
+    if _key_matches(run, run_key):
+        return run, None
+    if kind(run.runner) == ATLANTIS and run.state != "applying":
+        # Another step claimed this run first: whichever it was, neither may apply it now.
+        detail = "a second step claimed this Atlantis run; nothing was applied"
+        run.state, run.detail, run.lock_key = "failed", detail, None
+        _record(session, run, "failed", detail=detail)
+        session.commit()
+    raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
 
 
 def _api_run(run: TerraformRun, pull_num: str | None, commit: str | None) -> bool:
@@ -167,13 +208,37 @@ def _api_run(run: TerraformRun, pull_num: str | None, commit: str | None) -> boo
     return num < 0 or (num == 0 and commit == run.ref)
 
 
+def new_key() -> str:
+    return secrets.token_urlsafe(32)
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _key_matches(run: TerraformRun, run_key: str | None) -> bool:
+    if run.key_hash is None or not run_key:
+        return False
+    return hmac.compare_digest(_token_hash(run_key), run.key_hash)
+
+
+def _find(session: Session, run_id: str) -> TerraformRun | None:
+    return session.get(TerraformRun, run_id, with_for_update=True, populate_existing=True)
+
+
 def _locked(session: Session, run_id: str) -> TerraformRun:
-    run = session.get(TerraformRun, run_id, with_for_update=True, populate_existing=True)
+    run = _find(session, run_id)
     if run is None:
+        raise NotFoundError("no such run")
+    return run
+
+
+def _step_run(
+    session: Session, run_id: str, kinds: frozenset[str], run_key: str | None
+) -> TerraformRun:
+    """The run, for the step holding its key and the runner token that serves it only."""
+    run = _find(session, run_id)
+    if run is None or kind(run.runner) not in kinds or not _key_matches(run, run_key):
         raise NotFoundError("no such run")
     return run
 
@@ -197,12 +262,14 @@ def _record(session: Session, run: TerraformRun, event: str, **payload: Any) -> 
 def submit_plan(
     session: Session,
     run_id: str,
+    kinds: frozenset[str],
+    run_key: str | None,
     commit: str | None,
     plan_json: dict[str, Any],
     url: str | None = None,
 ) -> tuple[TerraformRun, bool]:
     """Check a plan; returns the run and whether the step may apply it."""
-    run = _locked(session, run_id)
+    run = _step_run(session, run_id, kinds, run_key)
     if run.state not in ("dispatched", "planned"):
         raise ConflictError(f"this run is {run.state}; it takes no more plans")
     if run.state == "dispatched":
@@ -224,9 +291,11 @@ def submit_plan(
     return run, run.action != "terraform.plan"
 
 
-def start_apply(session: Session, run_id: str, commit: str | None) -> tuple[TerraformRun, str]:
+def start_apply(
+    session: Session, run_id: str, kinds: frozenset[str], run_key: str | None, commit: str | None
+) -> tuple[TerraformRun, str]:
     """Start the apply; returns the run and the token its outcome must be reported with."""
-    run = _locked(session, run_id)
+    run = _step_run(session, run_id, kinds, run_key)
     _same_commit(run, commit)
     if run.action == "terraform.plan":
         raise ConflictError("this request only allows a plan; nothing was applied")
@@ -238,7 +307,7 @@ def start_apply(session: Session, run_id: str, commit: str | None) -> tuple[Terr
         raise ConflictError(f"the request is {status}; nothing was applied")
     if utcnow() >= _as_utc(run.expires_at):
         raise ConflictError("the request's window has ended; nothing was applied")
-    token = secrets.token_urlsafe(32)
+    token = new_key()
     run.state, run.apply_token_hash = "applying", _token_hash(token)
     _record(session, run, "applying")
     session.commit()
@@ -248,13 +317,18 @@ def start_apply(session: Session, run_id: str, commit: str | None) -> tuple[Terr
 def finish(
     session: Session,
     run_id: str,
+    kinds: frozenset[str],
+    run_key: str | None,
     commit: str | None,
     ok: bool,
     detail: str | None,
     apply_token: str | None = None,
 ) -> TerraformRun:
     """The step's outcome: an apply that finished, or a plan or apply that failed."""
-    run = _locked(session, run_id)
+    run = _find(session, run_id)
+    # An apply started before run keys existed has none; its apply token alone proves the step.
+    if run is None or run.key_hash is not None or run.state != "applying":
+        run = _step_run(session, run_id, kinds, run_key)
     if run.state != "dispatched":
         _same_commit(run, commit)
     # Only the step that started an apply can say how it ended.

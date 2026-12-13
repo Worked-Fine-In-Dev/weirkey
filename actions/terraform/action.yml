@@ -15,6 +15,9 @@ inputs:
   run:
     description: The `weirkey_run` input Weirkey dispatched the workflow with.
     required: true
+  run-key:
+    description: The `weirkey_run_key` input Weirkey dispatched the workflow with.
+    required: true
   working-directory:
     description: Directory of the Terraform configuration, after `terraform init`.
     required: false
@@ -36,6 +39,7 @@ runs:
         WEIRKEY_API_URL: ${{ inputs.api-url }}
         WEIRKEY_RUNNER_TOKEN: ${{ inputs.runner-token }}
         WEIRKEY_RUN_ID: ${{ inputs.run }}
+        WEIRKEY_RUN_KEY: ${{ inputs.run-key }}
         WEIRKEY_WORKSPACE: ${{ inputs.working-directory }}
         WEIRKEY_TERRAFORM: ${{ inputs.terraform }}
         WEIRKEY_PIPELINE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -43,9 +47,17 @@ runs:
       # dependencies come from the repository's uv.lock (exact versions and hashes, wheels only)
       # and the SDK itself runs from this checkout of the action.
       run: |
+        echo "::add-mask::$WEIRKEY_RUN_KEY"
         root="$GITHUB_ACTION_PATH/../.."
         export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/weirkey-venv"
         uv sync --quiet --frozen --no-dev --no-build --reinstall --package weirkey \
           --no-install-project --python '>=3.12' --project "$root"
-        PYTHONPATH="$root/sdk-python/src" uv run --no-sync --frozen --package weirkey --project "$root" \
-          python -P -m weirkey terraform run
+        python="$UV_PROJECT_ENVIRONMENT/bin/python"
+        [ -x "$python" ] || python="$UV_PROJECT_ENVIRONMENT/Scripts/python.exe"
+        # Terraform runs as this user, who can read the environment of this shell and of any
+        # process between it and Terraform. So the token goes to the step on a pipe it closes,
+        # and the step replaces this shell rather than running under it.
+        exec 3< <(printf '%s' "$WEIRKEY_RUNNER_TOKEN")
+        unset WEIRKEY_RUNNER_TOKEN
+        WEIRKEY_RUNNER_TOKEN_FD=3 PYTHONPATH="$root/sdk-python/src" \
+          exec "$python" -P -m weirkey terraform run

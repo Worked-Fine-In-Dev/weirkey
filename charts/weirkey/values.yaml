@@ -26,8 +26,9 @@ secrets:
   # A Spacelift API key that can trigger, replan, confirm and discard runs on the configured stacks.
   WEIRKEY_SPACELIFT_API_KEY_ID: ""
   WEIRKEY_SPACELIFT_API_KEY_SECRET: ""
-  # Atlantis's API secret, and the token Weirkey's step in Atlantis or CI uses to report plans.
+  # Atlantis's API secret, and the token Weirkey's step in Atlantis uses to report plans.
   WEIRKEY_ATLANTIS_TOKEN: ""
+  WEIRKEY_ATLANTIS_RUNNER_TOKEN: ""
   # Dispatches and cancels the Weirkey workflow in the configured GitHub repositories.
   WEIRKEY_GITHUB_ACTIONS_TOKEN: ""
   # A GitLab token with the api scope that may run pipelines on the configured refs.
@@ -48,6 +49,7 @@ secrets:
   WEIRKEY_TEAMCITY_TOKEN: ""
   # A Harness API key token of a service account that may execute only the configured pipelines.
   WEIRKEY_HARNESS_TOKEN: ""
+  # The token Weirkey's step in CI pipelines uses to report plans.
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

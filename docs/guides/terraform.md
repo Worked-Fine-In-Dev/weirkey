@@ -76,11 +76,12 @@ being confirmed is discarded.
 `workspace` is an Atlantis project name and `vcs` is Atlantis's name for the host (`Github`,
 `Gitlab`, `BitbucketCloud`, `BitbucketServer`, `AzureDevops` or `Gitea`). Set
 `WEIRKEY_ATLANTIS_URL`, `WEIRKEY_ATLANTIS_TOKEN` (Atlantis's `--api-secret`) and
-`WEIRKEY_RUNNER_TOKEN` (a random string of 32 or more characters).
+`WEIRKEY_ATLANTIS_RUNNER_TOKEN` (a random string of 32 or more characters, different from
+`WEIRKEY_RUNNER_TOKEN`, so a CI pipeline's token can't claim an Atlantis run).
 
 Atlantis's API can't target resources or show a plan before applying, so the project runs
 Weirkey's step instead of Terraform's. Install `weirkey` on the Atlantis server, give it
-`WEIRKEY_API_URL` and `WEIRKEY_RUNNER_TOKEN`, and set the workflow in the server-side repo
+`WEIRKEY_API_URL` and the Atlantis runner token as `WEIRKEY_RUNNER_TOKEN`, and set the workflow in the server-side repo
 config, without letting repos override it:
 
 ```yaml
@@ -108,12 +109,28 @@ Only the step that started an apply can report how it ended. Plans and applies t
 didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
 request runs per project at a time. Atlantis marks its API experimental.
 
-The step keeps `WEIRKEY_RUNNER_TOKEN` out of the environment it gives Terraform, so providers,
-modules and `external` programs can't read it. The token is still shared by every Atlantis
-server and CI pipeline, so anyone who has it can claim an open run whose ID (or Atlantis
-project) they know and report a plan for it or fail it before its apply starts. Keep it out of
-any environment that untrusted code shares, such as Atlantis's own `init` step with
-`--checkout-strategy=merge`.
+**Run keys.** The runner token only says which kind of runner is calling. Each run also has its
+own key, and Weirkey stores only its hash: claiming the run, reporting its plan, starting its
+apply and reporting its outcome all need it. Weirkey makes a pipeline's key when it opens the
+run and sends it with the dispatch (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each
+runner below). Atlantis's API can't carry it, so the first Weirkey step to claim an Atlantis run
+gets its key, and the step keeps it beside the saved plan for the apply. If another claim of the
+run comes without it, the run fails. A step that holds the runner token therefore can't touch
+another pipeline's run, even knowing its ID or project.
+
+**Keeping the runner token from Terraform.** Terraform's providers, modules and `external`
+programs run as the step's user, which can read the environment of the step and of every
+process above it (`/proc/<pid>/environ` on Linux), not just the one Terraform gets. So the step
+reads the token from `WEIRKEY_RUNNER_TOKEN_FD` (a pipe it closes) or `WEIRKEY_RUNNER_TOKEN_FILE`
+(a file it deletes) before Terraform starts, and on Linux marks itself undumpable, so processes
+of the same user can't read its memory or environment. The `actions/terraform` step and the Argo,
+Tekton, Jenkins and GitLab CI examples deliver the token that way. Where the CI system gives
+secrets only as variables (`WEIRKEY_RUNNER_TOKEN`), they stay in the environment of the CI
+agent's processes, which Terraform can read; there the run key still limits the token to the
+step's own run, but run such pipelines only for Weirkey, on runners no untrusted code shares.
+On Atlantis, the token is in the server's environment, which every project's Terraform can
+read: keep it out of any environment untrusted code shares, such as Atlantis's own `init` step
+with `--checkout-strategy=merge`, and give Atlantis its own runner token, as above.
 
 ## GitHub Actions
 
@@ -127,7 +144,7 @@ repository (a fine-grained token or GitHub App with Actions write access), and
 `WEIRKEY_RUNNER_TOKEN`. `WEIRKEY_GITHUB_API_URL` points at GitHub Enterprise Server.
 
 Weirkey dispatches the workflow in `config.workflow` (default `weirkey.yml`) on `ref` with the
-inputs `weirkey_run` and `workspace`. The workflow runs `terraform init`, then the
+inputs `weirkey_run`, `weirkey_run_key` and `workspace`. The workflow runs `terraform init`, then the
 `actions/terraform` step, which plans only the approved addresses, has Weirkey check the plan,
 and applies it only if Weirkey accepts it. Start from
 [`examples/github-actions/weirkey.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/github-actions/weirkey.yml). Put
@@ -148,7 +165,8 @@ at a time.
 may run pipelines on `ref`, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_GITLAB_URL` points at a
 self-managed GitLab.
 
-Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
+Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run`, `weirkey_run_key` and
+`workspace`
 (GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
 which works as on GitHub Actions. Start from
 [`examples/gitlab-ci/weirkey.gitlab-ci.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/gitlab-ci/weirkey.gitlab-ci.yml) and
@@ -185,7 +203,8 @@ principal's Entra token with the Build (Read & execute) scope that may run that 
 `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
 `organization` is the collection.
 
-Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`.
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run`, `weirkey_run_key`
+and `workspace`.
 Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
 Start from
 [`examples/azure-devops/weirkey.azure-pipelines.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/azure-devops/weirkey.azure-pipelines.yml)
@@ -207,7 +226,8 @@ configuration. Set `WEIRKEY_JENKINS_URL`, and `WEIRKEY_JENKINS_USER` and
 `WEIRKEY_JENKINS_TOKEN` to a Jenkins user and its API token with Job/Read, Job/Build and
 Job/Cancel on the job, and `WEIRKEY_RUNNER_TOKEN`.
 
-Weirkey builds the job with the parameters `weirkey_run` and `weirkey_workspace`. Its
+Weirkey builds the job with the parameters `weirkey_run`, `weirkey_run_key` (a password
+parameter) and `weirkey_workspace`. Its
 Jenkinsfile checks out `ref`, runs `terraform init`, then `weirkey terraform run`, which works as
 on GitHub Actions. Start from [`examples/jenkins/Jenkinsfile`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/jenkins/Jenkinsfile) in
 a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` only, and commit
@@ -227,8 +247,8 @@ run their own script with the credentials.
 `pipeline:write` scope, and `WEIRKEY_RUNNER_TOKEN`. For an Atlassian API token instead, also set
 `WEIRKEY_BITBUCKET_USER` to its account's email.
 
-Weirkey runs the custom pipeline `weirkey` on `ref` with the variables `WEIRKEY_RUN_ID` and
-`WEIRKEY_WORKSPACE`. Its step runs `terraform init`, then `weirkey terraform run`, which works as
+Weirkey runs the custom pipeline `weirkey` on `ref` with the variables `WEIRKEY_RUN_ID`,
+`WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE`. Its step runs `terraform init`, then `weirkey terraform run`, which works as
 on GitHub Actions. Start from
 [`examples/bitbucket-pipelines/bitbucket-pipelines.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/bitbucket-pipelines/bitbucket-pipelines.yml),
 set `WEIRKEY_API_URL` in it and commit `weirkey-requirements.txt` as for GitLab CI. Keep
@@ -255,8 +275,8 @@ API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for 
 pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
 needs no `definition`.
 
-Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
-`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
+Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run`,
+`weirkey_run_key` and `workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/circleci/config.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
 commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
@@ -273,7 +293,7 @@ Anyone who can push to `ref` can still use the context, so protect `ref`.
 ```
 
 Weirkey starts a build of the CodeBuild `project` on `ref`, with the environment variables
-`WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
+`WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/aws-codebuild/buildspec.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/aws-codebuild/buildspec.yml), set
 `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt` as
@@ -296,7 +316,7 @@ protect `ref`.
 ```
 
 Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substitutions
-`_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
+`_WEIRKEY_RUN_ID`, `_WEIRKEY_RUN_KEY` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
 `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/google-cloud-build/cloudbuild.yaml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/google-cloud-build/cloudbuild.yaml),
 set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
@@ -318,7 +338,8 @@ trigger rather than one that runs on pushes, and protect `ref`.
 ```
 
 `repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
-`ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
+`ref`, with the build environment variables `WEIRKEY_RUN_ID`, `WEIRKEY_RUN_KEY` and
+`WEIRKEY_WORKSPACE`. Its step
 runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/buildkite/pipeline.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
 and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
@@ -346,7 +367,8 @@ could use them.
 
 `build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
-build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
+build parameters `env.WEIRKEY_RUN_ID`, `env.WEIRKEY_RUN_KEY` and `env.WEIRKEY_WORKSPACE`. Its
+step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/teamcity/`](https://github.com/Worked-Fine-In-Dev/weirkey/tree/main/examples/teamcity): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
 in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
@@ -367,7 +389,7 @@ Terraform code from `ref` with those credentials.
 ```
 
 Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with the params
-`revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
+`revision` (`ref`), `weirkey-run-id`, `weirkey-run-key` and `weirkey-workspace`. Its step clones the repository
 at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
 Actions. Start from [`examples/tekton/pipeline.yaml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/tekton/pipeline.yaml): set the
 image, the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that
@@ -390,7 +412,7 @@ to `service_account` only.
 ```
 
 Weirkey creates a Workflow from the WorkflowTemplate `template`, with the parameters `revision`
-(`ref`), `weirkey-run-id` and `weirkey-workspace`. The template sets the service account, which the example also lets Argo's executor record step
+(`ref`), `weirkey-run-id`, `weirkey-run-key` and `weirkey-workspace`. The template sets the service account, which the example also lets Argo's executor record step
 results with, and its
 step clones the repository at `revision`, then runs `terraform init` and `weirkey terraform run`,
 which works as on GitHub Actions. Start from

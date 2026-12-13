@@ -241,6 +241,12 @@ class RunClaim(BaseModel):
     head_repository: str | None = Field(default=None, max_length=200)
     pull_num: str | None = Field(default=None, max_length=20)
     commit: Commit | None = None
+    run_key: str | None = Field(
+        default=None,
+        max_length=100,
+        description="The run key Weirkey started the pipeline with, or an Atlantis plan step "
+        "got when it claimed the run.",
+    )
 
 
 class PlannedResourceChange(BaseModel):
@@ -254,15 +260,20 @@ class PlannedResource(BaseModel):
     change: PlannedResourceChange
 
 
+RunKey = Annotated[str | None, Field(max_length=100, description="The run key; required.")]
+
+
 class PlanReport(BaseModel):
     """`resource_changes` from `terraform show -json`, without values."""
 
+    run_key: RunKey = None
     commit: Commit | None = None
     url: str | None = Field(default=None, max_length=500, description="The pipeline job's URL.")
     resource_changes: list[PlannedResource] = Field(default_factory=list, max_length=10000)
 
 
 class StepReport(BaseModel):
+    run_key: RunKey = None
     commit: Commit | None = None
 
 
@@ -280,6 +291,13 @@ class RunOut(_Out):
     changes: list[dict[str, Any]] | None
     detail: str | None
     expires_at: datetime
+
+
+class ClaimedRun(RunOut):
+    """The run this step serves. `run_key` is set only for the Atlantis step that claimed it
+    first: send it with every later call for this run, including the apply phase's claim."""
+
+    run_key: str | None = None
 
 
 class PlanVerdict(RunOut):

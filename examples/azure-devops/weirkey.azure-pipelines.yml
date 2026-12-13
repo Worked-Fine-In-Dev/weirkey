@@ -8,6 +8,10 @@ parameters:
     displayName: Weirkey run ID, set only by Weirkey
     type: string
     default: ""
+  - name: weirkey_run_key
+    displayName: Weirkey run key, set only by Weirkey
+    type: string
+    default: ""
   - name: workspace
     displayName: Directory of the approved Terraform configuration
     type: string
@@ -52,6 +56,7 @@ jobs:
         displayName: weirkey terraform run
         env:
           WEIRKEY_RUN_ID: ${{ parameters.weirkey_run }}
+          WEIRKEY_RUN_KEY: ${{ parameters.weirkey_run_key }}
           WEIRKEY_WORKSPACE: ${{ parameters.workspace }}
           WEIRKEY_RUNNER_TOKEN: $(WEIRKEY_RUNNER_TOKEN)
           WEIRKEY_PIPELINE_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)

@@ -5,6 +5,7 @@ pipelines:
     weirkey:
       - variables:
           - name: WEIRKEY_RUN_ID
+          - name: WEIRKEY_RUN_KEY
           - name: WEIRKEY_WORKSPACE
             default: "."
       - step:

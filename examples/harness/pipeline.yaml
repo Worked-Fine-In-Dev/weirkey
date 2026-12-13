@@ -1,5 +1,6 @@
 # A Harness CI pipeline Weirkey executes for an approved Terraform request. Weirkey sets the
-# codebase branch and the variables weirkey_run_id and weirkey_workspace as runtime inputs.
+# codebase branch and the variables weirkey_run_id, weirkey_run_key and weirkey_workspace as
+# runtime inputs.
 pipeline:
   name: weirkey
   identifier: weirkey
@@ -13,6 +14,9 @@ pipeline:
         build: <+input>
   variables:
     - name: weirkey_run_id
+      type: String
+      value: <+input>
+    - name: weirkey_run_key
       type: String
       value: <+input>
     - name: weirkey_workspace
@@ -47,6 +51,7 @@ pipeline:
                     # Values reach the script as variables, never pasted into its text.
                     envVariables:
                       WEIRKEY_RUN_ID: <+pipeline.variables.weirkey_run_id>
+                      WEIRKEY_RUN_KEY: <+pipeline.variables.weirkey_run_key>
                       WEIRKEY_WORKSPACE: <+pipeline.variables.weirkey_workspace>
                       BRANCH_NAME: <+codebase.branch>
                       GIT_COMMIT: <+codebase.commitSha>

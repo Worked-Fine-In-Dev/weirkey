@@ -73,8 +73,9 @@ class FakeJenkins:
         )
         self.outputs: list[str] = []
 
-    def step(self, run_id: str) -> int:
-        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "BRANCH_NAME": self.branch}
+    def step(self, run_id: str, run_key: str = "") -> int:
+        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "WEIRKEY_RUN_KEY": run_key}
+        env["BRANCH_NAME"] = self.branch
         result = CliRunner().invoke(terraform_step.app, ["run"], env=env)
         self.outputs.append(result.output)
         return result.exit_code
@@ -108,14 +109,14 @@ class FakeJenkins:
             return httpx.Response(302)
         assert req.method == "POST" and path == f"{JOB}/buildWithParameters"
         form = dict(httpx.QueryParams(req.content.decode()))
-        assert set(form) == {"weirkey_run", "weirkey_workspace"}
+        assert set(form) == {"weirkey_run", "weirkey_run_key", "weirkey_workspace"}
         assert form["weirkey_workspace"] == "live/pay"
         self.run_id = form["weirkey_run"]
         self.calls.append("build")
         if self.status != 201:
             return httpx.Response(self.status, text="<html>error</html>")
         if not self.idle:
-            self.step(self.run_id)
+            self.step(self.run_id, form["weirkey_run_key"])
         return httpx.Response(201, headers={"Location": URL + "/queue/item/7/"})
 
 
@@ -224,7 +225,7 @@ def test_another_branch_cannot_take_over_the_run(client, fake, ask, branch) -> N
     [
         (403, "Jenkins refused the token (403)"),
         (404, "Jenkins has no job infra/weirkey"),
-        (500, "needs the weirkey_run and weirkey_workspace parameters"),
+        (500, "needs the weirkey_run, weirkey_run_key and weirkey_workspace parameters"),
     ],
 )
 def test_pipeline_errors_free_the_project(client, fake, ask, status, error) -> None:  # type: ignore[no-untyped-def]
@@ -265,6 +266,10 @@ HASHED_INSTALL = (
 def test_the_example_jenkinsfile() -> None:
     text = (Path(__file__).parents[2] / "examples/jenkins/Jenkinsfile").read_text()
     assert "name: 'weirkey_run'" in text and "name: 'weirkey_workspace'" in text
+    assert "password(name: 'weirkey_run_key'" in text
+    assert (
+        "file(credentialsId: 'weirkey-runner-token', variable: 'WEIRKEY_RUNNER_TOKEN_FILE')" in text
+    )
     script = text[text.index("sh '''") + 6 : text.rindex("'''")]
     lines = [line.strip() for line in script.splitlines()]
     assert any(line.endswith(HASHED_INSTALL) for line in lines), "install hashed pins"
@@ -272,6 +277,7 @@ def test_the_example_jenkinsfile() -> None:
     assert "weirkey==" not in text
     assert "${" not in script, "parameters go through env, never into sh"
     assert script.rstrip().endswith('"$venv/bin/weirkey" terraform run')
+    assert '"WEIRKEY_RUN_KEY=${params.weirkey_run_key}"' in text and "RUN_KEY" not in script
     assert 'PLANFILE="$(mktemp -d)/' in script, "keep the plan out of the job's workspace"
     # The script's own checks match what Weirkey sends (Groovy halves the backslashes).
     ws = re.search(r"grep -Eqx '(\\\\\.\|[^']+)'", script)

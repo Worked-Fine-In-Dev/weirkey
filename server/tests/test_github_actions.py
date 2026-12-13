@@ -56,8 +56,9 @@ class FakeGitHub:
         )
         self.outputs: list[str] = []
 
-    def step(self, run_id: str, *args: str) -> int:
-        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "GITHUB_REF_NAME": self.branch}
+    def step(self, run_id: str, *args: str, run_key: str = "") -> int:
+        env = {**self.env, "WEIRKEY_RUN_ID": run_id, "WEIRKEY_RUN_KEY": run_key}
+        env["GITHUB_REF_NAME"] = self.branch
         result = CliRunner().invoke(terraform_step.app, [self.command, *args], env=env)
         self.outputs.append(result.output)
         return result.exit_code
@@ -81,9 +82,9 @@ class FakeGitHub:
         if self.status != 200:
             return httpx.Response(self.status, json={"message": "Unexpected inputs"})
         if self.before_step:
-            self.before_step(body["inputs"]["weirkey_run"])
+            self.before_step(body["inputs"]["weirkey_run"], body["inputs"]["weirkey_run_key"])
         if not self.idle:
-            self.step(body["inputs"]["weirkey_run"])
+            self.step(body["inputs"]["weirkey_run"], run_key=body["inputs"]["weirkey_run_key"])
         if not self.details:
             return httpx.Response(204)
         return httpx.Response(
@@ -214,18 +215,20 @@ def test_another_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # 
 def test_a_late_job_cannot_use_a_closed_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     started: list[str] = []
     fake.idle = True
-    fake.before_step = started.append
+    fake.before_step = lambda run_id, run_key: started.extend([run_id, run_key])
     assert ask.execute(ask()).status_code == 502
-    assert fake.step(started[0]) == 1 and "no open Weirkey run" in fake.outputs[-1]
+    assert fake.step(started[0], run_key=started[1]) == 1
+    assert "no open Weirkey run" in fake.outputs[-1]
     assert fake.terraform_calls() == []
 
 
 def test_apply_still_running_keeps_the_project_locked(client, fake, ask, clock) -> None:  # type: ignore[no-untyped-def]
-    def plan_then_start_apply(run_id: str) -> None:
+    def plan_then_start_apply(run_id: str, run_key: str) -> None:
         fake.command = "plan"
-        assert fake.step(run_id) == 0, fake.outputs[-1]
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
         step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
-        r = step.post(f"/v1/terraform/runs/{run_id}/apply", json={"commit": "abc123"})
+        body = {"commit": "abc123", "run_key": run_key}
+        r = step.post(f"/v1/terraform/runs/{run_id}/apply", json=body)
         assert r.status_code == 200, r.text
 
     fake.idle, fake.before_step = True, plan_then_start_apply
@@ -254,7 +257,7 @@ def test_dispatch_without_run_details_still_works(client, fake, ask) -> None:  #
     [
         (401, "GitHub refused the token (401)"),
         (404, "GitHub has no workflow weirkey.yml in acme/infra"),
-        (422, "needs the weirkey_run and workspace inputs"),
+        (422, "needs the weirkey_run, weirkey_run_key and workspace inputs"),
     ],
 )
 def test_dispatch_errors_free_the_project(client, fake, ask, status, error) -> None:  # type: ignore[no-untyped-def]
@@ -298,17 +301,25 @@ def test_the_action_and_example_workflow() -> None:
     step = action["runs"]["steps"][-1]
     assert "weirkey terraform run" in step["run"] and "${{" not in step["run"]
     assert step["env"]["WEIRKEY_RUN_ID"] == "${{ inputs.run }}"
+    assert step["env"]["WEIRKEY_RUN_KEY"] == "${{ inputs.run-key }}"
     # It holds the runner token: install only locked, hashed wheels and build nothing.
     assert "uvx" not in step["run"] and "pip install" not in step["run"]
-    sync = step["run"][step["run"].index("uv sync") : step["run"].index("uv run")]
+    sync = step["run"][step["run"].index("uv sync") : step["run"].index("exec 3<")]
     # --reinstall: a reused runner's environment is never trusted, only the lock's hashes.
     flags = ["--frozen", "--no-build", "--reinstall", "--no-install-project", "--package weirkey"]
     for flag in flags:
         assert flag in sync, flag
-    assert "--no-sync" in step["run"] and "python -P -m weirkey" in step["run"]
+    # The token goes to the step on a pipe, and the step replaces the shell that had it.
+    tail = step["run"][step["run"].index("exec 3<") :]
+    assert "unset WEIRKEY_RUNNER_TOKEN\n" in tail and "WEIRKEY_RUNNER_TOKEN_FD=3 " in tail
+    assert tail.rstrip().endswith('exec "$python" -P -m weirkey terraform run')
     assert (ROOT / "sdk-python/pyproject.toml").exists()
     flow = yaml.safe_load((ROOT / "examples/github-actions/weirkey.yml").read_text())
-    assert set(flow[True]["workflow_dispatch"]["inputs"]) == {"weirkey_run", "workspace"}
+    inputs = flow[True]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"weirkey_run", "weirkey_run_key", "workspace"}
+    assert flow["jobs"]["terraform"]["steps"][-1]["with"]["run-key"] == (
+        "${{ inputs.weirkey_run_key }}"
+    )
     assert flow["concurrency"]["cancel-in-progress"] is False
     job = flow["jobs"]["terraform"]
     assert job["environment"] == "weirkey"
