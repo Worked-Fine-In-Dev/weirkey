@@ -337,7 +337,6 @@ wheels = [
 ]
 
 [[package]]
-<<<<<<< HEAD
 name = "authlib"
 version = "1.9.11"
 source = { registry = "https://pypi.org/simple" }
@@ -351,8 +350,6 @@ wheels = [
 ]
 
 [[package]]
-||||||| e6846f1
-=======
 name = "botocore"
 version = "1.44.23"
 source = { registry = "https://pypi.org/simple" }
@@ -367,7 +364,6 @@ wheels = [
 ]
 
 [[package]]
->>>>>>> origin/devin/1797093425-ms-agent-framework
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -835,7 +831,6 @@ wheels = [
 ]
 
 [[package]]
-<<<<<<< HEAD
 name = "google-adk"
 version = "2.16.1"
 source = { registry = "https://pypi.org/simple" }
@@ -890,6 +885,10 @@ pyopenssl = [
 requests = [
     { name = "requests" },
 ]
+urllib3 = [
+    { name = "packaging" },
+    { name = "urllib3" },
+]
 
 [[package]]
 name = "google-genai"
@@ -922,28 +921,6 @@ wheels = [
 ]
 
 [[package]]
-||||||| e6846f1
-=======
-name = "google-auth"
-version = "2.63.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cryptography" },
-    { name = "pyasn1-modules" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/46/31/daba05bec1f2de2961d2e6d8450c403366f2db802c061e8bcff7abdf25a1/google_auth-2.63.5.tar.gz", hash = "sha256:bfe8f0e09f8e58e8e4c84cb05852a6ec7cfc41f843700b5ff79f3fd77e06914f", size = 444816, upload-time = "2026-12-10T20:53:31.582Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/98/c344baeb053e3d851198825e4f7bbc2a9ee25e8fb47ff7d2e846c0f1dc33/google_auth-2.63.5-py3-none-any.whl", hash = "sha256:f3f9ca7647419e331d8e3683f4347afc0ef55e7d1f7e7d350de3291fa8dfaf42", size = 282384, upload-time = "2026-12-10T20:53:29.905Z" },
-]
-
-[package.optional-dependencies]
-urllib3 = [
-    { name = "packaging" },
-    { name = "urllib3" },
-]
-
-[[package]]
->>>>>>> origin/devin/1797093425-ms-agent-framework
 name = "griffelib"
 version = "2.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1240,7 +1217,15 @@ wheels = [
 ]
 
 [[package]]
-<<<<<<< HEAD
+name = "jmespath"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/59/322338183ecda247fb5d1763a6cbe46eff7222eaeebafd9fa65d4bf5cb11/jmespath-1.1.0.tar.gz", hash = "sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d", size = 27377, upload-time = "2026-01-22T16:35:26.279Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl", hash = "sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64", size = 20419, upload-time = "2026-01-22T16:35:24.919Z" },
+]
+
+[[package]]
 name = "joserfc"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1253,18 +1238,6 @@ wheels = [
 ]
 
 [[package]]
-||||||| e6846f1
-=======
-name = "jmespath"
-version = "1.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d3/59/322338183ecda247fb5d1763a6cbe46eff7222eaeebafd9fa65d4bf5cb11/jmespath-1.1.0.tar.gz", hash = "sha256:472c87d80f36026ae83c6ddd0f1d05d4e510134ed462851fd5f754c8c3cbb88d", size = 27377, upload-time = "2026-01-22T16:35:26.279Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl", hash = "sha256:a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64", size = 20419, upload-time = "2026-01-22T16:35:24.919Z" },
-]
-
-[[package]]
->>>>>>> origin/devin/1797093425-ms-agent-framework
 name = "jsonpatch"
 version = "1.48"
 source = { registry = "https://pypi.org/simple" }
@@ -3554,19 +3527,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-<<<<<<< HEAD
 agent-framework = [
     { name = "agent-framework-core" },
 ]
 google-adk = [
     { name = "google-adk" },
 ]
-||||||| e6846f1
-=======
-agent-framework = [
-    { name = "agent-framework-core" },
-]
->>>>>>> origin/devin/1797093425-ms-agent-framework
 langchain = [
     { name = "langchain-core" },
 ]
@@ -3579,26 +3545,15 @@ openai-agents = [
 
 [package.metadata]
 requires-dist = [
-<<<<<<< HEAD
     { name = "agent-framework-core", marker = "extra == 'agent-framework'", specifier = ">=1.27,<2" },
     { name = "google-adk", marker = "extra == 'google-adk'", specifier = ">=2.16,<3" },
-||||||| e6846f1
-=======
-    { name = "agent-framework-core", marker = "extra == 'agent-framework'", specifier = ">=1.27,<2" },
->>>>>>> origin/devin/1797093425-ms-agent-framework
     { name = "httpx", specifier = ">=0.27" },
     { name = "langchain-core", marker = "extra == 'langchain'", specifier = ">=1.2.5,<2" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
     { name = "openai-agents", marker = "extra == 'openai-agents'", specifier = ">=0.27,<1" },
     { name = "typer", specifier = ">=0.12" },
 ]
-<<<<<<< HEAD
 provides-extras = ["mcp", "langchain", "openai-agents", "agent-framework", "google-adk"]
-||||||| e6846f1
-provides-extras = ["mcp", "langchain", "openai-agents"]
-=======
-provides-extras = ["mcp", "langchain", "openai-agents", "agent-framework"]
->>>>>>> origin/devin/1797093425-ms-agent-framework
 
 [[package]]
 name = "weirkey-server"
@@ -3644,13 +3599,7 @@ name = "weirkey-workspace"
 version = "0"
 source = { virtual = "." }
 dependencies = [
-<<<<<<< HEAD
     { name = "weirkey", extra = ["agent-framework", "google-adk", "langchain", "mcp", "openai-agents"] },
-||||||| e6846f1
-    { name = "weirkey", extra = ["langchain", "mcp", "openai-agents"] },
-=======
-    { name = "weirkey", extra = ["agent-framework", "langchain", "mcp", "openai-agents"] },
->>>>>>> origin/devin/1797093425-ms-agent-framework
     { name = "weirkey-server" },
 ]
 
@@ -3665,13 +3614,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-<<<<<<< HEAD
     { name = "weirkey", extras = ["mcp", "langchain", "openai-agents", "agent-framework", "google-adk"], editable = "sdk-python" },
-||||||| e6846f1
-    { name = "weirkey", extras = ["mcp", "langchain", "openai-agents"], editable = "sdk-python" },
-=======
-    { name = "weirkey", extras = ["mcp", "langchain", "openai-agents", "agent-framework"], editable = "sdk-python" },
->>>>>>> origin/devin/1797093425-ms-agent-framework
     { name = "weirkey-server", editable = "server" },
 ]
 
