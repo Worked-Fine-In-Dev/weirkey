@@ -531,6 +531,149 @@ the configuration in a repository used only by Weirkey. Bitbucket pauses a secon
 to an environment until someone resumes it, so Weirkey runs one request per repository at a time
 and refuses others until it finishes.
 
+### CircleCI
+
+```json
+{"runner": "circleci", "repository": "gh/acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project slug from Project Settings and `workspace` the directory of the
+configuration. Projects in GitHub App organizations have slugs like
+`circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
+Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. CircleCI's
+API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for those. Set
+`WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
+pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
+needs no `definition`.
+
+Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
+`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/circleci/config.yml`](examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
+commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
+`weirkey` context, never in project environment variables, which every job gets. Restrict the
+context to this project and give it an expression restriction that allows only `ref`, such as
+`pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
+against a checkout of another, so add `and pipeline.config.ref == "refs/heads/main"` there.
+Anyone who can push to `ref` can still use the context, so protect `ref`.
+
+### AWS CodeBuild
+
+```json
+{"runner": "aws-codebuild", "project": "weirkey-infra", "region": "us-east-1", "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey starts a build of the CodeBuild `project` on `ref`, with the environment variables
+`WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/aws-codebuild/buildspec.yml`](examples/aws-codebuild/buildspec.yml), set
+`WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt` as
+for GitLab CI. Weirkey uses AWS's
+default credentials, such as IRSA on its service account, and needs only `codebuild:StartBuild`
+and `codebuild:StopBuild` on the project; set `WEIRKEY_RUNNER_TOKEN` too. Set the project's build
+timeout long enough for a slow apply.
+
+The build gets its cloud credentials from the project's service role and the runner token from
+Secrets Manager. Whoever can start a build of the project can change its branch, buildspec and
+variables, and so use both. Allow only Weirkey's role to call `codebuild:StartBuild`,
+`codebuild:StartBuildBatch`, `codebuild:RetryBuild`, `codebuild:RetryBuildBatch`,
+`codebuild:UpdateProject` and `codebuild:CreateWebhook` on it, give the project no webhook, and
+protect `ref`.
+
+### Google Cloud Build
+
+```json
+{"runner": "google-cloud-build", "project": "acme-infra", "location": "global", "trigger": "0e5f6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substitutions
+`_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+Application Default Credentials, such as Workload Identity on its service account, which need
+`roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
+account; set `WEIRKEY_RUNNER_TOKEN` too.
+
+The build gets its cloud credentials from the trigger's service account and the runner token
+from Secret Manager. Whoever can run the trigger or start builds in the project can change its
+branch and substitutions, and so use both. Keep the trigger in a project where only Weirkey may
+create builds, give nobody else permission to act as the trigger's service account, use a manual
+trigger rather than one that runs on pushes, and protect `ref`.
+
+### Buildkite
+
+```json
+{"runner": "buildkite", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
+`ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
+runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
+and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
+
+Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
+access policy allows only this pipeline, `ref`, and builds Weirkey's user created:
+
+```yaml
+- pipeline_slug: "infra"
+  build_branch: "main"
+  build_creator: "weirkey@acme.example"
+```
+
+Anyone who can create builds of the pipeline can set its environment, so the policy, not the
+build's variables, is what keeps the credentials to Weirkey's builds. Don't give the agents cloud
+credentials themselves, such as an instance role: any build of the pipeline, on any branch,
+could use them.
+
+### TeamCity
+
+```json
+{"runner": "teamcity", "build_configuration": "Infra_Weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
+prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
+build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
+specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
+`WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
+and `WEIRKEY_RUNNER_TOKEN`.
+
+Anyone who may run builds of the configuration can start a custom build with any branch and
+parameters, and so can use its runner token and cloud credentials. Keep the configuration in a
+project where only Weirkey's user has the Run build permission, and only admins can edit
+settings or push to `ref` and the versioned-settings branch: the build runs the step and
+Terraform code from `ref` with those credentials.
+
+### Tekton
+
+```json
+{"runner": "tekton", "namespace": "weirkey-terraform", "pipeline": "weirkey", "service_account": "terraform", "in_cluster": true, "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with the params
+`revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
+at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
+Actions. Start from [`examples/tekton/pipeline.yaml`](examples/tekton/pipeline.yaml): set the
+image, the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that
+repository as for GitLab CI, and create the Secret `weirkey-runner` with the runner token.
+Weirkey reaches the cluster in-cluster (`"in_cluster": true`, with the chart's
+`rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG` and `context`; it needs only `get` on
+Pipelines and `create` and `patch` on PipelineRuns. Set `WEIRKEY_TEKTON_DASHBOARD_URL` to link runs
+to the Tekton Dashboard.
+
+Anyone who can create PipelineRuns, TaskRuns or Pods in the namespace, or read its Secrets, can
+use the runner token and the service account's cloud identity. Keep the Pipeline in a
+namespace where only Weirkey creates PipelineRuns, only admins can edit Pipelines, and nothing
+else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload Identity)
+to `service_account` only.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -690,126 +833,6 @@ What Weirkey needs:
   CD server reached inside the cluster's network.
 - **Kubernetes:** `get` on the resource types, to read the outcome (the Helm chart's
   `rbac.gitopsCloudResources`). It never needs create, patch or delete.
-
-### CircleCI
-
-```json
-{"runner": "circleci", "repository": "gh/acme/infra", "ref": "main", "workspace": "live/payments"}
-```
-
-`repository` is the project slug from Project Settings and `workspace` the directory of the
-configuration. Projects in GitHub App organizations have slugs like
-`circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
-Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. CircleCI's
-API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for those. Set
-`WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
-pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
-needs no `definition`.
-
-Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
-`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
-`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/circleci/config.yml`](examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
-commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
-`weirkey` context, never in project environment variables, which every job gets. Restrict the
-context to this project and give it an expression restriction that allows only `ref`, such as
-`pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
-against a checkout of another, so add `and pipeline.config.ref == "refs/heads/main"` there.
-Anyone who can push to `ref` can still use the context, so protect `ref`.
-
-### AWS CodeBuild
-
-```json
-{"runner": "aws-codebuild", "project": "weirkey-infra", "region": "us-east-1", "ref": "main", "workspace": "live/payments"}
-```
-
-Weirkey starts a build of the CodeBuild `project` on `ref`, with the environment variables
-`WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
-`weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/aws-codebuild/buildspec.yml`](examples/aws-codebuild/buildspec.yml), set
-`WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt` as
-for GitLab CI. Weirkey uses AWS's
-default credentials, such as IRSA on its service account, and needs only `codebuild:StartBuild`
-and `codebuild:StopBuild` on the project; set `WEIRKEY_RUNNER_TOKEN` too. Set the project's build
-timeout long enough for a slow apply.
-
-The build gets its cloud credentials from the project's service role and the runner token from
-Secrets Manager. Whoever can start a build of the project can change its branch, buildspec and
-variables, and so use both. Allow only Weirkey's role to call `codebuild:StartBuild`,
-`codebuild:StartBuildBatch`, `codebuild:RetryBuild`, `codebuild:RetryBuildBatch`,
-`codebuild:UpdateProject` and `codebuild:CreateWebhook` on it, give the project no webhook, and
-protect `ref`.
-
-### Google Cloud Build
-
-```json
-{"runner": "google-cloud-build", "project": "acme-infra", "location": "global", "trigger": "0e5f6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "ref": "main", "workspace": "live/payments"}
-```
-
-Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substitutions
-`_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
-`weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
-set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
-as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
-Application Default Credentials, such as Workload Identity on its service account, which need
-`roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
-account; set `WEIRKEY_RUNNER_TOKEN` too.
-
-The build gets its cloud credentials from the trigger's service account and the runner token
-from Secret Manager. Whoever can run the trigger or start builds in the project can change its
-branch and substitutions, and so use both. Keep the trigger in a project where only Weirkey may
-create builds, give nobody else permission to act as the trigger's service account, use a manual
-trigger rather than one that runs on pushes, and protect `ref`.
-
-### Buildkite
-
-```json
-{"runner": "buildkite", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
-```
-
-`repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
-`ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
-runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
-and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
-used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
-
-Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
-access policy allows only this pipeline, `ref`, and builds Weirkey's user created:
-
-```yaml
-- pipeline_slug: "infra"
-  build_branch: "main"
-  build_creator: "weirkey@acme.example"
-```
-
-Anyone who can create builds of the pipeline can set its environment, so the policy, not the
-build's variables, is what keeps the credentials to Weirkey's builds. Don't give the agents cloud
-credentials themselves, such as an instance role: any build of the pipeline, on any branch,
-could use them.
-
-### TeamCity
-
-```json
-{"runner": "teamcity", "build_configuration": "Infra_Weirkey", "ref": "main", "workspace": "live/payments"}
-```
-
-`build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
-prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
-build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
-`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
-[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
-in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
-specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
-`WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
-and `WEIRKEY_RUNNER_TOKEN`.
-
-Anyone who may run builds of the configuration can start a custom build with any branch and
-parameters, and so can use its runner token and cloud credentials. Keep the configuration in a
-project where only Weirkey's user has the Run build permission, and only admins can edit
-settings or push to `ref` and the versioned-settings branch: the build runs the step and
-Terraform code from `ref` with those credentials.
 
 ## Policy
 
@@ -996,6 +1019,7 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_BUILDKITE_API_URL`       | `https://api.buildkite.com` |
 | `WEIRKEY_TEAMCITY_URL`            | unset (TeamCity runs refused) |
 | `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
+| `WEIRKEY_TEKTON_DASHBOARD_URL`    | unset (Tekton runs have no URL) |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

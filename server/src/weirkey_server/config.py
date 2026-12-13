@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     buildkite_api_url: str = "https://api.buildkite.com"
     teamcity_url: str | None = None
     teamcity_token: SecretStr | None = None
+    tekton_dashboard_url: str | None = None
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
