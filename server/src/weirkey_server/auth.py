@@ -32,14 +32,29 @@ def revoke_tokens(session: Session, actor: Actor) -> int:
 
 
 def token_for(session: Session, token: str) -> ApiToken | None:
-    """The live token row, or None if the token is unknown, revoked, or its actor disabled."""
+    """The live token row, or None if the token is unknown, revoked, or its actor disabled.
+
+    An agent's token also stops working while its owner is disabled.
+    """
     digest = hash_token(token)
     row = session.scalars(
         select(ApiToken).where(ApiToken.token_hash == digest, ApiToken.revoked.is_(False))
     ).one_or_none()
-    if row is None or not hmac.compare_digest(row.token_hash, digest) or row.actor.disabled:
+    if (
+        row is None
+        or not hmac.compare_digest(row.token_hash, digest)
+        or is_disabled(session, row.actor)
+    ):
         return None
     return row
+
+
+def is_disabled(session: Session, actor: Actor) -> bool:
+    """Whether the actor, or the human who owns it, is disabled."""
+    if actor.disabled:
+        return True
+    owner = session.get(Actor, actor.owner_id) if actor.owner_id else None
+    return owner is not None and owner.disabled
 
 
 def actor_for_token(session: Session, token: str) -> Actor | None:

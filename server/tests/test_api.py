@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth
+from weirkey_server.models import Actor
 
 SCOPE = {
     "action": "kubernetes.rollout_restart",
@@ -349,6 +350,38 @@ def test_disable_and_revoke(client: TestClient, make_actor) -> None:  # type: ig
     assert client.post(f"/v1/actors/{ops['id']}/tokens").status_code == 422
     me = client.get("/v1/actors/me").json()
     assert client.patch(f"/v1/actors/{me['id']}", json={"disabled": True}).status_code == 422
+
+
+def test_disabling_an_owner_cuts_off_its_agents(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    owner, other = make_actor("owner"), make_actor("other")
+    bot = make_actor("bot", kind="agent", owner_id=owner["id"])
+    other_bot = make_actor("other-bot", kind="agent", owner_id=other["id"])
+    scope = {"action": "kubernetes.rollout_restart", "resources": ["d/x"], "duration_seconds": 60}
+    body = {"system_id": staging["id"], "scope": scope}
+
+    assert client.patch(f"/v1/actors/{owner['id']}", json={"disabled": True}).status_code == 200
+    assert client.post("/v1/requests", json=body, headers=auth(bot["token"])).status_code == 401
+    r = client.post("/v1/requests", json=body, headers=auth(other_bot["token"]))
+    assert r.status_code == 201, r.text
+    event = [e for e in client.get("/v1/evidence").json() if e["event_type"] == "actor.updated"][-1]
+    assert event["payload"]["agent_tokens_revoked"] == {bot["id"]: 1}
+
+    assert client.post(f"/v1/actors/{bot['id']}/tokens").status_code == 422
+    r = client.post("/v1/actors", json={"kind": "agent", "name": "b2", "owner_id": owner["id"]})
+    assert r.status_code == 422
+
+
+def test_agent_token_is_refused_while_its_owner_is_disabled(
+    client: TestClient, make_actor, session
+) -> None:  # type: ignore[no-untyped-def]
+    owner = make_actor("owner")
+    bot = make_actor("bot", kind="agent", owner_id=owner["id"])
+    session.get(Actor, owner["id"]).disabled = True  # e.g. disabled before tokens were cascaded
+    session.commit()
+    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 401
+    session.get(Actor, owner["id"]).disabled = False
+    session.commit()
+    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
 
 
 def test_link_external_id_on_existing_actor(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
