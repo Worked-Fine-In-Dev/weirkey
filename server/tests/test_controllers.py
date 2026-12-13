@@ -308,6 +308,11 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
             aso_spec({"xReference": {"armId": f"{STAGING}%2F..%2Fprod"}}, arm_scopes=[STAGING]),
             "outside the ARM scopes",
         ),
+        (
+            aso_spec({"properties": {"note": "%" + "25" * 4 + "41"}}, arm_scopes=[STAGING]),
+            "percent-encoded more than 4 times",
+        ),
+        (aso_spec({}, arm_scopes=[f"{STAGING}%2F.."]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
@@ -342,6 +347,10 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_grant(action="azure.delete", params={}),
         aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
         aso_spec({"xReference": {"name": "vnet"}}),
+        aso_spec(
+            {"xReference": {"armId": f"{ARM_RGS}/rg%28prod%29/x"}, "note": "%" + "25" * 2 + "41"},
+            arm_scopes=[f"{ARM_RGS}/rg%28prod%29"],
+        ),
         aso_spec(
             {
                 "properties": {

@@ -51,6 +51,7 @@ ARM_PATH = re.compile(
     r"(?:/[^\s\"'\[\]{}<>,;|\\?#]*)?",
     re.IGNORECASE,
 )
+DECODE_PASSES = 4
 log = logging.getLogger(__name__)
 
 
@@ -619,17 +620,23 @@ def _arm_paths(text: str) -> list[str]:
 
 
 def _decoded(text: str) -> str:
-    """`text` with percent-encoding decoded until none is left; each pass shortens it."""
-    while (decoded := unquote(text)) != text:
+    """`text` with percent-encoding decoded until none is left, refusing text encoded more than
+    `DECODE_PASSES` times rather than rescanning it once per layer."""
+    for _ in range(DECODE_PASSES):
+        decoded = unquote(text)
+        if decoded == text:
+            return text
         text = decoded
-    return text
+    raise InvalidInputError(
+        f"{text[:100]!r} is percent-encoded more than {DECODE_PASSES} times; decode it first"
+    )
 
 
 def _arm_scope(scope: Any) -> bool:
     """Whether a configured ARM scope names at least a subscription, with no empty segments."""
     if not isinstance(scope, str):
         return False
-    parts = scope.strip("/").split("/")
+    parts = _decoded(scope).strip("/").split("/")
     return (
         scope.startswith("/")
         and len(parts) >= 2
@@ -643,7 +650,7 @@ def _arm_within(arm_id: Any, scope: str) -> bool:
     if not isinstance(arm_id, str):
         return False
     parts = _decoded(arm_id).lower().strip("/").split("/")
-    want = scope.lower().strip("/").split("/")
+    want = _decoded(scope).lower().strip("/").split("/")
     return "" not in parts and "." not in parts and ".." not in parts and parts[: len(want)] == want
 
 
