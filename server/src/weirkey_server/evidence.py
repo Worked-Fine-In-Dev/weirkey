@@ -54,6 +54,10 @@ def head_mac(key: bytes, seq: int, digest: str) -> str:
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
+def _head_ok(head: EvidenceChainHead, key: bytes) -> bool:
+    return hmac.compare_digest(head.mac or "", head_mac(key, head.seq, head.hash))
+
+
 def _key(session: Session) -> bytes | None:
     key: bytes | None = session.info.get("evidence_key")
     return key
@@ -65,7 +69,9 @@ _LOCK_HEAD = select(EvidenceChainHead).where(EvidenceChainHead.id == 1).with_for
 def _create_head_if_missing(session: Session) -> None:
     # Concurrent first appends both see no head; ON CONFLICT lets the loser fall through.
     insert = postgresql.insert if session.get_bind().dialect.name == "postgresql" else sqlite.insert
-    stmt = insert(EvidenceChainHead).values(id=1, seq=0, hash=GENESIS_HASH)
+    key = _key(session)
+    mac = head_mac(key, 0, GENESIS_HASH) if key is not None else None
+    stmt = insert(EvidenceChainHead).values(id=1, seq=0, hash=GENESIS_HASH, mac=mac)
     session.execute(stmt.on_conflict_do_nothing(index_elements=["id"]))
 
 
@@ -107,8 +113,10 @@ def record(
         hash=digest,
         created_at=created_at,
     )
+    # A head that fails its MAC stays unsigned, so later appends can't launder a rewound head.
+    sign = key is not None and _head_ok(head, key)
     head.seq, head.hash = seq, digest
-    head.mac = head_mac(key, seq, digest) if key is not None else None
+    head.mac = head_mac(key, seq, digest) if key is not None and sign else None
     session.add(event)
     session.flush()
     return event
@@ -162,10 +170,6 @@ def verify_chain(session: Session) -> VerifyResult:
             False, count, count + 1, "chain head does not match last event", key is not None
         )
     # Without this, a database writer could delete the newest events and move the head back.
-    if (
-        key is not None
-        and head is not None
-        and not hmac.compare_digest(head.mac or "", head_mac(key, head.seq, head.hash))
-    ):
+    if key is not None and head is not None and not _head_ok(head, key):
         return VerifyResult(False, count, count + 1, "chain head MAC does not match", True)
     return VerifyResult(True, count, keyed=key is not None)

@@ -36,5 +36,6 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
   covers the previous event's hash, and the chain head (last `seq` and hash) carries its own
   HMAC, so deleting the newest events is detected too; `GET /v1/evidence/verify` re-walks the
   chain. Keep the key outside the database: anyone holding both can rewrite the log undetected.
-  A database writer who saved an earlier head row can still restore it to cut off the events
-  after it; to catch that, copy the head's `seq` and hash to storage they can't write.
+  A database writer can still restore an earlier head row they saved, cutting off the events
+  after it, or delete the whole log; to catch that, copy the head's `seq` and hash to storage
+  they can't write.
