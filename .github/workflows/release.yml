@@ -294,4 +294,6 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: >-
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+          --notes "Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."

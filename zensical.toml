@@ -30,6 +30,7 @@ nav = [
   { "Deploy" = [
     { "Install" = "deploy/install.md" },
     { "Configuration" = "reference/configuration.md" },
+    { "Upgrading to 0.2" = "upgrading.md" },
   ] },
   { "Reference" = [
     { "API" = "reference/api.md" },

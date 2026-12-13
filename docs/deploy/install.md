@@ -61,8 +61,8 @@ Weirkey may restart (e.g. `--set 'rbac.restartableDeployments={payments}'`); wit
 gets no patch on deployments and restarts fail with 403. `rbac.allowAllDeploymentRestarts=true`
 lets it patch every deployment in `rbac.namespaces` instead, so whoever takes over its pod can
 run any image as any ServiceAccount there; the chart refuses it with `rbac.clusterWide=true`.
-Upgrading from 0.2.0 or earlier without either setting removes restarts. Upgrading from 0.1.1
-moves request ServiceAccounts, so let open log grants expire or cancel them first; Weirkey
+Upgrading from 0.1 without either setting removes restarts. The upgrade also moves request
+ServiceAccounts, so let open log grants expire or cancel them first; Weirkey
 can't delete the old ones afterwards, so delete any `weirkey-<request id>` ServiceAccount left in
 those namespaces.
 `rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
