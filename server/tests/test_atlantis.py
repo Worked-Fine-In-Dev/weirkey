@@ -1,0 +1,532 @@
+import json
+import os
+import subprocess
+import sys
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from tests.conftest import ADMIN_TOKEN, auth
+from weirkey import terraform_step
+from weirkey_server.config import Settings
+from weirkey_server.execution import Grant
+from weirkey_server.models import AccessRequest, RequestStatus, utcnow
+from weirkey_server.terraform import TerraformExecutor, pipeline
+from weirkey_server.terraform.atlantis import Atlantis
+from weirkey_server.terraform.pipeline import Runs
+
+RUNNER_TOKEN = "wk_runner_token_0123456789abcdef0123"
+ATLANTIS = "https://atlantis.example.com"
+CONFIG = {"runner": "atlantis", "repository": "acme/infra", "workspace": "payments", "ref": "main"}
+FAKE_TERRAFORM = """#!{python}
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_TF_LOG"], "a") as log:
+    log.write(json.dumps(args + ["ws=" + os.environ.get("TF_WORKSPACE", "")]) + "\\n")
+if args[0] == "plan":
+    out = next(a.split("=", 1)[1] for a in args if a.startswith("-out="))
+    targets = [a.split("=", 1)[1] for a in args if a.startswith("-target=")]
+    action = "delete" if "-destroy" in args else os.environ.get("FAKE_ACTION", "update")
+    rcs = [
+        {{"address": t, "change": {{"actions": [action], "after": {{"password": "hunter2"}}}}}}
+        for t in targets
+    ] + json.loads(os.environ.get("FAKE_EXTRA", "[]"))
+    with open(out, "w") as f:
+        json.dump({{"resource_changes": rcs}}, f)
+    sys.exit(int(os.environ.get("FAKE_PLAN_CODE", "0")))
+if args[0] == "show":
+    print(open(args[-1]).read())
+if args[0] == "apply":
+    sys.exit(int(os.environ.get("FAKE_APPLY_CODE", "0")))
+"""
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    url = os.environ.get("WEIRKEY_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
+    return Settings(
+        database_url=url,
+        bootstrap_admin_token=ADMIN_TOKEN,
+        sweep_interval_seconds=0,
+        runner_token=RUNNER_TOKEN,
+    )
+
+
+class _Step(TestClient):
+    """A client for the step that leaves the app's lifespan alone."""
+
+    def __enter__(self) -> "_Step":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+class FakeAtlantis:
+    """Atlantis running the weirkey workflow: plan steps, then apply steps, via the real CLI."""
+
+    def __init__(self, app: Any, tmp: Path, monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
+        self.app, self.tmp, self.calls = app, tmp, []  # type: ignore[var-annotated]
+        self.workflow = "weirkey"
+        self.branch = "main"
+        self.slow: set[str] = set()
+        self.before_step: Any = None
+        tf = tmp / "terraform"
+        tf.write_text(FAKE_TERRAFORM.format(python=sys.executable))
+        tf.chmod(0o755)
+        self.log = tmp / "tf.log"
+        self.env = {
+            "WEIRKEY_TERRAFORM": str(tf),
+            "FAKE_TF_LOG": str(self.log),
+            "PLANFILE": str(tmp / "plan.tfplan"),
+            "BASE_REPO_OWNER": "acme",
+            "BASE_REPO_NAME": "infra",
+            "PROJECT_NAME": "payments",
+            "HEAD_COMMIT": "abc123",
+            "PULL_NUM": "-4821",  # an API run, as newer Atlantis numbers it
+            **env,
+        }
+        monkeypatch.setattr(
+            terraform_step, "make_http", lambda: _Step(app, headers=auth(RUNNER_TOKEN))
+        )
+        self.outputs: list[str] = []
+
+    def step(self, command: str) -> int:
+        env = {**self.env, "HEAD_BRANCH_NAME": self.branch}
+        result = CliRunner().invoke(terraform_step.app, [command], env=env)
+        self.outputs.append(result.output)
+        return result.exit_code
+
+    def terraform_calls(self) -> list[str]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line)[0] for line in self.log.read_text().splitlines()]
+
+    def handle(self, req: httpx.Request) -> httpx.Response:
+        assert req.headers["x-atlantis-token"] == "atlantis-secret"
+        command = req.url.path.removeprefix("/api/")
+        body = json.loads(req.content)
+        assert body == {
+            "Repository": "acme/infra",
+            "Ref": "main",
+            "Type": "Github",
+            "Projects": ["payments"],
+        }
+        self.calls.append(command)
+        if self.before_step:
+            self.before_step(command)
+        if command in self.slow:
+            raise httpx.ReadTimeout("slow", request=req)
+        if self.workflow != "weirkey":
+            return httpx.Response(200, json={"ProjectResults": [{"Error": None}]})
+        code = self.step("plan")
+        if command == "apply" and code == 0:
+            code = self.step("apply")
+        failure = None if code == 0 else "step failed"
+        return httpx.Response(200, json={"ProjectResults": [{"Failure": failure}]})
+
+
+@pytest.fixture
+def fake(app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeAtlantis:  # type: ignore[no-untyped-def]
+    f = FakeAtlantis(app, tmp_path, monkeypatch)
+    runs = Runs(app.state.session_factory)
+    atlantis = Atlantis(ATLANTIS, "atlantis-secret", runs, httpx.MockTransport(f.handle))
+    app.state.executors = {"terraform": TerraformExecutor({"atlantis": atlantis})}
+    return f
+
+
+@pytest.fixture
+def ask(client: TestClient, make_actor):  # type: ignore[no-untyped-def]
+    client.post(
+        "/v1/systems",
+        json={"name": "infra", "kind": "terraform", "environment": "staging", "config": CONFIG},
+    )
+    system = next(s for s in client.get("/v1/systems").json() if s["name"] == "infra")
+    dev, lead = make_actor("dev"), make_actor("lead")
+
+    def _ask(action: str = "terraform.apply", resources: list[str] | None = None) -> str:
+        scope = {
+            "action": action,
+            "resources": resources or ["aws_instance.web"],
+            "duration_seconds": 900,
+        }
+        rid: str = client.post(
+            "/v1/requests",
+            json={"system_id": system["id"], "scope": scope},
+            headers=auth(dev["token"]),
+        ).json()["id"]
+        r = client.post(
+            f"/v1/requests/{rid}/approvals",
+            json={"verdict": "approve"},
+            headers=auth(lead["token"]),
+        )
+        assert r.json()["status"] == "approved", r.text
+        return rid
+
+    def _execute(rid: str) -> httpx.Response:
+        return client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
+
+    _ask.execute = _execute  # type: ignore[attr-defined]
+    return _ask
+
+
+def events(client: TestClient, rid: str) -> list[dict[str, Any]]:
+    return client.get("/v1/evidence", params={"request_id": rid}).json()  # type: ignore[no-any-return]
+
+
+def test_apply_runs_only_the_checked_targeted_plan(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    rid = ask()
+    r = ask.execute(rid)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "completed"
+    assert fake.calls == ["plan", "apply"]
+    assert fake.terraform_calls() == ["plan", "show", "plan", "show", "apply"]
+    first_plan = json.loads(fake.log.read_text().splitlines()[0])
+    assert "-target=aws_instance.web" in first_plan and "-destroy" not in first_plan
+    kinds = [e["event_type"] for e in events(client, rid)]
+    assert kinds.count("terraform.run_planned") == 2
+    assert {"terraform.run_applying", "terraform.run_applied", "action.executed"} <= set(kinds)
+    executed = next(e for e in events(client, rid) if e["event_type"] == "action.executed")
+    out = executed["payload"]
+    assert out["applied"] is True and out["project"] == "payments"
+    assert out["changes"] == [{"address": "aws_instance.web", "actions": ["update"]}]
+    assert "hunter2" not in json.dumps(events(client, rid))
+    # The project is free again for the next request.
+    assert ask.execute(ask()).json()["status"] == "completed"
+
+
+def test_plan_only_never_asks_atlantis_to_apply(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    rid = ask("terraform.plan")
+    r = ask.execute(rid)
+    assert r.json()["status"] == "completed", r.text
+    assert fake.calls == ["plan"] and "apply" not in fake.terraform_calls()
+    assert "it will not be applied" in fake.outputs[0]
+    # A late apply step finds nothing to apply.
+    assert fake.step("apply") == 1
+
+
+def test_destroy_plans_with_destroy(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    r = ask.execute(ask("terraform.destroy"))
+    assert r.json()["status"] == "completed", r.text
+    assert "-destroy" in json.loads(fake.log.read_text().splitlines()[0])
+
+
+@pytest.mark.parametrize(
+    ("env", "error"),
+    [
+        (
+            {
+                "FAKE_EXTRA": json.dumps(
+                    [{"address": "aws_iam_role.r", "change": {"actions": ["update"]}}]
+                )
+            },
+            "outside the approval: aws_iam_role.r",
+        ),
+        ({"FAKE_ACTION": "delete"}, "may not make these changes"),
+    ],
+)
+def test_a_wrong_plan_is_refused_and_never_applied(client, fake, ask, env, error) -> None:  # type: ignore[no-untyped-def]
+    fake.env.update(env)
+    rid = ask()
+    r = ask.execute(rid)
+    assert r.status_code == 502 and error in r.json()["detail"]
+    assert fake.calls == ["plan"] and "apply" not in fake.terraform_calls()
+    assert "terraform.run_refused" in [e["event_type"] for e in events(client, rid)]
+
+
+def test_a_project_on_another_workflow_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.workflow = "default"
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "without Weirkey's step" in r.json()["detail"]
+    assert fake.calls == ["plan"]
+
+
+def test_failed_terraform_plan_and_apply_fail_the_request(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.env["FAKE_PLAN_CODE"] = "1"
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "terraform plan failed" in r.json()["detail"]
+    fake.env["FAKE_PLAN_CODE"], fake.env["FAKE_APPLY_CODE"] = "0", "1"
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "terraform apply exited 1" in r.json()["detail"]
+
+
+def test_plan_outlasting_the_window_closes_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.slow.add("plan")
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "window ended" in r.json()["detail"]
+    # Atlantis's late plan step can't claim the run any more.
+    assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+
+
+def test_apply_still_running_keeps_the_project_locked(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    applying: list[str] = []
+
+    def start_apply(command: str) -> None:
+        if command == "apply":
+            fake.step("plan")
+            step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
+            run = step.post(
+                "/v1/terraform/runs/claim",
+                json={
+                    "runner": "atlantis",
+                    "repository": "acme/infra",
+                    "project": "payments",
+                    "branch": "main",
+                    "pull_num": "-4821",
+                },
+            ).json()
+            r = step.post(f"/v1/terraform/runs/{run['id']}/apply", json={"commit": "abc123"})
+            assert r.status_code == 200, r.text
+            applying.extend([run["id"], r.json()["apply_token"]])
+            fake.slow.add("apply")
+
+    fake.before_step = start_apply
+    rid = ask()
+    r = ask.execute(rid)
+    assert r.json()["status"] == "completed", r.text
+    result = r.json()["execution"]["result"]
+    assert result["status"] == "applying" and result["applied"] is False
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "another Weirkey request is running" in r.json()["detail"]
+
+    # Past the window plus grace the lock lapses, yet the apply can still report its outcome.
+    later = utcnow() + timedelta(hours=1)
+    monkeypatch.setattr(pipeline, "utcnow", lambda: later)
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, later + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "payments"}
+    key = "atlantis:acme/infra:payments"
+    Runs(app.state.session_factory).open(g, plan, "atlantis", key, "main")
+    step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
+    result_url, token = f"/v1/terraform/runs/{applying[0]}/result", applying[1]
+    r = step.post(result_url, json={"commit": "abc123", "ok": True, "apply_token": token})
+    assert r.status_code == 200 and r.json()["state"] == "applied", r.text
+    assert "terraform.run_applied" in [e["event_type"] for e in events(client, rid)]
+
+
+def test_a_request_cancelled_while_planning_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    rid = ask()
+
+    def cancel(command: str) -> None:
+        if command == "apply":
+            assert client.post(f"/v1/requests/{rid}/cancel").status_code == 200
+
+    fake.before_step = cancel
+    ask.execute(rid)
+    assert "apply" not in fake.terraform_calls()
+    assert "the request is cancelled" in fake.outputs[-1]
+    assert client.get(f"/v1/requests/{rid}").json()["status"] == "cancelled"
+
+
+def test_the_step_uses_the_project_workspace_and_its_variable_file(  # type: ignore[no-untyped-def]
+    client, fake, ask, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "env").mkdir()
+    (tmp_path / "env" / "staging.tfvars").write_text("")
+    fake.env["WORKSPACE"] = "staging"
+    assert ask.execute(ask()).json()["status"] == "completed"
+    calls = [json.loads(line) for line in fake.log.read_text().splitlines()]
+    plan = next(c for c in calls if c[0] == "plan")
+    assert plan[plan.index("-var-file") + 1] == "env/staging.tfvars"
+    assert {c[-1] for c in calls} == {"ws=staging"}
+
+
+def test_the_default_workspace_is_left_to_terraform(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    fake.env["WORKSPACE"] = "default"
+    assert ask.execute(ask()).json()["status"] == "completed"
+    calls = [json.loads(line) for line in fake.log.read_text().splitlines()]
+    assert {c[-1] for c in calls} == {"ws="}
+
+
+def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def pr_plans_first(command: str) -> None:
+        fake.branch = "feature"
+        assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+        fake.branch = "main"
+
+    fake.before_step = pr_plans_first
+    assert ask.execute(ask()).json()["status"] == "completed"
+
+
+def test_a_fork_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def fork_plans_first(command: str) -> None:
+        fake.env.update(HEAD_REPO_OWNER="mallory", HEAD_REPO_NAME="infra")
+        assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+        fake.env.update(HEAD_REPO_OWNER="acme", HEAD_REPO_NAME="infra")
+
+    fake.before_step = fork_plans_first
+    assert ask.execute(ask()).json()["status"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("pull_num", "commit"),
+    [("7", "abc123"), ("7", "main"), (None, "main"), ("", "main"), ("0", "abc123"), ("x", "main")],
+)
+def test_a_pull_request_from_the_approved_branch_cannot_take_over_the_run(  # type: ignore[no-untyped-def]
+    client, fake, ask, pull_num, commit
+) -> None:
+    def pr_plans_first(command: str) -> None:
+        env = dict(fake.env)
+        fake.env["HEAD_COMMIT"] = commit
+        if pull_num is None:
+            del fake.env["PULL_NUM"]
+        else:
+            fake.env["PULL_NUM"] = pull_num
+        assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+        fake.env = env
+
+    fake.before_step = pr_plans_first
+    assert ask.execute(ask()).json()["status"] == "completed"
+    assert fake.terraform_calls().count("plan") == 2
+
+
+def test_an_api_run_of_older_atlantis_claims_with_pull_request_0(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    # Older Atlantis gives an API run pull request 0 and the requested ref as its commit.
+    fake.env.update(PULL_NUM="0", HEAD_COMMIT="main")
+    assert ask.execute(ask()).json()["status"] == "completed"
+    assert "apply" in fake.terraform_calls()
+
+
+def test_a_ci_run_cannot_be_claimed_by_project(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, utcnow() + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "live/a"}
+    key = "github-actions:acme/infra:live/a"
+    Runs(app.state.session_factory).open(g, plan, "github-actions", key, "main")
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    body = {
+        "runner": "github-actions",
+        "repository": "acme/infra",
+        "project": "live/a",
+        "branch": "main",
+        "pull_num": "-1",
+    }
+    assert step.post("/v1/terraform/runs/claim", json=body).status_code == 404
+
+
+def test_only_the_step_that_started_an_apply_reports_its_outcome(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, utcnow() + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "live/a"}
+    with app.state.session_factory() as s:
+        s.get(AccessRequest, g.request_id).status = RequestStatus.EXECUTING
+        s.commit()
+    rid = Runs(app.state.session_factory).open(g, plan, "ci", "ci:acme/infra:live/a", "main")
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    report = {
+        "commit": "abc123",
+        "resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["update"]}}],
+    }
+    assert step.post(f"/v1/terraform/runs/{rid}/plan", json=report).json()["apply"] is True
+    token = step.post(f"/v1/terraform/runs/{rid}/apply", json={"commit": "abc123"}).json()[
+        "apply_token"
+    ]
+    url = f"/v1/terraform/runs/{rid}/result"
+    for ok, given in [(False, None), (False, "guess"), (True, None), (True, token + "x")]:
+        body = {"commit": "abc123", "ok": ok, "apply_token": given}
+        r = step.post(url, json=body)
+        assert r.status_code == 409 and "started this apply" in r.json()["detail"]
+    assert Runs(app.state.session_factory).get(rid)["state"] == "applying"
+    body = {"commit": "abc123", "ok": False, "apply_token": token, "detail": "exited 1"}
+    assert step.post(url, json=body).json()["state"] == "failed"
+
+
+def test_the_step_keeps_weirkey_tokens_from_terraform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEIRKEY_RUNNER_TOKEN", "r" * 32)
+    monkeypatch.setenv("WEIRKEY_TOKEN", "t" * 32)
+    monkeypatch.setenv("TF_VAR_region", "us-east-1")
+    seen: dict[str, Any] = {}
+
+    def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.update(kwargs["env"])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(terraform_step.subprocess, "run", run)
+    terraform_step._terraform("terraform", "plan")
+    assert "WEIRKEY_RUNNER_TOKEN" not in seen and "WEIRKEY_TOKEN" not in seen
+    assert seen["TF_VAR_region"] == "us-east-1"
+
+
+def test_steps_bound_to_the_planned_commit(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def moved(command: str) -> None:
+        if command == "apply":
+            fake.env["HEAD_COMMIT"] = "def456"
+
+    fake.before_step = moved
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "nothing was applied" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()
+
+
+def test_the_step_runs_the_projects_terraform_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ATLANTIS_TERRAFORM_DISTRIBUTION", raising=False)
+    monkeypatch.delenv("ATLANTIS_TERRAFORM_VERSION", raising=False)
+    assert terraform_step._binary(None) == "terraform"
+    monkeypatch.setenv("ATLANTIS_TERRAFORM_VERSION", "1.9.8")
+    assert terraform_step._binary(None) == "terraform1.9.8"
+    monkeypatch.setenv("ATLANTIS_TERRAFORM_DISTRIBUTION", "opentofu")
+    assert terraform_step._binary(None) == "opentofu1.9.8"
+    assert terraform_step._binary("/opt/tofu") == "/opt/tofu"
+
+
+def test_a_run_is_claimed_by_id_only_for_its_directory(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
+    g = Grant(ask(), "infra", CONFIG, scope, utcnow() + timedelta(minutes=15))
+    plan = {"action": "terraform.apply", "targets": ["aws_instance.web"], "workspace": "live/a"}
+    rid = Runs(app.state.session_factory).open(g, plan, "ci", "ci:acme/infra:live/a", "main")
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    for workspace in ["live/b", None]:
+        body = {"run_id": rid, "branch": "main", "workspace": workspace}
+        assert step.post("/v1/terraform/runs/claim", json=body).status_code == 404
+    body = {"run_id": rid, "branch": "main", "workspace": "live/a"}
+    assert step.post("/v1/terraform/runs/claim", json=body).json()["id"] == rid
+
+
+def test_runner_token_guards_the_callbacks(app, client: TestClient) -> None:  # type: ignore[no-untyped-def]
+    body = {"run_id": "x"}
+    assert client.post("/v1/terraform/runs/claim", json=body).status_code == 401
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    assert step.post("/v1/terraform/runs/claim", json=body).status_code == 404
+    app.state.settings = app.state.settings.model_copy(update={"runner_token": None})
+    assert step.post("/v1/terraform/runs/claim", json=body).json()["detail"] == (
+        "pipeline runs are off here"
+    )
+
+
+def test_setup_errors() -> None:
+    from weirkey_server.errors import ExecutorError, InvalidInputError
+    from weirkey_server.execution import Grant
+    from weirkey_server.models import utcnow
+
+    g = Grant("r", "infra", CONFIG, {"action": "terraform.apply", "resources": ["a_b.c"]}, utcnow())
+    ex = TerraformExecutor({"atlantis": Atlantis(None, None, None)})
+    with pytest.raises(ExecutorError, match="WEIRKEY_ATLANTIS_URL"):
+        ex.run(g, ex.plan(g))
+    bad = Grant("r", "infra", {**CONFIG, "repository": "x"}, g.scope, g.expires_at)
+    with pytest.raises(InvalidInputError, match="config.repository"):
+        ex.plan(bad)
+
+
+def test_the_step_sends_no_planned_values() -> None:
+    plan = {
+        "resource_changes": [
+            {
+                "address": "aws_db_instance.main",
+                "previous_address": "aws_db_instance.old",
+                "change": {"actions": ["no-op"], "importing": {"id": "db-1"}, "after": {"p": "x"}},
+            }
+        ]
+    }
+    assert terraform_step._resource_changes(plan) == [
+        {
+            "address": "aws_db_instance.main",
+            "change": {"actions": ["no-op"], "importing": {}},
+            "previous_address": "aws_db_instance.old",
+        }
+    ]

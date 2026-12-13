@@ -1,0 +1,38 @@
+# buildspec.yml (or the CodeBuild project's buildspec): the build Weirkey starts for an approved
+# Terraform request. Weirkey sets WEIRKEY_RUN_ID and WEIRKEY_WORKSPACE for its builds only.
+# Set the project's build timeout long enough for a slow apply; Weirkey stops a build only
+# before its apply starts.
+version: 0.2
+
+env:
+  shell: bash
+  secrets-manager:
+    # The runner token, from a Secrets Manager secret that only this project's role may read.
+    WEIRKEY_RUNNER_TOKEN: weirkey/runner-token
+
+phases:
+  install:
+    runtime-versions:
+      # The image's default Python is older than the 3.12 Weirkey needs.
+      python: 3.12
+  build:
+    commands:
+      - |
+        set -eu
+        if ! printf '%s' "${WEIRKEY_RUN_ID:-}" | grep -Eqx '[0-9a-f-]{36}' ||
+           ! printf '%s' "${WEIRKEY_WORKSPACE:-}" | grep -Eqx '\.|[A-Za-z0-9_][A-Za-z0-9_./-]{0,89}' ||
+           printf '%s' "$WEIRKEY_WORKSPACE" | grep -q '\.\.'; then
+          echo "invalid WEIRKEY_RUN_ID or WEIRKEY_WORKSPACE"; exit 1
+        fi
+        # Or use an image with your own Terraform.
+        dnf install -q -y dnf-plugins-core
+        dnf config-manager --add-repo https://rpm.releases.hashicorp.com/AmazonLinux/hashicorp.repo
+        dnf install -q -y terraform
+        # This build gets WEIRKEY_RUNNER_TOKEN: install only the hashed versions in the
+        # weirkey-requirements.txt you commit (see the README), so no new release runs here.
+        python3 -m venv --clear /tmp/weirkey
+        /tmp/weirkey/bin/pip install -q --require-hashes --only-binary :all: --no-deps -r weirkey-requirements.txt
+        cd "$WEIRKEY_WORKSPACE"
+        terraform init -input=false
+        # Set on the command, not in env: a variable override can't send the token elsewhere.
+        WEIRKEY_API_URL=https://weirkey.example.com /tmp/weirkey/bin/weirkey terraform run
