@@ -5,7 +5,7 @@ import secrets
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from weirkey_server.models import Actor, ActorKind, ApiToken
+from weirkey_server.models import Actor, ActorControl, ActorKind, ApiToken
 
 TOKEN_PREFIX = "wk_"  # noqa: S105 - prefix, not a secret
 
@@ -14,11 +14,22 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def record_control(
+    session: Session, actor: Actor, by: Actor, via: str, external_id: str | None = None
+) -> None:
+    """Note that ``by`` can now act as ``actor``; kept even once that control is gone."""
+    if by.id != actor.id:
+        session.add(
+            ActorControl(actor_id=actor.id, controller_id=by.id, via=via, external_id=external_id)
+        )
+
+
 def issue_token(session: Session, actor: Actor, issued_by: Actor) -> str:
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     session.add(
         ApiToken(actor_id=actor.id, token_hash=hash_token(token), issued_by_id=issued_by.id)
     )
+    record_control(session, actor, issued_by, "token")
     return token
 
 
