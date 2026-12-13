@@ -28,12 +28,24 @@
   resources: [pods/log]
   verbs: [get]
 ` }}
+{{- range .Values.rbac.cloudResources }}
+{{- if or (has "*" .apiGroups) (has "*" .resources) (not .apiGroups) (not .resources) }}
+{{- fail "rbac.cloudResources entries name their apiGroups and resources; no wildcards" }}
+{{- end }}
+{{- $rules = printf "%s- apiGroups: %s\n  resources: %s\n  verbs: [get, create, patch, delete]\n" $rules (toJson .apiGroups) (toJson .resources) }}
+{{- end }}
+{{- range .Values.rbac.gitopsCloudResources }}
+{{- if or (has "*" .apiGroups) (has "*" .resources) (not .apiGroups) (not .resources) }}
+{{- fail "rbac.gitopsCloudResources entries name their apiGroups and resources; no wildcards" }}
+{{- end }}
+{{- $rules = printf "%s- apiGroups: %s\n  resources: %s\n  verbs: [get]\n" $rules (toJson .apiGroups) (toJson .resources) }}
+{{- end }}
 {{- $clusterWide := eq (toString .Values.rbac.clusterWide) "true" }}
 {{- if and .Values.rbac.namespaces $clusterWide }}
 {{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
 {{- end }}
-{{- if not (or .Values.rbac.namespaces $clusterWide) }}
-{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace" }}
+{{- if not (or .Values.rbac.namespaces $clusterWide .Values.rbac.tektonNamespaces .Values.rbac.argoNamespaces .Values.rbac.fluxTerraforms) }}
+{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace (or only rbac.tektonNamespaces, rbac.argoNamespaces or rbac.fluxTerraforms for Tekton, Argo or Flux alone)" }}
 {{- end }}
 {{- if .Values.rbac.namespaces }}
 {{- range .Values.rbac.namespaces }}
@@ -61,7 +73,7 @@ subjects:
     name: {{ include "weirkey.serviceAccountName" $ }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
-{{- else }}
+{{- else if $clusterWide }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
