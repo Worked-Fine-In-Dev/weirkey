@@ -3,7 +3,7 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp,langchain,openai-agents]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain,openai-agents,databricks]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
@@ -42,6 +42,7 @@ known-first-party = ["weirkey", "weirkey_server", "tests"]
 
 [tool.ruff.lint.per-file-ignores]
 "server/tests/**" = ["S101", "S105", "S106"]
+"sdk-python/tests/**" = ["S101"]
 "server/migrations/versions/**" = ["E501"]
 "ee/**" = ["TID251"]
 
@@ -54,6 +55,11 @@ exclude = ["server/migrations/"]
 [[tool.mypy.overrides]]
 # Optional extras for WEIRKEY_TOKEN_SECRET; not installed in the dev environment.
 module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# kfp pins an older Kubernetes client than the server, so it isn't in the dev environment.
+module = ["kfp", "kfp.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
