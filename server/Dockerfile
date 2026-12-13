@@ -24,7 +24,9 @@ RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
 # Runtime image: no uv or pip, OS packages patched at build time.
 FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3
 
+# git commits approved changes for systems with config.gitops.
 RUN apk upgrade --no-cache \
+    && apk add --no-cache git \
     && python -m pip uninstall -y pip \
     && addgroup -S -g 10001 weirkey \
     && adduser -S -D -H -u 10001 -G weirkey weirkey \

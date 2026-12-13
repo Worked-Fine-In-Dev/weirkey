@@ -163,7 +163,15 @@ class KubernetesExecutor:
         apps = client.AppsV1Api(api)
         ns = plan["namespace"]
         done: dict[str, Any] = {}
-        for name in plan["deployments"]:
+        for i, name in enumerate(plan["deployments"]):
+            if grant.cancelled():
+                # Leaves a partial change, recorded exactly; the rest was never started.
+                return {
+                    "namespace": ns,
+                    "deployments": done,
+                    "cancelled": True,
+                    "not_started": plan["deployments"][i:],
+                }
             try:
                 if plan["action"] == "kubernetes.scale":
                     done[name] = self._scale(apps, ns, name, plan["replicas"])
