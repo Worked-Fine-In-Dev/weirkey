@@ -81,9 +81,9 @@ root of trust: tokens and links it set up directly count, but control isn't trac
 the admins it created. Since it can act as anyone it set up, use the bootstrap token only to
 create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Links made before
 Weirkey recorded who set them, and requests submitted before then, count as set up by any
-admin: an admin's request can't be approved through such a link, and such a request needs a
-non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
-current `external_id` (`PATCH /v1/actors/{id}`).
+admin. Since an admin set up every token, nothing can be approved through such a link until
+an admin the request doesn't involve re-sends the actor's current `external_id`
+(`PATCH /v1/actors/{id}`), and such a request can't be approved at all: submit it again.
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls

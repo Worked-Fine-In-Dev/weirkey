@@ -47,8 +47,9 @@ def app(settings: Settings):  # type: ignore[no-untyped-def]
     Base.metadata.drop_all(app.state.engine)
 
 
-def link(client: TestClient, actor: dict[str, Any], ref: str) -> None:
-    r = client.patch(f"/v1/actors/{actor['id']}", json={"external_id": f"backstage:{ref}"})
+def link(client: TestClient, actor: dict[str, Any], ref: str, by: str | None = None) -> None:
+    body = {"external_id": f"backstage:{ref}"}
+    r = client.patch(f"/v1/actors/{actor['id']}", json=body, headers=auth(by) if by else {})
     assert r.status_code == 200, r.text
 
 
@@ -66,7 +67,8 @@ def test_backstage_approvals_keep_separation_of_duties(
 ) -> None:
     dev, lee = make_actor("dev"), make_actor("lee")
     link(client, dev, "user:default/dev")
-    link(client, lee, "user:default/lee")
+    other = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    link(client, lee, "user:default/lee", by=other.json()["token"])
     bot = make_actor("bot", kind="agent", owner_id=dev["id"])
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
@@ -203,6 +205,7 @@ def test_a_backstage_link_with_an_unknown_linker_fails_closed(
     approve = f"/v1/requests/{req['id']}/approvals"
     lee_login = auth(user_token("user:default/lee"))
     assert client.post(approve, json={"verdict": "approve"}, headers=lee_login).status_code == 403
-    link(client, lee, "user:default/lee")
+    other = client.post("/v1/actors", json={"kind": "human", "name": "ops2", "is_admin": True})
+    link(client, lee, "user:default/lee", by=other.json()["token"])
     r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
     assert r.status_code == 200, r.text
