@@ -63,6 +63,16 @@ module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# dagster pins watchdog<7, which Google ADK can't use, so it isn't in the dev environment.
+module = ["dagster", "dagster.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# prefect pins an older FastAPI than the server, so it isn't in the dev environment.
+module = ["prefect", "prefect.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # kfp pins an older Kubernetes client than the server, so it isn't in the dev environment.
 module = ["kfp", "kfp.*"]
 ignore_missing_imports = true

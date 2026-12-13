@@ -260,6 +260,24 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
   with Python 3.12, the same version you build the pipeline with.
 - **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
 
+## Dagster and Prefect
+
+`weirkey.dagster.request_access` and `weirkey.prefect.request_access` take the same arguments
+as the [SageMaker step](#sagemaker-pipelines) and fail unless the request is approved (or done,
+with `execute=True`). A request still undecided after `timeout` is cancelled.
+
+- **Dagster:** call it at the start of the asset or op that needs the access, so materializing
+  that asset alone still asks. It raises `dagster.Failure` without retries, and cancels the
+  request if the run is terminated. Install `dagster` beside `weirkey`; Dagster needs
+  watchdog<7, so it can't share an environment with Google ADK.
+  [examples/dagster](examples/dagster/definitions.py)
+- **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
+  Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
+  Cancelling the flow run kills its process, so a pending request stays pending until someone
+  decides or it expires. [examples/prefect](examples/prefect/flow.py)
+- **Token:** set `WEIRKEY_API_URL` and `WEIRKEY_TOKEN`, or `WEIRKEY_TOKEN_SECRET` with the
+  matching cloud extra, on the code location or work pool.
+
 ## Vertex AI Pipelines
 
 `weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
