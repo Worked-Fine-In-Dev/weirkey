@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/logo.png" alt="Weirkey logo" width="96" height="96">
+
 # Weirkey
 
 Self-service control layer for AI agents and developers. People and agents ask for
