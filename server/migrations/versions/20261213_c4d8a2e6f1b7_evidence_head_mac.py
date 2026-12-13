@@ -10,7 +10,7 @@ import hmac
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 from weirkey_server.config import get_settings
 
@@ -24,8 +24,9 @@ def upgrade() -> None:
     with op.batch_alter_table("evidence_chain_head", schema=None) as batch_op:
         batch_op.add_column(sa.Column("mac", sa.String(64), nullable=True))
     # Authenticate the existing head so a keyed chain still verifies after the upgrade.
+    # Offline (--sql) runs can't read the head: sign it by running the upgrade online.
     key = get_settings().evidence_key
-    if key is None:
+    if key is None or context.is_offline_mode():
         return
     conn = op.get_bind()
     head = conn.execute(sa.text("SELECT seq, hash FROM evidence_chain_head WHERE id = 1")).first()
