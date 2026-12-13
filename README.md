@@ -729,6 +729,45 @@ runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey'
 and Pipeline Edit only to admins. Keep the runner token and cloud credentials in secrets and
 connectors of a project only this pipeline uses, and protect `ref` so only admins can push to it.
 
+### Flux (Tofu Controller) (experimental)
+
+```json
+{"runner": "flux", "namespace": "flux-system", "terraform": "payments", "workspace": "live/payments", "in_cluster": true}
+```
+
+For Terraform run by Flux's [Tofu Controller](https://flux-iac.github.io/tofu-controller/),
+Weirkey approves the controller's plan instead of starting a run. `terraform` names a
+`Terraform` object (`infra.contrib.fluxcd.io/v1alpha2`) in `namespace`, whose `spec.path` must
+be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto`,
+`disable` or `force`, so the controller plans and holds each plan until it's approved. After approval, Weirkey:
+1. Clears any earlier `spec.approvePlan`, requests a reconcile and waits for the controller to
+   finish planning.
+2. Reads the pending plan's JSON from the `tfplan-<workspace>-<name>.json` Secret and checks
+   every change, as for the other runners. The whole plan must fit the approval: the controller
+   plans everything at the source revision, not just the approved resources.
+3. Only then sets `spec.approvePlan` to that plan's ID, with the object's resource version as a
+   precondition, so a plan made after the check is checked again rather than approved. A plan
+   that doesn't match stays pending and unapproved. `terraform.plan` never approves.
+4. Reports the controller's apply, which it never cancels, and clears `spec.approvePlan` once
+   the apply ends, so no later plan at the same revision can reuse the approval. It also clears
+   it when it stops watching first or a request fails, but an apply the controller already
+   started goes on, so the request then fails with "outcome unknown" and says to check the
+   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand. If
+   the Weirkey server stops while watching, the approval stays until the next request for that
+   system clears it.
+
+The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
+and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).
+Anyone else who can patch the object, or push to its source, can approve or change what is
+planned; give that only to admins. Plans over 1 MB, which the controller splits across Secrets,
+are refused.
+
+**Experimental: weaker guarantee.** The controller makes a new plan just before it applies,
+and a plan ID names the source revision, not the plan's content. If the cloud changes between
+Weirkey's check and that last plan, the controller applies the new plan under the approval.
+Weirkey can't close this gap from outside the controller. Use this runner only where the
+resources aren't changed outside Terraform, or use another runner for "only what was approved".
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
