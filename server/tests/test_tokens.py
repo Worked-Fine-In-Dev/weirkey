@@ -7,10 +7,10 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from weirkey_server.auth import token_expiry
+from weirkey_server.auth import issue_token, token_expiry
 from weirkey_server.config import Settings
-from weirkey_server.errors import InvalidInputError
-from weirkey_server.models import ApiToken, utcnow
+from weirkey_server.errors import ConflictError, InvalidInputError
+from weirkey_server.models import Actor, ApiToken, utcnow
 
 from .conftest import ADMIN_TOKEN, auth
 
@@ -101,3 +101,14 @@ def test_token_listing_shows_last_use_but_not_the_token(
     r = client.get(f"/v1/actors/{dev['id']}/tokens", headers=auth(issued))
     assert r.status_code == 403
     assert client.get("/v1/actors/me/tokens", headers=auth(ADMIN_TOKEN)).status_code == 200
+
+
+def test_tokens_are_not_minted_from_a_sign_in_that_was_relinked(
+    client: TestClient,
+    make_actor: Any,
+    session: Session,
+) -> None:
+    dev = session.get(Actor, make_actor("dev")["id"])
+    assert dev is not None
+    with pytest.raises(ConflictError):
+        issue_token(session, dev, dev, expires_at=None, via_external_id="backstage:user:gone")

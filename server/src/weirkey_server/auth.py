@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from weirkey_server.config import Settings
-from weirkey_server.errors import InvalidInputError
+from weirkey_server.errors import ConflictError, InvalidInputError
 from weirkey_server.models import Actor, ActorControl, ActorKind, ApiToken, utcnow
 
 TOKEN_PREFIX = "wk_"  # noqa: S105 - prefix, not a secret
@@ -44,6 +44,16 @@ def issue_token(
     expires_at: datetime | None,
     via_external_id: str | None = None,
 ) -> tuple[str, ApiToken]:
+    if via_external_id is not None:
+        # Locked like a relink, so the relink either sees this token and revokes it, or ran first.
+        linked = session.scalars(
+            select(Actor)
+            .where(Actor.external_id == via_external_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if linked is None:
+            raise ConflictError("the sign-in this token would come from is no longer linked")
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     row = ApiToken(
         actor_id=actor.id,
