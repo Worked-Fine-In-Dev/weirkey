@@ -22,6 +22,8 @@ pipeline {
           def source = checkout scm
           withEnv([
             "WEIRKEY_RUN_ID=${params.weirkey_run}",
+            // Here, not in the script, whose commands Jenkins prints as it runs them.
+            "WEIRKEY_RUN_KEY=${params.weirkey_run_key}",
             "WEIRKEY_WORKSPACE=${params.weirkey_workspace}",
             "BRANCH_NAME=${source.GIT_BRANCH.replaceFirst('^origin/', '')}",
             "GIT_COMMIT=${source.GIT_COMMIT}",
@@ -49,7 +51,7 @@ pipeline {
                 # The saved plan holds Terraform's values: keep it out of the browsable workspace.
                 PLANFILE="$(mktemp -d)/weirkey.tfplan" && export PLANFILE
                 trap 'rm -rf "$(dirname "$PLANFILE")"' EXIT
-                WEIRKEY_RUN_KEY="$weirkey_run_key" "$venv/bin/weirkey" terraform run
+                "$venv/bin/weirkey" terraform run
               '''
             }
           }

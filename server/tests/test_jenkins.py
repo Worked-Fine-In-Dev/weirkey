@@ -276,9 +276,8 @@ def test_the_example_jenkinsfile() -> None:
     assert any("-m venv --clear " in line for line in lines), "fresh venv"
     assert "weirkey==" not in text
     assert "${" not in script, "parameters go through env, never into sh"
-    assert script.rstrip().endswith(
-        'WEIRKEY_RUN_KEY="$weirkey_run_key" "$venv/bin/weirkey" terraform run'
-    )
+    assert script.rstrip().endswith('"$venv/bin/weirkey" terraform run')
+    assert '"WEIRKEY_RUN_KEY=${params.weirkey_run_key}"' in text and "RUN_KEY" not in script
     assert 'PLANFILE="$(mktemp -d)/' in script, "keep the plan out of the job's workspace"
     # The script's own checks match what Weirkey sends (Groovy halves the backslashes).
     ws = re.search(r"grep -Eqx '(\\\\\.\|[^']+)'", script)
