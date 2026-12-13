@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
     kubeconfig: str | None = None
+    kubernetes_access_namespace: str | None = None
     hcp_terraform_token: SecretStr | None = None
     hcp_terraform_address: str = "https://app.terraform.io"
     spacelift_endpoint: str | None = None
