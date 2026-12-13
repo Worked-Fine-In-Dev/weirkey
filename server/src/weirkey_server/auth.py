@@ -5,7 +5,7 @@ import secrets
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from weirkey_server.models import Actor, ApiToken
+from weirkey_server.models import Actor, ActorKind, ApiToken
 
 TOKEN_PREFIX = "wk_"  # noqa: S105 - prefix, not a secret
 
@@ -50,10 +50,12 @@ def token_for(session: Session, token: str) -> ApiToken | None:
 
 
 def is_disabled(session: Session, actor: Actor) -> bool:
-    """Whether the actor, or the human who owns it, is disabled."""
+    """Whether the actor, or the human who owns it if it is an agent, is disabled."""
     if actor.disabled:
         return True
-    owner = session.get(Actor, actor.owner_id) if actor.owner_id else None
+    if actor.kind is not ActorKind.AGENT or actor.owner_id is None:
+        return False
+    owner = session.get(Actor, actor.owner_id)
     return owner is not None and owner.disabled
 
 

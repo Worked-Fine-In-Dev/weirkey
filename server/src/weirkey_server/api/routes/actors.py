@@ -26,7 +26,7 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
             raise InvalidInputError("owner_id must reference a human actor")
-        if owner.disabled:
+        if owner.disabled and body.kind is ActorKind.AGENT:
             raise InvalidInputError("owner is disabled")
     actor = Actor(**body.model_dump(), external_id_set_by_id=admin.id if body.external_id else None)
     session.add(actor)
@@ -87,7 +87,9 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
     if actor.disabled:
         revoke_tokens(session, actor)
         # Its agents act on its behalf, so they lose their tokens with it.
-        agents = session.scalars(select(Actor).where(Actor.owner_id == actor.id)).all()
+        agents = session.scalars(
+            select(Actor).where(Actor.owner_id == actor.id, Actor.kind == ActorKind.AGENT)
+        ).all()
         payload["agent_tokens_revoked"] = {
             agent.id: revoke_tokens(session, agent) for agent in agents
         }

@@ -356,6 +356,7 @@ def test_disabling_an_owner_cuts_off_its_agents(client: TestClient, make_actor, 
     owner, other = make_actor("owner"), make_actor("other")
     bot = make_actor("bot", kind="agent", owner_id=owner["id"])
     other_bot = make_actor("other-bot", kind="agent", owner_id=other["id"])
+    report = make_actor("report", owner_id=owner["id"])  # owner_id on a human means nothing
     scope = {"action": "kubernetes.rollout_restart", "resources": ["d/x"], "duration_seconds": 60}
     body = {"system_id": staging["id"], "scope": scope}
 
@@ -365,6 +366,7 @@ def test_disabling_an_owner_cuts_off_its_agents(client: TestClient, make_actor, 
     assert r.status_code == 201, r.text
     event = [e for e in client.get("/v1/evidence").json() if e["event_type"] == "actor.updated"][-1]
     assert event["payload"]["agent_tokens_revoked"] == {bot["id"]: 1}
+    assert client.get("/v1/actors/me", headers=auth(report["token"])).status_code == 200
 
     assert client.post(f"/v1/actors/{bot['id']}/tokens").status_code == 422
     r = client.post("/v1/actors", json={"kind": "agent", "name": "b2", "owner_id": owner["id"]})
