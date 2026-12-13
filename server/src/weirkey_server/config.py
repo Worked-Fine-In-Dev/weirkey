@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     teamcity_url: str | None = None
     teamcity_token: SecretStr | None = None
     tekton_dashboard_url: str | None = None
+    argo_url: str | None = None
     runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"

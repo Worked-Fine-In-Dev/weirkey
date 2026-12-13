@@ -674,6 +674,33 @@ namespace where only Weirkey creates PipelineRuns, only admins can edit Pipeline
 else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload Identity)
 to `service_account` only.
 
+### Argo Workflows
+
+```json
+{"runner": "argo", "namespace": "weirkey-terraform", "template": "weirkey", "in_cluster": true, "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey creates a Workflow from the WorkflowTemplate `template`, with the parameters `revision`
+(`ref`), `weirkey-run-id` and `weirkey-workspace`. The template sets the service account, which the example also lets Argo's executor record step
+results with, and its
+step clones the repository at `revision`, then runs `terraform init` and `weirkey terraform run`,
+which works as on GitHub Actions. Start from
+[`examples/argo/workflow-template.yaml`](examples/argo/workflow-template.yaml): set the image,
+the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that repository
+as for GitLab CI, and create the Secret `weirkey-runner` with the runner token. Weirkey reaches
+the cluster as for Tekton, with the chart's `rbac.argoNamespaces`; it needs only `get` on
+WorkflowTemplates and `create` and `patch` on Workflows. It sets only fields that Argo's
+`templateReferencing: Strict` allows, so turn that on in the controller to stop Workflows
+overriding the template's service account. If the controller has an `instanceID`, set it as
+`instance_id` so Workflows carry its label. Set `WEIRKEY_ARGO_URL` to the Argo Server UI to link
+runs to it.
+
+Anyone who can create Workflows, Pods or other templates in the namespace, or read its Secrets,
+can use the runner token and the service account's cloud identity. Keep the template in a
+namespace where only Weirkey creates Workflows, only admins can edit WorkflowTemplates, and
+nothing else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload
+Identity) to the template's service account only.
+
 ## Cloud resources through Kubernetes (ACK)
 
 Systems of kind `ack` create, change and delete AWS resources through
@@ -1020,6 +1047,7 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_TEAMCITY_URL`            | unset (TeamCity runs refused) |
 | `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
 | `WEIRKEY_TEKTON_DASHBOARD_URL`    | unset (Tekton runs have no URL) |
+| `WEIRKEY_ARGO_URL`                | unset (Argo runs have no URL) |
 | `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |

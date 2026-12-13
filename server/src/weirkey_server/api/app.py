@@ -23,6 +23,7 @@ from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 from weirkey_server.terraform import Runner, TerraformExecutor
+from weirkey_server.terraform.argo import Argo
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.azure_devops import AzureDevOps
 from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
@@ -133,6 +134,7 @@ def default_executors(
         buildkite,
         teamcity,
         Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
+        Argo(settings.kubeconfig, settings.argo_url, runs),
     ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
