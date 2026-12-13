@@ -46,6 +46,8 @@ secrets:
   WEIRKEY_BUILDKITE_TOKEN: ""
   # An access token of a TeamCity user who may run the configured build configurations.
   WEIRKEY_TEAMCITY_TOKEN: ""
+  # A Harness API key token of a service account that may execute only the configured pipelines.
+  WEIRKEY_HARNESS_TOKEN: ""
   WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.

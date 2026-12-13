@@ -33,6 +33,7 @@ from weirkey_server.terraform.cloud_build import CloudBuild
 from weirkey_server.terraform.codebuild import CodeBuild
 from weirkey_server.terraform.github_actions import GitHubActions
 from weirkey_server.terraform.gitlab_ci import GitLabCi
+from weirkey_server.terraform.harness import Harness
 from weirkey_server.terraform.hcp import HcpTerraform
 from weirkey_server.terraform.jenkins import Jenkins
 from weirkey_server.terraform.pipeline import Runs
@@ -115,6 +116,10 @@ def default_executors(
     buildkite = Buildkite(
         bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
     )
+    harness_token = settings.harness_token
+    harness = Harness(
+        harness_token.get_secret_value() if harness_token else None, settings.harness_url, runs
+    )
     tc_token = settings.teamcity_token
     teamcity = TeamCity(
         tc_token.get_secret_value() if tc_token else None, settings.teamcity_url, runs
@@ -135,6 +140,7 @@ def default_executors(
         teamcity,
         Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
         Argo(settings.kubeconfig, settings.argo_url, runs),
+        harness,
     ]
     git_token, argocd_token = settings.gitops_token, settings.argocd_token
     git = GitRepo(
