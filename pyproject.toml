@@ -3,10 +3,12 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp,langchain,openai-agents]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain,openai-agents,agent-framework,google-adk,llama-index,azure-ai-foundry,databricks]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
+    "apache-airflow-core>=3.1",
+    "apache-airflow-task-sdk>=1.1",
     "langgraph>=1.2,<2",
     "mypy>=2.4",
     "pre-commit>=4.7",
@@ -51,6 +53,11 @@ plugins = ["pydantic.mypy"]
 exclude = ["server/migrations/"]
 
 [[tool.mypy.overrides]]
+# CrewAI pins mcp<2, which the MCP server can't use, so it isn't in the dev environment.
+module = ["crewai", "crewai.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 # Optional extras for WEIRKEY_TOKEN_SECRET; not installed in the dev environment.
 module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
 ignore_missing_imports = true
@@ -63,6 +70,11 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # prefect pins an older FastAPI than the server, so it isn't in the dev environment.
 module = ["prefect", "prefect.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# kfp pins an older Kubernetes client than the server, so it isn't in the dev environment.
+module = ["kfp", "kfp.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
