@@ -61,6 +61,11 @@ module = ["boto3", "google.cloud", "azure.identity", "azure.keyvault.secrets"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+# kfp pins an older Kubernetes client than the server, so it isn't in the dev environment.
+module = ["kfp", "kfp.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["botocore.*"]
 ignore_missing_imports = true
 
