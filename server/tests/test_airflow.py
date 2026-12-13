@@ -118,6 +118,17 @@ def test_no_decision_in_time_cancels_the_request(dev: Client) -> None:
     assert dev.get(trigger.request_id)["status"] == "cancelled"
 
 
+def test_an_approval_after_the_deadline_is_cancelled(dev: Client, lead: Client) -> None:
+    task = op(decision_timeout=0, poll_interval=0)
+    trigger = deferred(task).trigger
+    event = first(trigger)
+    assert event.payload["status"] == "timeout"
+    lead.approve(trigger.request_id)
+    with pytest.raises(AirflowFailException, match="cancelled: no decision within 0s"):
+        task.execute_complete(CONTEXT, event.payload)
+    assert dev.get(trigger.request_id)["status"] == "cancelled"
+
+
 def test_an_error_from_weirkey_ends_the_wait(dev: Client) -> None:
     trigger = WeirkeyDecisionTrigger("nope", "weirkey_default", 0, 0)
     event = first(trigger)
@@ -186,6 +197,7 @@ def test_execute_change_requires_completion(
 def test_an_unscoped_request_says_what_to_add(dev: Client) -> None:
     with pytest.raises(AirflowFailException, match="give system, action and scope_resources"):
         WeirkeyRequestOperator(task_id="x", text="do something vague").execute(CONTEXT)
+    assert [r["status"] for r in dev.list_requests(mine=True)] == ["cancelled"]
 
 
 def test_operator_arguments_are_checked() -> None:
