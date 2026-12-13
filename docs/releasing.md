@@ -85,6 +85,6 @@ The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attes
 repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image:
 
 ```bash
-gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.0 --repo Worked-Fine-In-Dev/weirkey
-gh attestation verify weirkey-0.2.0-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
+gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.1 --repo Worked-Fine-In-Dev/weirkey
+gh attestation verify weirkey-0.2.1-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
 ```
