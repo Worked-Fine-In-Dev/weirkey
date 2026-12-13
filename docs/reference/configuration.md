@@ -68,15 +68,22 @@
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
-`external_id` on that actor instead of creating another. Whoever minted a token, or last set an actor's
-`external_id`, can act as that actor, even after rotation. So a request can't be approved by
-the admin who issued the token or linked the login it was submitted or scoped with, nor with
-a token or sign-in that the requester (or the agent's owner) issued or linked. An admin's
-own request needs an approver whose token or link another admin set up. Links made before
+`external_id` on that actor instead of creating another. Whoever created an actor, minted
+any of its tokens, or last set its `external_id` can act as that actor, even after rotation.
+Control follows that chain: whoever can act as an admin can use whatever that admin issued or
+linked. So a request can't be approved by anyone who could have made it (the requester, the
+agent's owner, or anyone in the chain behind the token or login it was submitted or scoped
+with), nor with a token or sign-in whose chain reaches any of them. For example, if admin A
+creates admin B and B issues Sam's token, A can't approve Sam's requests, and neither can
+anyone whose token B, A, or an admin B created issued. An admin's own request needs an
+approver whose token or link an admin outside its chain set up. The bootstrap admin is the
+root of trust: tokens and links it set up directly count, but control isn't traced through
+the admins it created. Since it can act as anyone it set up, use the bootstrap token only to
+create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Links made before
 Weirkey recorded who set them, and requests submitted before then, count as set up by any
-admin: an admin's request can't be approved through such a link, and such a request needs a
-non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
-current `external_id` (`PATCH /v1/actors/{id}`).
+admin. Since an admin set up every token, nothing can be approved through such a link until
+an admin the request doesn't involve re-sends the actor's current `external_id`
+(`PATCH /v1/actors/{id}`), and such a request can't be approved at all: submit it again.
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls

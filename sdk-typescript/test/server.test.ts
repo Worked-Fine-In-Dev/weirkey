@@ -18,7 +18,12 @@ it("an agent asks, its owner can't approve, an approver does", { skip: !url || !
     environment: "production",
   });
   const dev = await admin.addActor({ name: `dev-${run}` });
-  const lee = await admin.addActor({ name: `lee-${run}`, approver: true });
+  // Whoever issues a token could use it, so a second admin sets up the approver.
+  const ops = await admin.addActor({ name: `ops-${run}`, admin: true });
+  const lee = await new Client({ url, token: ops.token }).addActor({
+    name: `lee-${run}`,
+    approver: true,
+  });
   const bot = await admin.addActor({ name: `bot-${run}`, kind: "agent", owner: dev.id });
 
   const agent = new Client({ url, token: bot.token });

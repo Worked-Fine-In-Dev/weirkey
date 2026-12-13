@@ -57,8 +57,9 @@ def app(settings: Settings):  # type: ignore[no-untyped-def]
     Base.metadata.drop_all(app.state.engine)
 
 
-def link(client: TestClient, actor: dict[str, Any], value: str) -> None:
-    r = client.patch(f"/v1/actors/{actor['id']}", json={"external_id": f"oidc:{value}"})
+def link(client: TestClient, actor: dict[str, Any], value: str, by: str | None = None) -> None:
+    body = {"external_id": f"oidc:{value}"}
+    r = client.patch(f"/v1/actors/{actor['id']}", json=body, headers=auth(by) if by else {})
     assert r.status_code == 200, r.text
 
 
@@ -77,7 +78,8 @@ def test_admin_api_token_still_works(client: TestClient) -> None:
 def test_approvals_keep_separation_of_duties(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
     dev, lee = make_actor("dev"), make_actor("lee")
     link(client, dev, "00u-dev")
-    link(client, lee, "00u-lee")
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    link(client, lee, "00u-lee", by=ops.json()["token"])
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
     ).json()

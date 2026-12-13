@@ -56,7 +56,14 @@ def make_actor(client: TestClient):  # type: ignore[no-untyped-def]
     ) -> dict:  # type: ignore[type-arg]
         approver = kind == "human" if approver is None else approver
         body = {"kind": kind, "name": name, "owner_id": owner_id, "is_approver": approver}
-        r = client.post("/v1/actors", json=body)
+        headers = {}
+        if kind == "human":
+            # Each person is set up by their own admin, so no one admin controls two people.
+            setup = {"kind": "human", "name": f"{name}-admin", "is_admin": True}
+            r = client.post("/v1/actors", json=setup)
+            assert r.status_code == 201, r.text
+            headers = auth(r.json()["token"])
+        r = client.post("/v1/actors", json=body, headers=headers)
         assert r.status_code == 201, r.text
         return r.json()
 

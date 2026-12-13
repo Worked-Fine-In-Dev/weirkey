@@ -27,7 +27,9 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
   tables and separate evidence events.
 - **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
   approve. The requester, the human an agent acts for, and an agent's owner cannot approve.
-  Agents cannot approve at all.
+  Nor can anyone who created, issued or linked the request's credentials, directly or through an
+  admin they set up, or an approver whose own credentials trace back to any of those people
+  ([Identities](reference/configuration.md)). Agents cannot approve at all.
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only

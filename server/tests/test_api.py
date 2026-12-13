@@ -332,6 +332,80 @@ def test_admin_minted_token_cannot_approve_admins_request(
     assert r.status_code == 200, r.text
 
 
+def _admin(client: TestClient, name: str, by: str | None = None) -> dict:  # type: ignore[type-arg]
+    body = {"name": name, "kind": "human", "is_admin": True}
+    r = client.post("/v1/actors", json=body, headers=auth(by) if by else {})
+    assert r.status_code == 201, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def test_admin_who_minted_requester_and_approver_tokens_cannot_pass_approval(
+    client: TestClient,
+    make_actor,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    dev, lead, ops = make_actor("dev"), make_actor("lead"), _admin(client, "ops")
+    bot = client.post(
+        "/v1/actors",
+        json={"kind": "agent", "name": "bot", "owner_id": dev["id"]},
+        headers=auth(ops["token"]),
+    ).json()
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(bot["token"]),
+    ).json()
+    url = f"/v1/requests/{req['id']}/approvals"
+    minted = client.post(f"/v1/actors/{lead['id']}/tokens", headers=auth(ops["token"])).json()
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(minted["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
+    assert r.status_code == 200, r.text
+
+
+def test_admin_cannot_approve_through_admins_they_set_up(
+    client: TestClient,
+    make_actor,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    a = _admin(client, "a")
+    a2 = _admin(client, "a2", by=a["token"])
+    body = {"kind": "human", "name": "s", "is_approver": True}
+    s = client.post("/v1/actors", json=body, headers=auth(a2["token"])).json()
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(s["token"]),
+    ).json()
+    url = f"/v1/requests/{req['id']}/approvals"
+
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(a["token"]))
+    assert r.status_code == 403 and "set up an admin who did" in r.json()["detail"]
+
+    a3 = _admin(client, "a3", by=a2["token"])
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(a3["token"]))
+    assert r.status_code == 403, r.text
+    via_a3 = client.post(f"/v1/actors/{a['id']}/tokens", headers=auth(a3["token"])).json()
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(via_a3["token"]))
+    assert r.status_code == 403, r.text
+    lead = make_actor("lead")
+    via_a2 = client.post(f"/v1/actors/{lead['id']}/tokens", headers=auth(a2["token"])).json()
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(via_a2["token"]))
+    assert r.status_code == 403, r.text
+
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
+    assert r.status_code == 200, r.text
+
+
+def test_actor_creator_is_recorded(client: TestClient, session) -> None:  # type: ignore[no-untyped-def]
+    ops = _admin(client, "ops")
+    dev = client.post(
+        "/v1/actors", json={"kind": "human", "name": "dev"}, headers=auth(ops["token"])
+    ).json()
+    assert session.get(Actor, dev["id"]).created_by_id == ops["id"]
+    assert session.get(Actor, ops["id"]).created_by_id is not None
+
+
 def test_actor_flags_cannot_be_null(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
     dev = make_actor("dev")
     for field in ("is_approver", "disabled"):

@@ -35,11 +35,13 @@ API=http://localhost:8000
 JSON="Content-Type: application/json"
 ADMIN="Authorization: Bearer $WEIRKEY_BOOTSTRAP_ADMIN_TOKEN"
 
-# Register a target system and two people
+# Register a target system and two people; a second admin sets up the approver, since whoever
+# issues a token could use it
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
   -d '{"name":"prod-cluster","kind":"kubernetes","environment":"production"}' | jq -r .id)
 DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
-LEAD=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
+OPS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"ops","is_admin":true}' | jq -r .token)
+LEAD=$(curl -s -H "$JSON" -H "Authorization: Bearer $OPS" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
 
 # Dev asks for a scoped action; production needs a human, so it waits in pending_approval
 REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{
