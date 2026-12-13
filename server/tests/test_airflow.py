@@ -205,6 +205,8 @@ def test_operator_arguments_are_checked() -> None:
         WeirkeyRequestOperator(task_id="x")
     with pytest.raises(ValueError, match="needs a system and scope_resources"):
         WeirkeyRequestOperator(task_id="x", action="kubernetes.scale")
+    with pytest.raises(ValueError, match="need an explicit action"):
+        WeirkeyRequestOperator(task_id="x", text="scale", scope_resources=["deployment/a"])
 
 
 def test_credentials_come_from_the_hook_not_xcom(

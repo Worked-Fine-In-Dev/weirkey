@@ -177,6 +177,8 @@ class WeirkeyRequestOperator(BaseOperator):
             raise ValueError("give text, or an action with system and scope_resources")
         if action and not (system and scope_resources):
             raise ValueError("an explicit action needs a system and scope_resources")
+        if not action and (scope_resources or scope_params):
+            raise ValueError("scope_resources and scope_params need an explicit action")
         self.text = text
         self.system = system
         self.action = action
