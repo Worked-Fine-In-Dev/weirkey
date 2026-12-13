@@ -31,8 +31,17 @@ in the `release` environment.
    - *Deployment branches and tags*: *Selected branches and tags*, add the tag rule `v*.*.*`.
 3. **Tag ruleset** (*Rules → Rulesets → New tag ruleset*): target `v*.*.*`, restrict creation,
    update and deletion to maintainers, so nobody else can push or move a release tag.
-4. **GHCR visibility.** After the first release, set the `weirkey-server` and `charts/weirkey`
-   packages to public in the organization's package settings, and link them to this repository.
+4. **GHCR.** Any workflow on any branch can get a `GITHUB_TOKEN` that pushes to this repo's
+   packages, so the release pushes with its own token instead:
+   - Create a personal access token (classic) with only the `write:packages` scope and an
+     expiry date, ideally on a machine account that can write only these two packages. GHCR
+     accepts no fine-grained or GitHub App tokens.
+   - On the `release` environment add it as the secret `GHCR_TOKEN`, and the token owner's login
+     as the variable `GHCR_USERNAME`.
+   - For both `weirkey-server` and `charts/weirkey`, in the organization's package settings: set
+     the package to public, give the token owner *Write*, and under *Manage Actions access*
+     remove this repository. If the package inherits access from the repository, turn that off
+     first. Without this step any branch's workflow can still overwrite `:latest`.
 5. **Docker Hub mirror (optional).** Create the repository on hub.docker.com and an access token
    with *Read & Write*. On the `release` environment add the variable `DOCKERHUB_IMAGE` (e.g.
    `weirkey/weirkey-server`) and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Without
@@ -90,9 +99,21 @@ npm can't stage a version twice and can't see staged versions.
 ## Verifying a release
 
 The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. Once the
-repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image:
+repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image.
+Check that it came from `release.yml` on the version's tag: `--repo` alone also accepts an
+attestation from any other workflow or branch in the repository.
 
 ```bash
-gh attestation verify oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.2 --repo Worked-Fine-In-Dev/weirkey
-gh attestation verify weirkey-0.2.2-py3-none-any.whl --repo Worked-Fine-In-Dev/weirkey
+for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.2 weirkey-0.2.2-py3-none-any.whl; do
+  gh attestation verify "$subject" --repo Worked-Fine-In-Dev/weirkey \
+    --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
+    --source-ref refs/tags/v0.2.2
+done
 ```
+
+Deploy the image by digest (`weirkey-server@sha256:...`), not by tag, so a tag that is moved
+later can't change what runs.
+
+The MCP Registry listing is the one artifact a reviewer can't gate: the registry lets a GitHub
+Actions workflow in any `Worked-Fine-In-Dev` repository publish `io.github.Worked-Fine-In-Dev/*`,
+whatever its environment. Limit write access to the organization's repositories accordingly.
