@@ -1,9 +1,11 @@
 """`weirkey` command line, built on `weirkey.Client`."""
 
+import contextlib
 import json
 import os
 import signal
 import tempfile
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -222,6 +224,9 @@ def _raise_interrupt(signum: int, frame: object) -> None:
 @contextmanager
 def _interrupt_on_sigterm() -> Iterator[None]:
     """CI runners stop a cancelled job with SIGTERM; treat it like Ctrl-C so cleanup runs."""
+    if threading.current_thread() is not threading.main_thread():  # e.g. a Prefect task
+        yield
+        return
     previous = signal.signal(signal.SIGTERM, _raise_interrupt)
     try:
         yield
@@ -233,6 +238,9 @@ def _interrupt_on_sigterm() -> Iterator[None]:
 def _signals_held() -> Iterator[list[int]]:
     """Hold Ctrl-C and SIGTERM until the block ends, so a request is never created unseen."""
     caught: list[int] = []
+    if threading.current_thread() is not threading.main_thread():  # only it may set handlers
+        yield caught
+        return
 
     def hold(signum: int, frame: object) -> None:
         caught.append(signum)
@@ -270,6 +278,43 @@ def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict
             f"error: no decision within {timeout:g} s; cancelled request {req['id']}", err=True
         )
         return cancelled
+    # e.g. Dagster or Prefect stopping the step, or the server failing mid-wait.
+    except BaseException:
+        with contextlib.suppress(Exception):
+            client.cancel(req["id"])
+        raise
+
+
+def run_gate(
+    text: str,
+    *,
+    system: str | None,
+    justification: str | None,
+    action: str | None,
+    resource: list[str] | None,
+    duration: int | None,
+    param: list[str] | None,
+    timeout: float,
+    execute: bool,
+) -> dict[str, Any]:
+    """`weirkey gate` without printing the result; raises typer.Exit on errors it reported."""
+    if timeout < 0:
+        _fail("--timeout must be 0 or more")
+    explicit = _explicit_scope(system, action, resource, duration, param)
+    try:
+        with make_client() as client:
+            with _signals_held() as caught:
+                req = client.request(
+                    text, system=system, scope=explicit, justification=justification
+                )
+            if caught:
+                _cancel_interrupted(client, req["id"])
+            req = _await_decision(client, req, timeout)
+            if execute and req["status"] == "approved":
+                req = client.execute(req["id"])
+    except WeirkeyError as exc:
+        _fail(str(exc))
+    return req
 
 
 @app.command()
@@ -294,20 +339,17 @@ def gate(
     For CI pipelines. A request still undecided after --timeout, or when the job is cancelled,
     is cancelled too.
     """
-    explicit = _explicit_scope(system, action, resource, duration, param)
-    try:
-        with make_client() as client:
-            with _signals_held() as caught:
-                req = client.request(
-                    text, system=system, scope=explicit, justification=justification
-                )
-            if caught:
-                _cancel_interrupted(client, req["id"])
-            req = _await_decision(client, req, timeout)
-            if execute and req["status"] == "approved":
-                req = client.execute(req["id"])
-    except WeirkeyError as exc:
-        _fail(str(exc))
+    req = run_gate(
+        text,
+        system=system,
+        justification=justification,
+        action=action,
+        resource=resource,
+        duration=duration,
+        param=param,
+        timeout=timeout,
+        execute=execute,
+    )
     _show(req, as_json)
     if req["status"] != ("completed" if execute else "approved"):
         raise typer.Exit(1)

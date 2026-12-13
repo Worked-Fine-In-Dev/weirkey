@@ -94,6 +94,90 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## Argo Workflows
+
+[`weirkey-request-access`](examples/argo-workflows/weirkey-request-access.yaml) is a
+WorkflowTemplate whose step asks Weirkey for access mid-workflow and waits for the decision:
+
+```yaml
+- name: gpus
+  templateRef: { name: weirkey-request-access, template: request-access }
+  arguments:
+    parameters:
+      - { name: text, value: scale the GPU pool for training }
+      - { name: system, value: "{{workflow.parameters.weirkey-system-id}}" }
+      - { name: action, value: kubernetes.scale }
+      - { name: resources, value: deployment/gpu-pool }
+      - { name: params, value: '{"replicas": 8}' }
+      - { name: execute, value: "true" }
+```
+
+The step fails unless the request is approved (or completed, with `execute: "true"`), and
+cancels it if no one decides within `timeout` seconds or the workflow is stopped. Its outputs
+are only `request-id` and `status`, never a credential. The Secret `weirkey` holds the URL
+(`url`) and the workflow's token (`token`). The step installs `weirkey` from PyPI; set
+`weirkey-package` to a mirror's requirement, or to empty with an image that already has it.
+Full workflow: [examples/argo-workflows](examples/argo-workflows/training.yaml).
+
+## Airflow
+
+`weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a
+GPU pool, a bucket or short-lived access once someone approves it. It works on Apache Airflow
+3 and 2.10+, and so on Amazon MWAA, Google Cloud Composer and Astronomer. Install `weirkey` in
+the Airflow environment and add a connection `weirkey_default` whose host is the Weirkey URL
+and whose password is the DAG's agent token. Example: [examples/airflow](examples/airflow).
+
+```python
+from weirkey.airflow import WeirkeyRequestOperator
+
+gpus = WeirkeyRequestOperator(
+    task_id="gpus",
+    system="{{ var.value.weirkey_ml_prod_system_id }}",
+    action="kubernetes.scale",
+    scope_resources=["deployment/gpu-pool"],
+    scope_params={"replicas": 8},
+    justification="nightly training run {{ run_id }}",
+)
+```
+
+`system` takes the system's ID, kept here in an Airflow Variable. Or ask in plain language
+with `text="..."`. The task waits in the triggerer, not a worker slot
+(`deferrable=False` polls from the worker instead). It fails unless the request is approved,
+and cancels the request if no one decides within `decision_timeout` seconds or the task is
+killed. Clearing the task or marking it failed while it waits in the triggerer doesn't cancel
+the request: Airflow stops the wait without running the task's cleanup. The request stays
+pending until someone decides it or it expires, and only this DAG's token can use an approval;
+cancel it with `weirkey cancel <id>` to be sure. `execute_change=True` also has Weirkey make the approved change. The task returns only
+the request's id and status, so no credential reaches XCom; a later task can collect one with
+`WeirkeyHook().credentials(request_id)`.
+
+## Kubeflow Pipelines
+
+`weirkey.kubeflow.request_access` is a pipeline component that asks Weirkey for access
+mid-run and waits for the decision. Install `kfp` and `kfp-kubernetes` beside `weirkey` where
+you compile pipelines:
+
+```python
+gpus = request_access(
+    text="scale the GPU pool for training",
+    system=weirkey_system_id,
+    action="kubernetes.scale",
+    resources=["deployment/gpu-pool"],
+    params={"replicas": 8},
+    execute=True,
+)
+kubernetes.use_secret_as_env(gpus, "weirkey", {"url": "WEIRKEY_API_URL", "token": "WEIRKEY_TOKEN"})
+train().after(gpus)
+```
+
+The step fails unless the request is approved (or completed, with `execute=True`), and
+cancels it if no one decides within `timeout_seconds`. Its output is only the request ID, so
+no credential is stored as a pipeline artifact. The step is never cached, so every run asks
+again. Give `params` literal values: KFP turns a pipeline parameter inside it into text. The
+step installs the same `weirkey` version
+from PyPI. Full pipeline:
+[examples/kubeflow](examples/kubeflow/training_pipeline.py).
+
 ## TypeScript SDK
 
 `npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
@@ -125,6 +209,29 @@ It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 
 There is no approve tool. Give the agent an agent token, which the API never lets approve.
 
+## Databricks Workflows
+
+A Databricks job task can ask Weirkey for access mid-run, for example for a bigger GPU pool, and
+wait for the decision. Run it as a Python wheel task with package `weirkey` and entry point
+`request_access`, and install `weirkey[databricks]` in the task's environment. Its parameters
+are `weirkey gate`'s, plus `--secret-scope`. It needs Python 3.12: serverless environment 5 or
+later, or Databricks Runtime 16.0 or later.
+
+```yaml
+python_wheel_task:
+  package_name: weirkey
+  entry_point: request_access
+  parameters: [--secret-scope=weirkey, --system=<system id>, --action=kubernetes.scale,
+    --resource=deployment/gpu-pool, --param=replicas=8, --execute, --, scale the GPU pool]
+```
+
+The task reads Weirkey's `url` and `token` from that secret scope, so they're never in the job's
+settings. Only the job's run-as identity should be able to read the scope. The task fails unless
+the request is approved (or completed, with `--execute`), so later tasks run only after that. It
+cancels the request if no one decides within `--timeout` seconds, so set the task's own timeout
+higher. It logs only the request's ID, status, system, scope and policy result. Full bundle:
+[examples/databricks](examples/databricks/databricks.yml).
+
 ## Azure ML pipelines
 
 A pipeline step can ask Weirkey for access (say, a bigger GPU pool) and wait for the decision.
@@ -153,6 +260,42 @@ SageMaker `@step`, that fails the step, so steps that take its result never run.
   with Python 3.12, the same version you build the pipeline with.
 - **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
 
+## Dagster and Prefect
+
+`weirkey.dagster.request_access` and `weirkey.prefect.request_access` take the same arguments
+as the [SageMaker step](#sagemaker-pipelines) and fail unless the request is approved (or done,
+with `execute=True`). A request still undecided after `timeout` is cancelled.
+
+- **Dagster:** call it at the start of the asset or op that needs the access, so materializing
+  that asset alone still asks. It raises `dagster.Failure` without retries, and cancels the
+  request if the run is terminated. Install `dagster` beside `weirkey`; Dagster needs
+  watchdog<7, so it can't share an environment with Google ADK.
+  [examples/dagster](examples/dagster/definitions.py)
+- **Prefect:** a task that is never cached or retried. Prefect pins an older FastAPI than the
+  Weirkey server, so install `prefect` beside `weirkey` instead of in the server's environment.
+  Cancelling the flow run kills its process, so a pending request stays pending until someone
+  decides or it expires. [examples/prefect](examples/prefect/flow.py)
+- **Token:** set `WEIRKEY_API_URL` and `WEIRKEY_TOKEN`, or `WEIRKEY_TOKEN_SECRET` with the
+  matching cloud extra, on the code location or work pool.
+
+## Vertex AI Pipelines
+
+`weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
+It installs `weirkey[gcp]`, so the step reads the Weirkey token from Secret Manager as the
+pipeline job's service account. Vertex AI can't mount Kubernetes Secrets, so pass the secret's
+name, not the token:
+
+```python
+gpus = request_access(text="scale the GPU pool for training", system=weirkey_system_id, ...)
+gpus.set_env_variable("WEIRKEY_API_URL", "https://weirkey.example.com")
+gpus.set_env_variable("WEIRKEY_TOKEN_SECRET", "projects/my-project/secrets/weirkey-token")
+train().after(gpus)
+```
+
+Submit the job with `service_account=` set to an account that has
+`roles/secretmanager.secretAccessor` on that secret. Full pipeline:
+[examples/vertex](examples/vertex/training_pipeline.py).
+
 ## LangChain tools
 
 `pip install 'weirkey[langchain]'` gives LangChain and LangGraph agents the same tools as the
@@ -179,6 +322,137 @@ agent = Agent(name="ops", instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools
 
 Weirkey API errors, such as a denied request, come back to the model as the tool result; other
 errors get the SDK's generic message. `get_credentials` returns only the kubeconfig's path.
+
+## Microsoft Agent Framework tools
+
+`pip install 'weirkey[agent-framework]'` gives Microsoft Agent Framework agents the same tools as
+the MCP server. Example: [examples/agent-framework](examples/agent-framework/agent.py).
+
+```python
+from agent_framework import Agent
+from weirkey.agent_framework import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(client, instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors get the framework's generic message. `get_credentials` returns only the kubeconfig's path.
+
+## Google ADK tools
+
+`pip install 'weirkey[google-adk]'` gives Google Agent Development Kit agents the same tools as
+the MCP server. Example: [examples/google-adk](examples/google-adk/agent.py).
+
+```python
+from google.adk.agents import LlmAgent
+from weirkey.google_adk import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = LlmAgent(name="ops", model=..., instruction=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as `{"error": ...}`; other
+errors stop the run, as ADK does for any tool. `get_credentials` returns only the kubeconfig's
+path. The tools wait in a thread, so a long wait doesn't block other agents on the event loop.
+
+## CrewAI tools
+
+`pip install weirkey crewai` gives CrewAI agents the same tools as the MCP server. Example:
+[examples/crewai](examples/crewai/crew.py).
+
+```python
+from crewai import Agent
+from weirkey.crewai import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(role="ops", goal=..., backstory=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as CrewAI handles any tool error. `get_credentials` returns only the
+kubeconfig's path. CrewAI requires `mcp<2`, so install it apart from `weirkey[mcp]`.
+
+## LlamaIndex tools
+
+`pip install 'weirkey[llama-index]'` gives LlamaIndex agents the same tools as the MCP server.
+Example: [examples/llama-index](examples/llama-index/agent.py).
+
+```python
+from llama_index.core.agent.workflow import FunctionAgent
+from weirkey.llama_index import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = FunctionAgent(tools=weirkey_tools(), llm=..., system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as LlamaIndex handles any tool error. `get_credentials` returns only the
+kubeconfig's path. Async agents run each call in a worker thread, so a long wait doesn't block
+the event loop.
+
+## Managed agent platforms
+
+**Amazon Bedrock Agents.** Weirkey runs as an action group in your Lambda function, with handler
+`weirkey.bedrock_agents.lambda_handler` and no extra dependencies. Example:
+[examples/bedrock-agents](examples/bedrock-agents/deploy.py).
+
+```python
+from weirkey.bedrock_agents import function_schema
+
+bedrock_agent.create_agent_action_group(
+    agentId=...,
+    agentVersion="DRAFT",
+    actionGroupName="weirkey",
+    actionGroupExecutor={"lambda": function_arn},
+    functionSchema=function_schema(),
+)
+```
+
+- Install `weirkey[aws]` in the function and set `WEIRKEY_TOKEN_SECRET` to the Secrets Manager
+  ARN of an agent token; the function's role needs `secretsmanager:GetSecretValue` on it.
+- Let only your agent invoke the function: add a resource policy for `bedrock.amazonaws.com`
+  with the agent's ARN as `SourceArn`.
+- Set the function's timeout to 15 minutes, so a wait of up to 600 seconds finishes.
+- `get_credentials` isn't offered, since the kubeconfig would stay inside Lambda. Weirkey API
+  errors go back to the model with `REPROMPT`.
+
+**Azure AI Foundry Agent Service.** `pip install 'weirkey[azure-ai-foundry]'`. Foundry prompt
+agents call function tools in your app, which runs them and sends back the results. Example:
+[examples/azure-ai-foundry](examples/azure-ai-foundry/agent.py).
+
+```python
+from weirkey.azure_ai_foundry import (
+    WEIRKEY_INSTRUCTIONS,
+    call_weirkey_tools,
+    weirkey_function_tools,
+)
+
+agent = project.agents.create_version(
+    agent_name="ops",
+    definition=PromptAgentDefinition(
+        model=..., instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_function_tools()
+    ),
+)
+response = openai.responses.create(input=..., conversation=conversation.id)
+while outputs := call_weirkey_tools(response.output):
+    response = openai.responses.create(input=outputs, conversation=conversation.id)
+```
+
+Calls to your other functions are left for you. `get_credentials` writes the kubeconfig on the
+machine running your app and returns only its path. For Foundry hosted agents built with
+Microsoft Agent Framework, use the [Agent Framework tools](#microsoft-agent-framework-tools).
+
+**Vertex AI Agent Engine.** Deploy an ADK agent with the [Google ADK tools](#google-adk-tools).
+Agent Engine reads the agent token from Secret Manager into `WEIRKEY_TOKEN`, using the agent's
+service account, which needs `roles/secretmanager.secretAccessor` on the secret. Leave out
+`get_credentials`, since the kubeconfig would stay inside Agent Engine. Example:
+[examples/vertex-agent-engine](examples/vertex-agent-engine/deploy.py).
+
+```python
+agent_engines.create(
+    agent_engines.AdkApp(agent=agent),
+    requirements=["weirkey[google-adk]", "google-cloud-aiplatform[agent_engines,adk]"],
+    env_vars={"WEIRKEY_API_URL": ..., "WEIRKEY_TOKEN": SecretRef(secret=..., version="latest")},
+    service_account=...,
+)
+```
 
 ## CLI
 
