@@ -199,6 +199,7 @@ def test_aso_plan_refuses(g: Grant, match: str) -> None:
 ACCOUNTS = "storageaccounts.storage.azure.com"
 ARM_RGS = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups"
 STAGING = f"{ARM_RGS}/staging"
+OTHER = "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/x"
 
 
 def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
@@ -287,6 +288,31 @@ def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
             ),
             r"spec.properties.note '/subscriptions/.*/rg\(prod\)/x' is outside",
         ),
+        *(
+            (
+                aso_spec({"properties": {"note": value}}, arm_scopes=[STAGING]),
+                r"(?i)spec.properties.note '/subscriptions/1111.*' is outside",
+            )
+            for value in (
+                f"/{OTHER}",
+                f"x{OTHER}",
+                f"see:x{OTHER}/y",
+                OTHER.replace("/subscriptions/", "/subscriptions//"),
+                OTHER.replace("/", "%2F"),
+                OTHER.replace("/", "%2f").upper(),
+                OTHER.replace("/", "%252F"),
+                f"https://management.azure.com/{OTHER}",
+            )
+        ),
+        (
+            aso_spec({"xReference": {"armId": f"{STAGING}%2F..%2Fprod"}}, arm_scopes=[STAGING]),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec({"properties": {"note": "%" + "25" * 4 + "41"}}, arm_scopes=[STAGING]),
+            "percent-encoded more than 4 times",
+        ),
+        (aso_spec({}, arm_scopes=[f"{STAGING}%2F.."]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
         (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
@@ -321,6 +347,21 @@ def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str
         aso_grant(action="azure.delete", params={}),
         aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
         aso_spec({"xReference": {"name": "vnet"}}),
+        aso_spec(
+            {"xReference": {"armId": f"{ARM_RGS}/rg%28prod%29/x"}, "note": "%" + "25" * 2 + "41"},
+            arm_scopes=[f"{ARM_RGS}/rg%28prod%29"],
+        ),
+        aso_spec(
+            {
+                "properties": {
+                    "a": f"x/{STAGING}/y",
+                    "b": f"{STAGING}/y".replace("/", "%2F"),
+                    "c": "/subscriptions/v1/subscriptions",
+                },
+                "xReference": {"armId": f"{STAGING}%2Fy"},
+            },
+            arm_scopes=[STAGING],
+        ),
         aso_spec({"Tags": {"source": "/subscriptions/1111/resourceGroups/prod"}}),
         aso_spec(
             {"properties": {"route": "billing/subscriptions/v1", "path": "/subscriptions/v1"}}

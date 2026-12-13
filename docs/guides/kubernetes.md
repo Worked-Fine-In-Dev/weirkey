@@ -58,7 +58,7 @@ Request ServiceAccounts go in the system's `access_namespace`, or for `in_cluste
 `WEIRKEY_KUBERNETES_ACCESS_NAMESPACE` (the Helm chart sets it), else in the target namespace.
 Use a namespace that holds nothing else: whoever may create `serviceaccounts/token` in a
 namespace can act as any ServiceAccount there, so Weirkey should hold that right only in its
-access namespace. Weirkey's own identity needs, in the target namespaces, to get and patch
-deployments, get and patch `deployments/scale`, create and delete Roles and RoleBindings, and get
+access namespace. Weirkey's own identity needs, in the target namespaces, to get deployments
+and patch the ones it restarts (name them: a patch can change the pod template), get and patch `deployments/scale`, create and delete Roles and RoleBindings, and get
 and list pods, `pods/log` and ReplicaSets; in the access namespace, to create and delete
 ServiceAccounts and create `serviceaccounts/token`.
