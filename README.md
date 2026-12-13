@@ -207,6 +207,21 @@ agent = Agent(name="ops", instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools
 Weirkey API errors, such as a denied request, come back to the model as the tool result; other
 errors get the SDK's generic message. `get_credentials` returns only the kubeconfig's path.
 
+## Microsoft Agent Framework tools
+
+`pip install 'weirkey[agent-framework]'` gives Microsoft Agent Framework agents the same tools as
+the MCP server. Example: [examples/agent-framework](examples/agent-framework/agent.py).
+
+```python
+from agent_framework import Agent
+from weirkey.agent_framework import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(client, instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors get the framework's generic message. `get_credentials` returns only the kubeconfig's path.
+
 ## CLI
 
 `uv sync` installs a `weirkey` command that talks to the API. Set `WEIRKEY_API_URL` (default
