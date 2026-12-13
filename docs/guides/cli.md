@@ -16,5 +16,7 @@ weirkey evidence --request $REQ && weirkey verify
 weirkey systems add staging-cluster --kind kubernetes --environment staging   # admin
 weirkey actors add lead --approver --external-id slack:U0123ABCD              # admin
 weirkey actors update $ID --disable      # admin; also: --approver, --external-id, --unlink, revoke-tokens
-weirkey token rotate                     # replace your tokens with one only you know
+weirkey actors tokens $ID               # admin; expiry and last use; also: issue-token --expires-in-days 30
+weirkey token rotate                     # replace your tokens with one only you know (renews expiry)
+weirkey token list                       # your tokens' expiry and last use
 ```

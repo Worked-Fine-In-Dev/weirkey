@@ -63,14 +63,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** My Tokens */
+        get: operations["my_tokens_v1_actors_me_tokens_get"];
         put?: never;
         /**
          * Rotate My Token
          * @description Replace every token you hold with a new one.
          *
-         *     The new token keeps the issuer of the one used to rotate: whoever minted your token could
-         *     have rotated it too, so rotating never makes it count as independently yours.
+         *     The new token keeps the issuer and sign-in of the one used to rotate: whoever minted your
+         *     token could have rotated it too, so rotating never makes it count as independently yours.
          */
         post: operations["rotate_my_token_v1_actors_me_tokens_post"];
         delete?: never;
@@ -103,7 +104,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Tokens */
+        get: operations["list_tokens_v1_actors__actor_id__tokens_get"];
         put?: never;
         /** Create Token */
         post: operations["create_token_v1_actors__actor_id__tokens_post"];
@@ -420,6 +422,11 @@ export interface components {
             name: string;
             /** Owner Id */
             owner_id?: string | null;
+            /**
+             * Token Expires In Days
+             * @description Lifetime of the first token; defaults to the server's.
+             */
+            token_expires_in_days?: number | null;
         };
         /**
          * ActorKind
@@ -485,6 +492,8 @@ export interface components {
             owner_id: string | null;
             /** Token */
             token: string;
+            /** Token Expires At */
+            token_expires_at: string | null;
         };
         /**
          * ApplyStarted
@@ -925,8 +934,43 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** TokenCreate */
+        TokenCreate: {
+            /**
+             * Expires In Days
+             * @description Defaults to WEIRKEY_DEFAULT_TOKEN_TTL_DAYS; at most WEIRKEY_MAX_TOKEN_TTL_DAYS.
+             */
+            expires_in_days?: number | null;
+        };
+        /**
+         * TokenInfo
+         * @description An API token's metadata; the token itself is never shown again.
+         */
+        TokenInfo: {
+            /** Actor Id */
+            actor_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Id */
+            id: string;
+            /** Issued By Id */
+            issued_by_id: string | null;
+            /** Issued Via External Id */
+            issued_via_external_id: string | null;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Revoked */
+            revoked: boolean;
+        };
         /** TokenOut */
         TokenOut: {
+            /** Expires At */
+            expires_at: string | null;
             /** Token */
             token: string;
         };
@@ -1060,7 +1104,7 @@ export interface operations {
             };
         };
     };
-    rotate_my_token_v1_actors_me_tokens_post: {
+    my_tokens_v1_actors_me_tokens_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1070,12 +1114,45 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenInfo"][];
+                };
+            };
+        };
+    };
+    rotate_my_token_v1_actors_me_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TokenCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1115,7 +1192,7 @@ export interface operations {
             };
         };
     };
-    create_token_v1_actors__actor_id__tokens_post: {
+    list_tokens_v1_actors__actor_id__tokens_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1125,6 +1202,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_token_v1_actors__actor_id__tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                actor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TokenCreate"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {

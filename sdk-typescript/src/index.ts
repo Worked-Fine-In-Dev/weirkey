@@ -21,6 +21,7 @@ export type RequestStatus = Schemas["RequestStatus"];
 export type Scope = Schemas["Scope"];
 export type Actor = Schemas["ActorOut"];
 export type ActorWithToken = Schemas["ActorWithToken"];
+export type TokenInfo = Schemas["TokenInfo"];
 export type ActorKind = Schemas["ActorKind"];
 export type System = Schemas["SystemOut"];
 export type Credential = Schemas["CredentialOut"];
@@ -363,12 +364,23 @@ export class Client {
   }
 
   /** Issue another API token for an actor (admin). */
-  async issueToken(actorId: string): Promise<string> {
+  async issueToken(actorId: string, options: { expiresInDays?: number } = {}): Promise<string> {
+    const body: Schemas["TokenCreate"] = { expires_in_days: options.expiresInDays ?? null };
     const result = await this.#call<Schemas["TokenOut"]>(
       "POST",
       `/v1/actors/${seg(actorId)}/tokens`,
+      { body },
     );
     return result.token;
+  }
+
+  /**
+   * An actor's API tokens (admin), or yours without `actorId`: when each
+   * expires and was last used, never the token itself.
+   */
+  tokens(actorId?: string): Promise<TokenInfo[]> {
+    const path = actorId ? `/v1/actors/${seg(actorId)}/tokens` : "/v1/actors/me/tokens";
+    return this.#call("GET", path);
   }
 
   /** Revoke every API token an actor holds (admin). Returns how many were revoked. */
@@ -381,8 +393,11 @@ export class Client {
   }
 
   /** Revoke all your tokens and return a new one only you have seen. */
-  async rotateToken(): Promise<string> {
-    const result = await this.#call<Schemas["TokenOut"]>("POST", "/v1/actors/me/tokens");
+  async rotateToken(options: { expiresInDays?: number } = {}): Promise<string> {
+    const body: Schemas["TokenCreate"] = { expires_in_days: options.expiresInDays ?? null };
+    const result = await this.#call<Schemas["TokenOut"]>("POST", "/v1/actors/me/tokens", {
+      body,
+    });
     return result.token;
   }
 

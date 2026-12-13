@@ -335,6 +335,11 @@ def test_actor_update_revoke_and_rotate(run: Run, people: dict[str, Any]) -> Non
 
     assert "revoked 1 token(s)" in run("actors", "revoke-tokens", dev["id"]).stdout
     run("whoami", token=new, ok=False)
+
+    issued = run("actors", "issue-token", dev["id"], "--expires-in-days", "7").stdout.strip()
+    assert "dev" in run("whoami", token=issued).stdout
+    assert any(t["last_used_at"] for t in _json(run("token", "list", "--json", token=issued)))
+    assert "last used" in run("actors", "tokens", dev["id"]).stdout
     assert "(disabled)" in run("actors", "update", dev["id"], "--disable").stdout
 
 

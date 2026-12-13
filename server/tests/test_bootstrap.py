@@ -45,7 +45,7 @@ def test_rotation_ignores_other_admins_with_same_name(session: Session, settings
     other = Actor(kind=ActorKind.HUMAN, name="ops", is_admin=True)
     session.add(other)
     session.flush()
-    other_token = issue_token(session, other, issued_by=other)
+    other_token = issue_token(session, other, issued_by=other, expires_at=None)[0]
     session.commit()
 
     ensure_bootstrap_admin(session, _with_token(settings, TWO, name="ops"))
@@ -63,7 +63,7 @@ def test_unsetting_bootstrap_token_revokes_it(session: Session, settings: Settin
     ensure_bootstrap_admin(session, _with_token(settings, ONE))
     admin = actor_for_token(session, ONE)
     assert admin is not None
-    minted = issue_token(session, admin, issued_by=admin)
+    minted = issue_token(session, admin, issued_by=admin, expires_at=None)[0]
     session.commit()
 
     ensure_bootstrap_admin(session, settings.model_copy(update={"bootstrap_admin_token": None}))

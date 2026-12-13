@@ -7,6 +7,8 @@
 | `WEIRKEY_EVIDENCE_KEY`            | unset (unkeyed SHA-256; set it in production) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
 | `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
+| `WEIRKEY_DEFAULT_TOKEN_TTL_DAYS`  | `90`                     |
+| `WEIRKEY_MAX_TOKEN_TTL_DAYS`      | `365`                    |
 | `WEIRKEY_OPA_URL`                 | unset (approval for all) |
 | `WEIRKEY_OPA_DECISION_PATH`       | `weirkey/decision`       |
 | `WEIRKEY_OPA_TIMEOUT_SECONDS`     | `5.0`                    |
@@ -88,6 +90,17 @@ request doesn't involve re-sends the actor's current `external_id` (`PATCH /v1/a
 and such a request can't be approved at all: submit it again. Re-sending fixes the actor's own
 sign-in, but the unknown linker stays in its history, so tokens it issued and links it set
 still count as set up by any admin: have another admin reissue them.
+
+**API tokens.** New tokens expire after `WEIRKEY_DEFAULT_TOKEN_TTL_DAYS`; pass
+`expires_in_days` (up to `WEIRKEY_MAX_TOKEN_TTL_DAYS`) when creating an actor, issuing a token
+or rotating, and renew with `weirkey token rotate`. The bootstrap token, and tokens made
+before upgrading, don't expire. `GET /v1/actors/{id}/tokens` (admin) and
+`GET /v1/actors/me/tokens` show when each token expires and was last used (to within 5
+minutes), never the token itself. A token minted while signed in through Backstage or OIDC,
+or with a token that was, records that sign-in: relinking or unlinking it revokes those
+tokens, including ones minted for other actors, since whoever held the sign-in saw them.
+Tokens minted with other API tokens keep working; disabling an actor still revokes its and
+its agents' tokens.
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls

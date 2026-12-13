@@ -30,7 +30,7 @@ with the HTTP `status` and the API's `detail`.
 
 The client covers the same API as the Python SDK: `request`, `wait`, `get`, `listRequests`,
 `setScope`, `approve`, `deny`, `cancel`, `execute`, `credentials`, `evidence`, `verify`,
-`whoami`, `actors`, `addActor`, `updateActor`, `issueToken`, `revokeTokens`, `rotateToken`,
+`whoami`, `actors`, `addActor`, `updateActor`, `issueToken`, `tokens`, `revokeTokens`, `rotateToken`,
 `systems` and `addSystem`. Types for every request and response are generated from the
 server's OpenAPI spec and exported (`Request`, `Scope`, `Actor`, ..., and `paths`).
 
