@@ -84,6 +84,8 @@ def test_upgrade_backfills_earlier_linkers_from_evidence(
                 ("y", None, None),
                 ("x", "slack:UX", "y"),
                 ("legacy", "slack:UL", None),
+                ("self", "slack:US", "self"),
+                ("self-legacy", "slack:USL", None),
             ]:
                 conn.execute(
                     text(
@@ -100,6 +102,14 @@ def test_upgrade_backfills_earlier_linkers_from_evidence(
                     " '2026-01-01')"
                 ),
                 {"payload": '{"actor": "x", "changes": {"external_id": "slack:UA"}}'},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO evidence_events (seq, event_type, actor_id, payload, prev_hash,"
+                    " hash, created_at) VALUES (2, 'actor.updated', 'self-legacy', :payload, '1',"
+                    " '2', '2026-01-01')"
+                ),
+                {"payload": '{"actor": "self-legacy", "changes": {"external_id": "slack:USL"}}'},
             )
         command.upgrade(cfg, "head")
         with engine.connect() as conn:

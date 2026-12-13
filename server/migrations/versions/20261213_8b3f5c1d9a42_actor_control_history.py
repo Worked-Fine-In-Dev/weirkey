@@ -87,14 +87,16 @@ def _backfill(history: sa.Table) -> None:
             target, value = payload.get("actor"), payload["changes"].get("external_id")
         else:
             continue
-        if value and target in actors and admin_id in actors and admin_id != target:
-            rows.add((target, admin_id, "external_id", value))
+        if value and target in actors and admin_id in actors:
             linked.add((target, value))
+            if admin_id != target:  # an admin linking their own sign-in gains nothing new
+                rows.add((target, admin_id, "external_id", value))
     for actor in actors.values():
         if not actor.external_id or actor.external_id == BOOTSTRAP_EXTERNAL_ID:
             continue
-        if actor.external_id_set_by_id and actor.external_id_set_by_id != actor.id:
-            rows.add((actor.id, actor.external_id_set_by_id, "external_id", actor.external_id))
+        if actor.external_id_set_by_id:
+            if actor.external_id_set_by_id != actor.id:
+                rows.add((actor.id, actor.external_id_set_by_id, "external_id", actor.external_id))
         elif (actor.id, actor.external_id) not in linked:
             rows.add((actor.id, None, "external_id", actor.external_id))  # linker unknown
     now = datetime.now(UTC)
