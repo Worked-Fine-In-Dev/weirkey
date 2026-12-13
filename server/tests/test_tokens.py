@@ -125,6 +125,11 @@ def test_last_use_is_not_rewritten_when_another_request_just_wrote_it(
     token, row = issue_token(session, dev, dev, expires_at=None)
     session.commit()
     assert row.last_used_at is None
+    used_token, used = issue_token(session, dev, dev, expires_at=None)
+    session.commit()
+    assert token_for(session, used_token) is used
+    assert used.last_used_at is not None
+    session.commit()
     written_by_other_request = utcnow() - timedelta(seconds=1)
     with session.get_bind().connect() as other_request:
         other_request.execute(

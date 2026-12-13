@@ -120,7 +120,7 @@ def token_for(session: Session, token: str) -> ApiToken | None:
     stale = now - LAST_USED_RESOLUTION
     if row.last_used_at is None or row.last_used_at <= stale:
         # Re-checked in the UPDATE, so concurrent requests write once per window.
-        written = session.execute(
+        session.execute(
             update(ApiToken)
             .where(
                 ApiToken.id == row.id,
@@ -130,8 +130,7 @@ def token_for(session: Session, token: str) -> ApiToken | None:
             .execution_options(synchronize_session=False)
         )
         session.commit()
-        if not getattr(written, "rowcount", 0):
-            session.refresh(row)
+        session.refresh(row)
     return row
 
 
