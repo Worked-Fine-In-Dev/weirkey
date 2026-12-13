@@ -2,6 +2,7 @@ import base64
 import gzip
 import json
 import re
+import zlib
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -56,6 +57,7 @@ class FakeTofu:
         self.annotations: dict[str, str] = {}
         self.patches: list[dict[str, Any]] = []
         self.chunked = False
+        self.tfplan: bytes | None = None
         self.reconcile_fails: str | None = None
         self.drift_free = False  # the controller only checked for drift
         self.fail_after_approval: Exception | None = None  # reads fail once approved
@@ -183,7 +185,8 @@ class FakeTofu:
         }
         if self.chunked:
             annotations["infra.contrib.fluxcd.io/plan-chunk"] = "0"
-        data = base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
+        tfplan = self.tfplan if self.tfplan is not None else gzip.compress(json.dumps(doc).encode())
+        data = base64.b64encode(tfplan).decode()
         return client.V1Secret(
             metadata=client.V1ObjectMeta(name=name, annotations=annotations),
             data={"tfplan": data},
@@ -520,6 +523,31 @@ def test_pending_plan_not_the_latest(tofu: FakeTofu) -> None:
 def test_chunked_plans_are_refused(tofu: FakeTofu) -> None:
     tofu.chunked = True
     with pytest.raises(ExecutorError, match="too large"):
+        run(tofu)
+
+
+def test_gzip_bombs_are_refused(tofu: FakeTofu) -> None:
+    bomb = zlib.compressobj(9, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    chunk = b"0" * (1 << 20)
+    tofu.tfplan = b"".join([bomb.compress(b'{"a":"'), *(bomb.compress(chunk) for _ in range(200))])
+    tofu.tfplan += bomb.compress(b'"}') + bomb.flush()
+    with pytest.raises(ExecutorError, match="too large"):
+        run(tofu)
+    assert "approvePlan" not in tofu.spec
+
+
+def test_oversized_plan_secrets_are_refused(tofu: FakeTofu) -> None:
+    tofu.tfplan = b"{}" + b" " * (2 << 20)
+    with pytest.raises(ExecutorError, match="too large"):
+        run(tofu)
+
+
+@pytest.mark.parametrize(
+    "tfplan", [b"not gzip", gzip.compress(b"{}")[:-4], gzip.compress(b"{}") * 2]
+)
+def test_corrupt_gzip_plans_are_refused(tofu: FakeTofu, tfplan: bytes) -> None:
+    tofu.tfplan = tfplan
+    with pytest.raises(ExecutorError, match="unreadable JSON plan"):
         run(tofu)
 
 

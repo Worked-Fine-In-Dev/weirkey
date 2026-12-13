@@ -20,6 +20,7 @@ import re
 import time
 from collections.abc import Callable
 from typing import Any, NamedTuple, cast
+from urllib.parse import unquote
 
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
@@ -41,13 +42,16 @@ DEFAULT_WAIT_SECONDS = 600
 PARAMS = {"apply": {"spec", "namespace"}, "delete": {"namespace"}}
 # Maps whose keys and values are free text, not fields the controller reads.
 FREE_FORM = ("labels", "tags", "annotations")
-# An ARM ID in free text: a GUID subscription, starting the value, a token or an ARM URL's path,
-# and ending at the first character that can't be in an ARM path (see `_arm_paths` for `)`).
+# An ARM ID in free text: `subscriptions/<GUID>` anywhere, after `_arm_paths` has URL-decoded the
+# text and collapsed repeated slashes, ending at the first character that can't be in an ARM path
+# (see `_arm_paths` for `)`). Anywhere, because ARM may accept `x/subscriptions/...` or
+# `//subscriptions/...` and an ID that isn't checked can point outside the system.
 ARM_PATH = re.compile(
-    r"(?:^|(?<=[\s\"'(\[{<=,;:])|(?<=management\.azure\.com))/subscriptions/"
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/[^\s\"'\[\]{}<>,;|\\?#]*)?",
+    r"subscriptions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"(?:/[^\s\"'\[\]{}<>,;|\\?#]*)?",
     re.IGNORECASE,
 )
+DECODE_PASSES = 4
 log = logging.getLogger(__name__)
 
 
@@ -605,20 +609,34 @@ def _arm_ids(node: Any, path: str, ref: bool = False) -> list[tuple[str, Any]]:
 
 def _arm_paths(text: str) -> list[str]:
     """ARM IDs in free text. Names such as `rg(prod)` may hold parentheses, so only a trailing
-    `)` without its `(`, as in `(<id>)`, is cut off."""
+    `)` without its `(`, as in `(<id>)`, is cut off. Percent-encoding is decoded until none is
+    left, so `%2Fsubscriptions%2F...` (or `%252F...`) is found too."""
     found = []
-    for arm_id in ARM_PATH.findall(text):
+    for arm_id in ARM_PATH.findall(re.sub(r"/{2,}", "/", _decoded(text))):
         while arm_id.endswith(")") and arm_id.count(")") > arm_id.count("("):
             arm_id = arm_id[:-1]
-        found.append(arm_id)
+        found.append(f"/{arm_id}")
     return found
+
+
+def _decoded(text: str) -> str:
+    """`text` with percent-encoding decoded until none is left, refusing text encoded more than
+    `DECODE_PASSES` times rather than rescanning it once per layer."""
+    for _ in range(DECODE_PASSES):
+        decoded = unquote(text)
+        if decoded == text:
+            return text
+        text = decoded
+    raise InvalidInputError(
+        f"{text[:100]!r} is percent-encoded more than {DECODE_PASSES} times; decode it first"
+    )
 
 
 def _arm_scope(scope: Any) -> bool:
     """Whether a configured ARM scope names at least a subscription, with no empty segments."""
     if not isinstance(scope, str):
         return False
-    parts = scope.strip("/").split("/")
+    parts = _decoded(scope).strip("/").split("/")
     return (
         scope.startswith("/")
         and len(parts) >= 2
@@ -631,8 +649,8 @@ def _arm_within(arm_id: Any, scope: str) -> bool:
     """Whether an ARM ID is the scope or lies under it; ARM IDs are case-insensitive."""
     if not isinstance(arm_id, str):
         return False
-    parts = arm_id.lower().strip("/").split("/")
-    want = scope.lower().strip("/").split("/")
+    parts = _decoded(arm_id).lower().strip("/").split("/")
+    want = _decoded(scope).lower().strip("/").split("/")
     return "" not in parts and "." not in parts and ".." not in parts and parts[: len(want)] == want
 
 

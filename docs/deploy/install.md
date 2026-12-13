@@ -57,8 +57,11 @@ The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
 Request ServiceAccounts go in `<release namespace>-access` (`rbac.accessNamespace`), the only
 namespace where Weirkey may create tokens. Set `rbac.restartableDeployments` to the deployments
-Weirkey may restart: without it Weirkey may patch every deployment in `rbac.namespaces`, so
-whoever takes over its pod can run any image as any ServiceAccount there. Upgrading from 0.1.1
+Weirkey may restart (e.g. `--set 'rbac.restartableDeployments={payments}'`); without it Weirkey
+gets no patch on deployments and restarts fail with 403. `rbac.allowAllDeploymentRestarts=true`
+lets it patch every deployment in `rbac.namespaces` instead, so whoever takes over its pod can
+run any image as any ServiceAccount there; the chart refuses it with `rbac.clusterWide=true`.
+Upgrading from 0.2.0 or earlier without either setting removes restarts. Upgrading from 0.1.1
 moves request ServiceAccounts, so let open log grants expire or cancel them first; Weirkey
 can't delete the old ones afterwards, so delete any `weirkey-<request id>` ServiceAccount left in
 those namespaces.

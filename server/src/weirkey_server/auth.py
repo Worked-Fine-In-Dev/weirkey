@@ -5,7 +5,7 @@ import secrets
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from weirkey_server.models import Actor, ApiToken
+from weirkey_server.models import Actor, ActorKind, ApiToken
 
 TOKEN_PREFIX = "wk_"  # noqa: S105 - prefix, not a secret
 
@@ -32,14 +32,31 @@ def revoke_tokens(session: Session, actor: Actor) -> int:
 
 
 def token_for(session: Session, token: str) -> ApiToken | None:
-    """The live token row, or None if the token is unknown, revoked, or its actor disabled."""
+    """The live token row, or None if the token is unknown, revoked, or its actor disabled.
+
+    An agent's token also stops working while its owner is disabled.
+    """
     digest = hash_token(token)
     row = session.scalars(
         select(ApiToken).where(ApiToken.token_hash == digest, ApiToken.revoked.is_(False))
     ).one_or_none()
-    if row is None or not hmac.compare_digest(row.token_hash, digest) or row.actor.disabled:
+    if (
+        row is None
+        or not hmac.compare_digest(row.token_hash, digest)
+        or is_disabled(session, row.actor)
+    ):
         return None
     return row
+
+
+def is_disabled(session: Session, actor: Actor) -> bool:
+    """Whether the actor, or the human who owns it if it is an agent, is disabled."""
+    if actor.disabled:
+        return True
+    if actor.kind is not ActorKind.AGENT or actor.owner_id is None:
+        return False
+    owner = session.get(Actor, actor.owner_id)
+    return owner is not None and owner.disabled
 
 
 def actor_for_token(session: Session, token: str) -> Actor | None:

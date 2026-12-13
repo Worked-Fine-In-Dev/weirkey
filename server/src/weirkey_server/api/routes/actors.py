@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
 from weirkey_server.api.deps import ActorDep, AdminDep, SessionDep, TokenDep
-from weirkey_server.auth import issue_token, revoke_tokens
+from weirkey_server.auth import is_disabled, issue_token, revoke_tokens
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.models import Actor, ActorKind
 from weirkey_server.schemas import (
@@ -26,6 +26,8 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
             raise InvalidInputError("owner_id must reference a human actor")
+        if owner.disabled and body.kind is ActorKind.AGENT:
+            raise InvalidInputError("owner is disabled")
     actor = Actor(**body.model_dump(), external_id_set_by_id=admin.id if body.external_id else None)
     session.add(actor)
     session.flush()
@@ -81,11 +83,17 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
         raise InvalidInputError("you cannot disable yourself")
     for field, value in changes.items():
         setattr(actor, field, value)
+    payload: dict[str, object] = {"actor": actor.id, "changes": changes}
     if actor.disabled:
         revoke_tokens(session, actor)
-    evidence.record(
-        session, "actor.updated", actor_id=admin.id, payload={"actor": actor.id, "changes": changes}
-    )
+        # Its agents act on its behalf, so they lose their tokens with it.
+        agents = session.scalars(
+            select(Actor).where(Actor.owner_id == actor.id, Actor.kind == ActorKind.AGENT)
+        ).all()
+        payload["agent_tokens_revoked"] = {
+            agent.id: revoke_tokens(session, agent) for agent in agents
+        }
+    evidence.record(session, "actor.updated", actor_id=admin.id, payload=payload)
     session.commit()
     return actor
 
@@ -95,6 +103,8 @@ def create_token(actor_id: str, admin: AdminDep, session: SessionDep) -> TokenOu
     actor = _get(session, actor_id)
     if actor.disabled:
         raise InvalidInputError("actor is disabled")
+    if is_disabled(session, actor):
+        raise InvalidInputError("the actor's owner is disabled")
     token = issue_token(session, actor, issued_by=admin)
     evidence.record(session, "token.issued", actor_id=admin.id, payload={"for_actor": actor.id})
     session.commit()

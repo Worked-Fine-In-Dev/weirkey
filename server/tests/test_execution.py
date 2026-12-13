@@ -154,6 +154,26 @@ def test_agent_and_its_owner_can_collect(client, fake, make_actor, staging) -> N
         assert r.status_code == 201, r.text
 
 
+def test_agent_of_a_disabled_owner_cannot_collect(client, fake, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    owner, lead = make_actor("owner"), make_actor("lead")
+    bot = make_actor("bot", kind="agent", owner_id=owner["id"])
+    scope = {"action": "kubernetes.rollout_restart", "resources": ["d/x"], "duration_seconds": 60}
+    r = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": scope},
+        headers=auth(bot["token"]),
+    )
+    rid = r.json()["id"]
+    client.post(
+        f"/v1/requests/{rid}/approvals", json={"verdict": "approve"}, headers=auth(lead["token"])
+    )
+    assert client.patch(f"/v1/actors/{owner['id']}", json={"disabled": True}).status_code == 200
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(bot["token"]))
+    assert r.status_code == 401
+    assert fake.issued == []
+    assert _status(client, rid) == "approved"
+
+
 def test_credentials_need_an_approved_request(client, fake, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev = make_actor("dev")
     scope = {"action": "kubernetes.rollout_restart", "resources": ["d/x"], "duration_seconds": 60}

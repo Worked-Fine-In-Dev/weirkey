@@ -28,11 +28,19 @@ if [[ "$INPUT_EXECUTE" == "true" ]]; then args+=(--execute); fi
 # `--` so request text starting with a dash (e.g. "--help") is never read as an option.
 args+=(-- "$INPUT_REQUEST")
 
+# This script holds the Weirkey token, so nothing is resolved or built here: the SDK's
+# dependencies come from the repository's uv.lock (exact versions and hashes, wheels only) and
+# the SDK itself runs from this checkout of the action.
+root="$GITHUB_ACTION_PATH/../.."
+export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/weirkey-gate-venv"
+uv sync --quiet --frozen --no-dev --no-build --reinstall --package weirkey \
+  --no-install-project --python '>=3.12' --project "$root"
+
 out="$RUNNER_TEMP/weirkey-gate-$$.json"
 # Cancelling a job signals this script, not its children, so pass the signal on: `weirkey gate`
 # then cancels the request. Keep waiting until it has exited.
-uvx --isolated --python '>=3.12' --from "$GITHUB_ACTION_PATH/../../sdk-python" \
-  weirkey "${args[@]}" >"$out" &
+PYTHONPATH="$root/sdk-python/src" uv run --no-sync --frozen --package weirkey --project "$root" \
+  python -P -m weirkey "${args[@]}" >"$out" &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
 code=0

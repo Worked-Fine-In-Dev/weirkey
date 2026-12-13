@@ -11,10 +11,10 @@ get its JSON plan Secret.
 """
 
 import base64
-import gzip
 import json
 import logging
 import time
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -35,6 +35,10 @@ GROUP, VERSION, PLURAL = "infra.contrib.fluxcd.io", "v1alpha2", "terraforms"
 TIMEOUT = 30
 REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
 APPLIED = "TerraformAppliedSucceed"
+# Kubernetes caps a Secret at 1 MiB, so its base64 is under 1.5 MiB; the cap on the
+# gunzipped JSON keeps a gzip bomb from exhausting Weirkey's memory.
+MAX_SECRET = 3 << 19
+MAX_PLAN = 16 << 20
 
 
 def plan_id(revision: str) -> str:
@@ -47,6 +51,17 @@ def plan_id(revision: str) -> str:
     if len(parts) == 2:
         return f"plan-{parts[0]}-{parts[1][:10]}"
     return f"plan-{revision[:10]}"
+
+
+def _gunzip(data: bytes) -> bytes | None:
+    """`data` gunzipped, or None if that's more than MAX_PLAN bytes."""
+    inflate = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    out = inflate.decompress(data, MAX_PLAN)
+    if not inflate.eof and (inflate.unconsumed_tail or len(out) >= MAX_PLAN):
+        return None
+    if not inflate.eof or inflate.unused_data:
+        raise ValueError("truncated or trailing gzip data")
+    return out
 
 
 def _directory(path: Any) -> str:
@@ -322,14 +337,17 @@ class _Run:
         annotations = (found.metadata.annotations if found.metadata else None) or {}
         if annotations.get("savedPlan") != pending:
             raise ExecutorError(f"the JSON plan in {secret} isn't the pending plan {pending}")
-        if "infra.contrib.fluxcd.io/plan-chunk" in annotations:
-            raise ExecutorError(f"the JSON plan of {self._ref} is too large for Weirkey to read")
+        too_large = ExecutorError(f"the JSON plan of {self._ref} is too large for Weirkey to read")
+        encoded = (found.data or {}).get("tfplan")
+        if "infra.contrib.fluxcd.io/plan-chunk" in annotations or len(encoded or "") > MAX_SECRET:
+            raise too_large
         try:
-            raw = base64.b64decode((found.data or {})["tfplan"])
-            if annotations.get("encoding") == "gzip":
-                raw = gzip.decompress(raw)
-            doc = json.loads(raw)
-        except (KeyError, ValueError, OSError) as exc:
+            raw = base64.b64decode(cast(str, encoded))
+            plan = _gunzip(raw) if annotations.get("encoding") == "gzip" else raw
+            if plan is None:
+                raise too_large
+            doc = json.loads(plan)
+        except (TypeError, ValueError, OSError, zlib.error) as exc:
             raise ExecutorError(
                 f"unreadable JSON plan in {secret} ({type(exc).__name__})"
             ) from None
