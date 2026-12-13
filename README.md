@@ -94,6 +94,33 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## Kubeflow Pipelines
+
+`weirkey.kubeflow.request_access` is a pipeline component that asks Weirkey for access
+mid-run and waits for the decision. Install `kfp` and `kfp-kubernetes` beside `weirkey` where
+you compile pipelines:
+
+```python
+gpus = request_access(
+    text="scale the GPU pool for training",
+    system=weirkey_system_id,
+    action="kubernetes.scale",
+    resources=["deployment/gpu-pool"],
+    params={"replicas": 8},
+    execute=True,
+)
+kubernetes.use_secret_as_env(gpus, "weirkey", {"url": "WEIRKEY_API_URL", "token": "WEIRKEY_TOKEN"})
+train().after(gpus)
+```
+
+The step fails unless the request is approved (or completed, with `execute=True`), and
+cancels it if no one decides within `timeout_seconds`. Its output is only the request ID, so
+no credential is stored as a pipeline artifact. The step is never cached, so every run asks
+again. Give `params` literal values: KFP turns a pipeline parameter inside it into text. The
+step installs the same `weirkey` version
+from PyPI. Full pipeline:
+[examples/kubeflow](examples/kubeflow/training_pipeline.py).
+
 ## TypeScript SDK
 
 `npm install weirkey` gives the same client to TypeScript and JavaScript, with no dependencies
