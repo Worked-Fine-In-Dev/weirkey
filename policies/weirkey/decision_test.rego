@@ -44,6 +44,12 @@ test_unlisted_write_needs_approval if {
 	weirkey.decision.outcome == "require_approval" with input as req("terraform.apply", "dev", "human")
 }
 
+test_prod_terraform_plan_needs_approval if {
+	d := weirkey.decision with input as req("terraform.plan", "prod", "human")
+	d.outcome == "require_approval"
+	"production Terraform runs need human approval" in d.reasons
+}
+
 test_wildcard_is_denied if {
 	pin := json.patch(req("kubernetes.rollout_restart", "staging", "human"), [{"op": "replace", "path": "/request/scope/resources", "value": ["deployment/*"]}])
 	weirkey.decision.outcome == "deny" with input as pin
@@ -87,4 +93,44 @@ test_unknown_env_labels_count_as_production if {
 
 test_non_production_labels_are_case_insensitive if {
 	weirkey.decision.outcome == "allow" with input as req("kubernetes.rollout_restart", " Staging", "human")
+}
+
+test_staging_terraform_plan_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as req("terraform.plan", "staging", "human")
+}
+
+test_terraform_destroy_needs_approval if {
+	d := weirkey.decision with input as req("terraform.destroy", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_cloud_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.apply", "staging", "human")
+	d.outcome == "require_approval"
+	"unlisted write actions need human approval" in d.reasons
+}
+
+test_cloud_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("aws.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_azure_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_azure_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("azure.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}
+
+test_gcp_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("gcp.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_gcp_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("gcp.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
 }
