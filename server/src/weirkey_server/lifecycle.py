@@ -15,6 +15,7 @@ from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Prop
 from weirkey_server.models import (
     AccessRequest,
     Actor,
+    ActorControl,
     ActorKind,
     AIProposal,
     ApiToken,
@@ -153,9 +154,16 @@ def credential_controller(actor: Actor, token: ApiToken | None) -> str | None:
 
 
 def _identity_controllers(session: Session, actor: Actor) -> set[str]:
-    """Who else could act as ``actor``: whoever created it, minted any of its tokens (even
-    revoked ones, which were usable while live) or last set its external_id."""
+    """Who else could act as ``actor`` now or could have before: whoever created it, minted any
+    of its tokens (even revoked ones, which were usable while live) or ever set its external_id
+    (even if since relinked or unlinked, since they could act as it in between)."""
     found: set[str | None] = {actor.created_by_id}
+    found.update(
+        c or ANY_ADMIN
+        for c in session.scalars(
+            select(ActorControl.controller_id).where(ActorControl.actor_id == actor.id).distinct()
+        )
+    )
     found.update(
         session.scalars(
             select(ApiToken.issued_by_id).where(ApiToken.actor_id == actor.id).distinct()

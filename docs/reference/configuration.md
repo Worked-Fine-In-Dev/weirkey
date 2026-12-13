@@ -69,7 +69,8 @@ makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
 `external_id` on that actor instead of creating another. Whoever created an actor, minted
-any of its tokens, or last set its `external_id` can act as that actor, even after rotation.
+any of its tokens, or ever set its `external_id` can act as that actor, or could have, so they
+keep counting after rotation, relinking or unlinking (Weirkey keeps an append-only history).
 Control follows that chain: whoever can act as an admin can use whatever that admin issued or
 linked. So a request can't be approved by anyone who could have made it (the requester, the
 agent's owner, or anyone in the chain behind the token or login it was submitted or scoped
@@ -81,9 +82,12 @@ root of trust: tokens and links it set up directly count, but control isn't trac
 the admins it created. Since it can act as anyone it set up, use the bootstrap token only to
 create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Links made before
 Weirkey recorded who set them, and requests submitted before then, count as set up by any
-admin. Since an admin set up every token, nothing can be approved through such a link until
-an admin the request doesn't involve re-sends the actor's current `external_id`
-(`PATCH /v1/actors/{id}`), and such a request can't be approved at all: submit it again.
+admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
+admin set up every token, nothing can be approved through such a link until an admin the
+request doesn't involve re-sends the actor's current `external_id` (`PATCH /v1/actors/{id}`),
+and such a request can't be approved at all: submit it again. Re-sending fixes the actor's own
+sign-in, but the unknown linker stays in its history, so tokens it issued and links it set
+still count as set up by any admin: have another admin reissue them.
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls

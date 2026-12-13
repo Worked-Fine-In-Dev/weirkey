@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
 from weirkey_server.api.deps import ActorDep, AdminDep, SessionDep, TokenDep
-from weirkey_server.auth import is_disabled, issue_token, revoke_tokens
+from weirkey_server.auth import is_disabled, issue_token, record_control, revoke_tokens
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.models import Actor, ActorKind
 from weirkey_server.schemas import (
@@ -35,6 +35,9 @@ def create_actor(body: ActorCreate, admin: AdminDep, session: SessionDep) -> Act
     )
     session.add(actor)
     session.flush()
+    record_control(session, actor, admin, "created")
+    if actor.external_id:
+        record_control(session, actor, admin, "external_id", actor.external_id)
     token = issue_token(session, actor, issued_by=admin)
     evidence.record(
         session,
@@ -81,6 +84,8 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
         actor.external_id_set_by_id = admin.id if changes["external_id"] else None
     elif changes.get("external_id") and actor.external_id_set_by_id is None:
         actor.external_id_set_by_id = admin.id  # re-linked: it was linked before we recorded who
+    if changes.get("external_id"):
+        record_control(session, actor, admin, "external_id", changes["external_id"])
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:

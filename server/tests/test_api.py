@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth
@@ -394,6 +395,38 @@ def test_admin_cannot_approve_through_admins_they_set_up(
     assert r.status_code == 403, r.text
 
     r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("relink", ["slack:UX", None])
+def test_relinking_keeps_earlier_linkers_in_the_approval_check(
+    client: TestClient,
+    make_actor,
+    staging,  # type: ignore[no-untyped-def]
+    relink: str | None,
+) -> None:
+    a, x, y = _admin(client, "a"), _admin(client, "x"), _admin(client, "y")
+    # A points X's sign-in at their own Slack, so A can act as X until it is relinked.
+    r = client.patch(
+        f"/v1/actors/{x['id']}", json={"external_id": "slack:UA"}, headers=auth(a["token"])
+    )
+    assert r.status_code == 200, r.text
+    body = {"kind": "human", "name": "s"}
+    s = client.post("/v1/actors", json=body, headers=auth(x["token"])).json()
+    r = client.patch(
+        f"/v1/actors/{x['id']}", json={"external_id": relink}, headers=auth(y["token"])
+    )
+    assert r.status_code == 200, r.text
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(s["token"]),
+    ).json()
+    url = f"/v1/requests/{req['id']}/approvals"
+
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(a["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    r = client.post(url, json={"verdict": "approve"}, headers=auth(make_actor("lead")["token"]))
     assert r.status_code == 200, r.text
 
 

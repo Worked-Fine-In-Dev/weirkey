@@ -70,6 +70,20 @@ class Actor(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+class ActorControl(Base):
+    """Append-only: everyone who ever gained control of an actor, kept after relinks."""
+
+    __tablename__ = "actor_control_history"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("actors.id"), index=True)
+    # None: linked before Weirkey recorded who, so any admin could have done it.
+    controller_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
+    via: Mapped[str] = mapped_column(String(20))  # "created", "token" or "external_id"
+    external_id: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
 class ApiToken(Base):
     __tablename__ = "api_tokens"
 

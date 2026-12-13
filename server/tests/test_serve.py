@@ -61,3 +61,63 @@ def test_upgrade_authenticates_an_existing_evidence_head(
     with engine.connect() as conn:
         mac = conn.execute(text("SELECT mac FROM evidence_chain_head")).scalar_one()
     assert mac == evidence.head_mac(key.encode(), 7, digest)
+
+
+def test_upgrade_backfills_earlier_linkers_from_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'serve.db'}"
+    monkeypatch.setenv("WEIRKEY_DATABASE_URL", url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(cli.migrations_dir()))
+    get_settings.cache_clear()
+    engine = create_engine(url)
+    try:
+        command.upgrade(cfg, "6e1a9d3b7f25")
+        with engine.begin() as conn:
+            for actor_id, ext, set_by in [
+                ("a", None, None),
+                ("y", None, None),
+                ("x", "slack:UX", "y"),
+                ("legacy", "slack:UL", None),
+                ("self", "slack:US", "self"),
+                ("self-legacy", "slack:USL", None),
+            ]:
+                conn.execute(
+                    text(
+                        "INSERT INTO actors (id, kind, name, external_id, external_id_set_by_id,"
+                        " is_admin, is_approver, disabled, created_at)"
+                        " VALUES (:id, 'HUMAN', :id, :ext, :set_by, 1, 0, 0, '2026-01-01')"
+                    ),
+                    {"id": actor_id, "ext": ext, "set_by": set_by},
+                )
+            conn.execute(
+                text(
+                    "INSERT INTO evidence_events (seq, event_type, actor_id, payload, prev_hash,"
+                    " hash, created_at) VALUES (1, 'actor.updated', 'a', :payload, '0', '1',"
+                    " '2026-01-01')"
+                ),
+                {"payload": '{"actor": "x", "changes": {"external_id": "slack:UA"}}'},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO evidence_events (seq, event_type, actor_id, payload, prev_hash,"
+                    " hash, created_at) VALUES (2, 'actor.updated', 'self-legacy', :payload, '1',"
+                    " '2', '2026-01-01')"
+                ),
+                {"payload": '{"actor": "self-legacy", "changes": {"external_id": "slack:USL"}}'},
+            )
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            rows = set(
+                conn.execute(
+                    text("SELECT actor_id, controller_id, external_id FROM actor_control_history")
+                )
+            )
+    finally:
+        get_settings.cache_clear()
+    assert rows == {("x", "a", "slack:UA"), ("x", "y", "slack:UX"), ("legacy", None, "slack:UL")}
