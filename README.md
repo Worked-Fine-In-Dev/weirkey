@@ -740,6 +740,28 @@ variables, and so use both. Allow only Weirkey's role to call `codebuild:StartBu
 `codebuild:UpdateProject` and `codebuild:CreateWebhook` on it, give the project no webhook, and
 protect `ref`.
 
+### Google Cloud Build
+
+```json
+{"runner": "google-cloud-build", "project": "acme-infra", "location": "global", "trigger": "0e5f6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substitutions
+`_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+Application Default Credentials, such as Workload Identity on its service account, which need
+`roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
+account; set `WEIRKEY_RUNNER_TOKEN` too.
+
+The build gets its cloud credentials from the trigger's service account and the runner token
+from Secret Manager. Whoever can run the trigger or start builds in the project can change its
+branch and substitutions, and so use both. Keep the trigger in a project where only Weirkey may
+create builds, give nobody else permission to act as the trigger's service account, use a manual
+trigger rather than one that runs on pushes, and protect `ref`.
+
 ## Policy
 
 Set `WEIRKEY_OPA_URL` and Weirkey asks OPA for `data.weirkey.decision` on every scoped request.
