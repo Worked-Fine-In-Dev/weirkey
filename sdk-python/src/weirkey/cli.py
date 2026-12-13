@@ -34,11 +34,14 @@ def duration_text(seconds: int) -> str:
 
 
 def make_client() -> Client:
-    if os.environ.get("WEIRKEY_TOKEN"):
+    if os.environ.get("WEIRKEY_TOKEN") or os.environ.get("WEIRKEY_TOKEN_SECRET"):
         return Client()
     url = os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
     if signin.saved_token(url) is None:
-        raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token, or run `weirkey login`")
+        raise WeirkeyError(
+            "set WEIRKEY_TOKEN to your Weirkey API token (or WEIRKEY_TOKEN_SECRET to the cloud "
+            "secret that holds it), or run `weirkey login`"
+        )
     # Looked up for each call, so a long `weirkey gate` wait refreshes an expiring sign-in.
     return Client(url, lambda: signin.saved_token(url) or "")
 
@@ -164,8 +167,10 @@ def login(
         )
     signin.save(saved)
     typer.echo(f"signed in as {me['name']}")
-    if os.environ.get("WEIRKEY_TOKEN"):
-        typer.echo("note: WEIRKEY_TOKEN is set and is used instead; unset it to use this sign-in")
+    for var in ("WEIRKEY_TOKEN", "WEIRKEY_TOKEN_SECRET"):
+        if os.environ.get(var):
+            typer.echo(f"note: {var} is set and is used instead; unset it to use this sign-in")
+            break
 
 
 @app.command()
