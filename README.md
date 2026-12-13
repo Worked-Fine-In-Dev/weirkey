@@ -94,6 +94,31 @@ with Client() as wk:
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
 
+## Argo Workflows
+
+[`weirkey-request-access`](examples/argo-workflows/weirkey-request-access.yaml) is a
+WorkflowTemplate whose step asks Weirkey for access mid-workflow and waits for the decision:
+
+```yaml
+- name: gpus
+  templateRef: { name: weirkey-request-access, template: request-access }
+  arguments:
+    parameters:
+      - { name: text, value: scale the GPU pool for training }
+      - { name: system, value: "{{workflow.parameters.weirkey-system-id}}" }
+      - { name: action, value: kubernetes.scale }
+      - { name: resources, value: deployment/gpu-pool }
+      - { name: params, value: '{"replicas": 8}' }
+      - { name: execute, value: "true" }
+```
+
+The step fails unless the request is approved (or completed, with `execute: "true"`), and
+cancels it if no one decides within `timeout` seconds or the workflow is stopped. Its outputs
+are only `request-id` and `status`, never a credential. The Secret `weirkey` holds the URL
+(`url`) and the workflow's token (`token`). The step installs `weirkey` from PyPI; set
+`weirkey-package` to a mirror's requirement, or to empty with an image that already has it.
+Full workflow: [examples/argo-workflows](examples/argo-workflows/training.yaml).
+
 ## Airflow
 
 `weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a

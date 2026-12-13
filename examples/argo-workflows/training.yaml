@@ -1,0 +1,41 @@
+# Asks Weirkey for more GPUs, then trains once they're approved and scaled.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: training-
+spec:
+  entrypoint: main
+  arguments:
+    parameters:
+      - name: weirkey-system-id
+  templates:
+    - name: main
+      dag:
+        tasks:
+          - name: gpus
+            templateRef:
+              name: weirkey-request-access
+              template: request-access
+            arguments:
+              parameters:
+                - name: text
+                  value: scale the GPU pool for training
+                - name: system
+                  value: "{{workflow.parameters.weirkey-system-id}}"
+                - name: action
+                  value: kubernetes.scale
+                - name: resources
+                  value: deployment/gpu-pool
+                - name: params
+                  value: '{"replicas": 8}'
+                - name: justification
+                  value: "training run {{workflow.name}}"
+                - name: execute
+                  value: "true"
+          - name: train
+            depends: gpus
+            template: train
+    - name: train
+      container:
+        image: python:3.12-slim
+        command: [python, -c, "print('training')"]
