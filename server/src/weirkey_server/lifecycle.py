@@ -15,6 +15,7 @@ from weirkey_server.models import (
     Actor,
     ActorKind,
     AIProposal,
+    ApiToken,
     Approval,
     ApprovalVerdict,
     DecisionOutcome,
@@ -131,6 +132,38 @@ def load_for_update(session: Session, actor: Actor, request_id: str) -> AccessRe
     return req
 
 
+# A controller we can't name: a sign-in linked, or a request made, before Weirkey recorded who
+# controls credentials. Any admin could have done it, so it conflicts with every admin.
+ANY_ADMIN = "*"
+
+
+def credential_controller(actor: Actor, token: ApiToken | None) -> str | None:
+    """Who besides the actor could use this credential.
+
+    For an API token, the admin who minted it. For a Slack, OIDC or Backstage sign-in (no
+    token), the admin who last set the actor's external_id, since they chose which login it is.
+    """
+    if token is not None:
+        return token.issued_by_id
+    if actor.external_id and actor.external_id_set_by_id is None:
+        return ANY_ADMIN
+    return actor.external_id_set_by_id
+
+
+def _controls(controller: str | None, actor: Actor | None) -> bool:
+    if actor is None or controller is None:
+        return False
+    return controller == actor.id or (controller == ANY_ADMIN and actor.is_admin)
+
+
+def _add_controller(req: AccessRequest, controlled_by: str | None) -> None:
+    known = req.credential_controller_ids
+    controllers = list(known) if known is not None else [ANY_ADMIN]  # None: made before recording
+    if controlled_by is not None and controlled_by not in controllers:
+        controllers.append(controlled_by)
+    req.credential_controller_ids = controllers
+
+
 def submit(
     session: Session,
     actor: Actor,
@@ -138,7 +171,9 @@ def submit(
     policy: PolicyEngine,
     settings: Settings,
     proposer: Proposer | None = None,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
+    """``controlled_by`` is ``credential_controller`` of the credential used to submit."""
     on_behalf_of_id = body.on_behalf_of_id
     if actor.kind is ActorKind.AGENT:
         if on_behalf_of_id not in (None, actor.owner_id):
@@ -162,7 +197,9 @@ def submit(
         justification=body.justification,
         system_id=body.system_id,
         status=S.SUBMITTED,
+        credential_controller_ids=[],
     )
+    _add_controller(req, controlled_by)
     session.add(req)
     session.flush()
     decision = None
@@ -180,6 +217,7 @@ def submit(
             "justification": body.justification,
             "system_id": body.system_id,
             "on_behalf_of_id": on_behalf_of_id,
+            "credential_controller_id": controlled_by,
         },
     )
     proposal_id = _record_intake(session, req, intake) if intake is not None else None
@@ -255,13 +293,22 @@ def set_scope(
     scope: Scope,
     policy: PolicyEngine,
     settings: Settings,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
     if actor.id != req.requester_id:
         raise ForbiddenError("only the requester can set the scope")
     _check_scope(scope, settings)
     _get_system(session, system_id)
     decision = _evaluate_scope(session, req, system_id, scope, policy, "requester")
-    _record_scope(session, req, actor.id, *decision, source="requester")
+    _add_controller(req, controlled_by)
+    _record_scope(
+        session,
+        req,
+        actor.id,
+        *decision,
+        source="requester",
+        credential_controller_id=controlled_by,
+    )
     return req
 
 
@@ -362,21 +409,32 @@ def approve(
     verdict: ApprovalVerdict,
     comment: str | None,
     via: str = "api",
-    token_issued_by: str | None = None,
+    controlled_by: str | None = None,
 ) -> AccessRequest:
-    """Record a human's verdict. ``token_issued_by`` is who minted the API token in use."""
+    """Record a human's verdict. ``controlled_by`` is ``credential_controller`` of the
+    approver's credential: who minted their API token or linked their sign-in."""
     if req.status is not S.PENDING_APPROVAL:
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
         raise ForbiddenError("only humans can approve requests")
     requester = session.get(Actor, req.requester_id)
-    conflicted = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
-    if approver.id in conflicted:
+    involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
+    if approver.id in involved:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
-    if token_issued_by not in (None, approver.id) and token_issued_by in conflicted:
+    # None: made before controllers were recorded, so assume any admin could have made it.
+    controllers = req.credential_controller_ids
+    if any(
+        _controls(c, approver) for c in (controllers if controllers is not None else [ANY_ADMIN])
+    ):
         raise ForbiddenError(
-            "segregation of duties: this token was issued by someone this request involves; "
-            "approve in Slack, or use a token another admin issued you"
+            "segregation of duties: you issued the token or linked the sign-in this request "
+            "was made with (or it was linked before Weirkey recorded who linked it)"
+        )
+    involved_actors = [session.get(Actor, i) for i in involved if i is not None]
+    if controlled_by != approver.id and any(_controls(controlled_by, a) for a in involved_actors):
+        raise ForbiddenError(
+            "segregation of duties: someone this request involves issued your token or linked "
+            "your sign-in; ask another admin to issue your token or link your sign-in"
         )
     if not (approver.is_approver or approver.is_admin):
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")

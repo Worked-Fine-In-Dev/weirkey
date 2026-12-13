@@ -73,6 +73,16 @@ class TokenOut(BaseModel):
     token: str
 
 
+class OidcConfigOut(BaseModel):
+    issuer: str
+    client_id: str
+    user_claim: str
+
+
+class AuthConfigOut(BaseModel):
+    oidc: OidcConfigOut | None
+
+
 class RevokedOut(BaseModel):
     revoked: int
 
@@ -211,3 +221,72 @@ class VerifyOut(BaseModel):
     first_invalid_seq: int | None
     error: str | None
     keyed: bool
+
+
+Commit = Annotated[str, StringConstraints(max_length=64)]
+
+
+class RunClaim(BaseModel):
+    """Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.
+
+    Either way the step's branch must be the one Weirkey ran the pipeline on.
+    """
+
+    run_id: str | None = Field(default=None, max_length=36)
+    runner: str | None = Field(default=None, max_length=32)
+    repository: str | None = Field(default=None, max_length=200)
+    project: str | None = Field(default=None, max_length=200)
+    branch: str | None = Field(default=None, max_length=255)
+    workspace: str | None = Field(default=None, max_length=200)
+    head_repository: str | None = Field(default=None, max_length=200)
+    pull_num: str | None = Field(default=None, max_length=20)
+    commit: Commit | None = None
+
+
+class PlannedResourceChange(BaseModel):
+    actions: list[str] = Field(max_length=10)
+    importing: dict[str, Any] | None = None
+
+
+class PlannedResource(BaseModel):
+    address: str = Field(max_length=1000)
+    previous_address: str | None = Field(default=None, max_length=1000)
+    change: PlannedResourceChange
+
+
+class PlanReport(BaseModel):
+    """`resource_changes` from `terraform show -json`, without values."""
+
+    commit: Commit | None = None
+    url: str | None = Field(default=None, max_length=500, description="The pipeline job's URL.")
+    resource_changes: list[PlannedResource] = Field(default_factory=list, max_length=10000)
+
+
+class StepReport(BaseModel):
+    commit: Commit | None = None
+
+
+class StepResult(StepReport):
+    ok: bool
+    detail: str | None = Field(default=None, max_length=2000)
+    apply_token: str | None = Field(default=None, max_length=100)
+
+
+class RunOut(_Out):
+    id: str
+    action: str
+    targets: list[str]
+    state: str
+    changes: list[dict[str, Any]] | None
+    detail: str | None
+    expires_at: datetime
+
+
+class PlanVerdict(RunOut):
+    apply: bool
+
+
+class ApplyStarted(RunOut):
+    """The apply may start; report its outcome with `apply_token`."""
+
+    apply_token: str
