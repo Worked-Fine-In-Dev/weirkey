@@ -31,6 +31,7 @@ jobs:
             "$(grep -m1 '^version:' charts/weirkey/Chart.yaml | awk '{print $2}')" \
             "$(grep -m1 '^appVersion:' charts/weirkey/Chart.yaml | cut -d'"' -f2)" \
             "$(grep -m1 'image: ghcr.io/worked-fine-in-dev/weirkey-server:' charts/weirkey/Chart.yaml | cut -d: -f3)" \
+            "$(grep -m1 'default: weirkey==' examples/argo-workflows/weirkey-request-access.yaml | cut -d= -f3)" \
             "$(jq -r .version server.json)" \
             "$(jq -r '.packages[0].version' server.json)"; do
             [[ $found == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME but found version $found"; exit 1; }

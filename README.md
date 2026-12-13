@@ -64,6 +64,19 @@ unknown system, duration over the cap, model unreachable), the request stays `su
 `pip install weirkey` gives agents and scripts a client with only `httpx` as a dependency
 (plus `typer` for the CLI). It reads `WEIRKEY_API_URL` and `WEIRKEY_TOKEN` like the CLI.
 
+In a cloud job (SageMaker, Vertex AI, Azure ML, Lambda, Cloud Run, ...), set
+`WEIRKEY_TOKEN_SECRET` instead of `WEIRKEY_TOKEN`. The job's own cloud identity then reads the
+token from the cloud's secret manager, so it never appears in the job's definition or logs:
+
+| Secret manager | `WEIRKEY_TOKEN_SECRET` | Install | The job's identity needs |
+|---|---|---|---|
+| AWS Secrets Manager | `arn:aws:secretsmanager:<region>:<account>:secret:<name>` | `weirkey[aws]` | `secretsmanager:GetSecretValue` on that secret |
+| Google Secret Manager | `projects/<project>/secrets/<name>[/versions/<v>]` (default `latest`) | `weirkey[gcp]` | `roles/secretmanager.secretAccessor` on that secret |
+| Azure Key Vault | `https://<vault>.vault.azure.net/secrets/<name>[/<version>]` | `weirkey[azure]` | Key Vault Secrets User, or a `get` secret access policy |
+
+On Azure, `DefaultAzureCredential` picks the identity; set `AZURE_TOKEN_CREDENTIALS=ManagedIdentityCredential`
+to use only the compute's managed identity. `WEIRKEY_TOKEN` wins if both are set.
+
 ```python
 from weirkey import Client, WeirkeyError, scope
 
@@ -80,6 +93,90 @@ with Client() as wk:
 `wait=True` polls until the request leaves `pending_approval`; it returns `approved`,
 `denied`, `cancelled` or `expired`, or raises `TimeoutError`. A request the AI couldn't scope
 stays `submitted`. API errors raise `WeirkeyError` with the HTTP `status_code`.
+
+## Argo Workflows
+
+[`weirkey-request-access`](examples/argo-workflows/weirkey-request-access.yaml) is a
+WorkflowTemplate whose step asks Weirkey for access mid-workflow and waits for the decision:
+
+```yaml
+- name: gpus
+  templateRef: { name: weirkey-request-access, template: request-access }
+  arguments:
+    parameters:
+      - { name: text, value: scale the GPU pool for training }
+      - { name: system, value: "{{workflow.parameters.weirkey-system-id}}" }
+      - { name: action, value: kubernetes.scale }
+      - { name: resources, value: deployment/gpu-pool }
+      - { name: params, value: '{"replicas": 8}' }
+      - { name: execute, value: "true" }
+```
+
+The step fails unless the request is approved (or completed, with `execute: "true"`), and
+cancels it if no one decides within `timeout` seconds or the workflow is stopped. Its outputs
+are only `request-id` and `status`, never a credential. The Secret `weirkey` holds the URL
+(`url`) and the workflow's token (`token`). The step installs `weirkey` from PyPI; set
+`weirkey-package` to a mirror's requirement, or to empty with an image that already has it.
+Full workflow: [examples/argo-workflows](examples/argo-workflows/training.yaml).
+
+## Airflow
+
+`weirkey.airflow` has an operator that asks Weirkey for access mid-DAG, so a pipeline can get a
+GPU pool, a bucket or short-lived access once someone approves it. It works on Apache Airflow
+3 and 2.10+, and so on Amazon MWAA, Google Cloud Composer and Astronomer. Install `weirkey` in
+the Airflow environment and add a connection `weirkey_default` whose host is the Weirkey URL
+and whose password is the DAG's agent token. Example: [examples/airflow](examples/airflow).
+
+```python
+from weirkey.airflow import WeirkeyRequestOperator
+
+gpus = WeirkeyRequestOperator(
+    task_id="gpus",
+    system="{{ var.value.weirkey_ml_prod_system_id }}",
+    action="kubernetes.scale",
+    scope_resources=["deployment/gpu-pool"],
+    scope_params={"replicas": 8},
+    justification="nightly training run {{ run_id }}",
+)
+```
+
+`system` takes the system's ID, kept here in an Airflow Variable. Or ask in plain language
+with `text="..."`. The task waits in the triggerer, not a worker slot
+(`deferrable=False` polls from the worker instead). It fails unless the request is approved,
+and cancels the request if no one decides within `decision_timeout` seconds or the task is
+killed. Clearing the task or marking it failed while it waits in the triggerer doesn't cancel
+the request: Airflow stops the wait without running the task's cleanup. The request stays
+pending until someone decides it or it expires, and only this DAG's token can use an approval;
+cancel it with `weirkey cancel <id>` to be sure. `execute_change=True` also has Weirkey make the approved change. The task returns only
+the request's id and status, so no credential reaches XCom; a later task can collect one with
+`WeirkeyHook().credentials(request_id)`.
+
+## Kubeflow Pipelines
+
+`weirkey.kubeflow.request_access` is a pipeline component that asks Weirkey for access
+mid-run and waits for the decision. Install `kfp` and `kfp-kubernetes` beside `weirkey` where
+you compile pipelines:
+
+```python
+gpus = request_access(
+    text="scale the GPU pool for training",
+    system=weirkey_system_id,
+    action="kubernetes.scale",
+    resources=["deployment/gpu-pool"],
+    params={"replicas": 8},
+    execute=True,
+)
+kubernetes.use_secret_as_env(gpus, "weirkey", {"url": "WEIRKEY_API_URL", "token": "WEIRKEY_TOKEN"})
+train().after(gpus)
+```
+
+The step fails unless the request is approved (or completed, with `execute=True`), and
+cancels it if no one decides within `timeout_seconds`. Its output is only the request ID, so
+no credential is stored as a pipeline artifact. The step is never cached, so every run asks
+again. Give `params` literal values: KFP turns a pipeline parameter inside it into text. The
+step installs the same `weirkey` version
+from PyPI. Full pipeline:
+[examples/kubeflow](examples/kubeflow/training_pipeline.py).
 
 ## TypeScript SDK
 
@@ -111,6 +208,233 @@ It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
 | `list_my_requests`, `list_systems` | Look things up |
 
 There is no approve tool. Give the agent an agent token, which the API never lets approve.
+
+## Databricks Workflows
+
+A Databricks job task can ask Weirkey for access mid-run, for example for a bigger GPU pool, and
+wait for the decision. Run it as a Python wheel task with package `weirkey` and entry point
+`request_access`, and install `weirkey[databricks]` in the task's environment. Its parameters
+are `weirkey gate`'s, plus `--secret-scope`. It needs Python 3.12: serverless environment 5 or
+later, or Databricks Runtime 16.0 or later.
+
+```yaml
+python_wheel_task:
+  package_name: weirkey
+  entry_point: request_access
+  parameters: [--secret-scope=weirkey, --system=<system id>, --action=kubernetes.scale,
+    --resource=deployment/gpu-pool, --param=replicas=8, --execute, --, scale the GPU pool]
+```
+
+The task reads Weirkey's `url` and `token` from that secret scope, so they're never in the job's
+settings. Only the job's run-as identity should be able to read the scope. The task fails unless
+the request is approved (or completed, with `--execute`), so later tasks run only after that. It
+cancels the request if no one decides within `--timeout` seconds, so set the task's own timeout
+higher. It logs only the request's ID, status, system, scope and policy result. Full bundle:
+[examples/databricks](examples/databricks/databricks.yml).
+
+## Azure ML pipelines
+
+A pipeline step can ask Weirkey for access (say, a bigger GPU pool) and wait for the decision.
+`examples/azureml/request_access.yml` is a command component that runs
+`python -m weirkey.pipeline_step`: it fails unless the request is approved (or done, with
+`execute: true`), cancels a request still undecided after `timeout`, and writes the request's id,
+status, scope and policy result to its `approval` output. Give that output to the next step as
+an input so it runs only after approval; see `examples/azureml/pipeline.yml`.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Key Vault secret URL and grant the compute's managed
+  identity Key Vault Secrets User on it. The token never appears in the pipeline.
+- **Timeout:** set the step's `limits.timeout` above the Weirkey `timeout`, so Weirkey cancels
+  the request before Azure ML stops the step.
+- **Inputs** are pasted into the command inside single quotes, so they can't contain `'`.
+
+## SageMaker pipelines
+
+From Python, `weirkey.pipeline_step.request_access(...)` does the same as the Azure ML step and
+raises `AccessNotGranted` unless the request is approved (or done, with `execute=True`). In a
+SageMaker `@step`, that fails the step, so steps that take its result never run.
+`examples/sagemaker/pipeline.py` asks for more GPUs, then trains.
+
+- **Token:** set `WEIRKEY_TOKEN_SECRET` to a Secrets Manager ARN, install `weirkey[aws]`, and
+  grant the step's execution role `secretsmanager:GetSecretValue` on it.
+- **Python:** SageMaker's default images stop at Python 3.10, so set `image_uri` to an image
+  with Python 3.12, the same version you build the pipeline with.
+- **Timeout:** set `max_runtime_in_seconds` above the Weirkey `timeout`.
+
+## Vertex AI Pipelines
+
+`weirkey.vertex.request_access` is the [Kubeflow component](#kubeflow-pipelines) for Vertex AI.
+It installs `weirkey[gcp]`, so the step reads the Weirkey token from Secret Manager as the
+pipeline job's service account. Vertex AI can't mount Kubernetes Secrets, so pass the secret's
+name, not the token:
+
+```python
+gpus = request_access(text="scale the GPU pool for training", system=weirkey_system_id, ...)
+gpus.set_env_variable("WEIRKEY_API_URL", "https://weirkey.example.com")
+gpus.set_env_variable("WEIRKEY_TOKEN_SECRET", "projects/my-project/secrets/weirkey-token")
+train().after(gpus)
+```
+
+Submit the job with `service_account=` set to an account that has
+`roles/secretmanager.secretAccessor` on that secret. Full pipeline:
+[examples/vertex](examples/vertex/training_pipeline.py).
+
+## LangChain tools
+
+`pip install 'weirkey[langchain]'` gives LangChain and LangGraph agents the same tools as the
+MCP server. Setup: [examples/langchain](examples/langchain).
+
+```python
+from langchain.agents import create_agent
+from weirkey.langchain_tools import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = create_agent(model, tools=weirkey_tools(), system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
+## OpenAI Agents SDK tools
+
+`pip install 'weirkey[openai-agents]'` gives OpenAI Agents SDK agents the same tools as the
+MCP server. Example: [examples/openai-agents](examples/openai-agents/agent.py).
+
+```python
+from agents import Agent
+from weirkey.openai_agents import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(name="ops", instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors get the SDK's generic message. `get_credentials` returns only the kubeconfig's path.
+
+## Microsoft Agent Framework tools
+
+`pip install 'weirkey[agent-framework]'` gives Microsoft Agent Framework agents the same tools as
+the MCP server. Example: [examples/agent-framework](examples/agent-framework/agent.py).
+
+```python
+from agent_framework import Agent
+from weirkey.agent_framework import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(client, instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors get the framework's generic message. `get_credentials` returns only the kubeconfig's path.
+
+## Google ADK tools
+
+`pip install 'weirkey[google-adk]'` gives Google Agent Development Kit agents the same tools as
+the MCP server. Example: [examples/google-adk](examples/google-adk/agent.py).
+
+```python
+from google.adk.agents import LlmAgent
+from weirkey.google_adk import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = LlmAgent(name="ops", model=..., instruction=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as `{"error": ...}`; other
+errors stop the run, as ADK does for any tool. `get_credentials` returns only the kubeconfig's
+path. The tools wait in a thread, so a long wait doesn't block other agents on the event loop.
+
+## CrewAI tools
+
+`pip install weirkey crewai` gives CrewAI agents the same tools as the MCP server. Example:
+[examples/crewai](examples/crewai/crew.py).
+
+```python
+from crewai import Agent
+from weirkey.crewai import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = Agent(role="ops", goal=..., backstory=WEIRKEY_INSTRUCTIONS, tools=weirkey_tools())
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as CrewAI handles any tool error. `get_credentials` returns only the
+kubeconfig's path. CrewAI requires `mcp<2`, so install it apart from `weirkey[mcp]`.
+
+## LlamaIndex tools
+
+`pip install 'weirkey[llama-index]'` gives LlamaIndex agents the same tools as the MCP server.
+Example: [examples/llama-index](examples/llama-index/agent.py).
+
+```python
+from llama_index.core.agent.workflow import FunctionAgent
+from weirkey.llama_index import WEIRKEY_INSTRUCTIONS, weirkey_tools
+
+agent = FunctionAgent(tools=weirkey_tools(), llm=..., system_prompt=WEIRKEY_INSTRUCTIONS)
+```
+
+Weirkey API errors, such as a denied request, come back to the model as the tool result; other
+errors are handled as LlamaIndex handles any tool error. `get_credentials` returns only the
+kubeconfig's path. Async agents run each call in a worker thread, so a long wait doesn't block
+the event loop.
+
+## Managed agent platforms
+
+**Amazon Bedrock Agents.** Weirkey runs as an action group in your Lambda function, with handler
+`weirkey.bedrock_agents.lambda_handler` and no extra dependencies. Example:
+[examples/bedrock-agents](examples/bedrock-agents/deploy.py).
+
+```python
+from weirkey.bedrock_agents import function_schema
+
+bedrock_agent.create_agent_action_group(
+    agentId=...,
+    agentVersion="DRAFT",
+    actionGroupName="weirkey",
+    actionGroupExecutor={"lambda": function_arn},
+    functionSchema=function_schema(),
+)
+```
+
+- Install `weirkey[aws]` in the function and set `WEIRKEY_TOKEN_SECRET` to the Secrets Manager
+  ARN of an agent token; the function's role needs `secretsmanager:GetSecretValue` on it.
+- Let only your agent invoke the function: add a resource policy for `bedrock.amazonaws.com`
+  with the agent's ARN as `SourceArn`.
+- Set the function's timeout to 15 minutes, so a wait of up to 600 seconds finishes.
+- `get_credentials` isn't offered, since the kubeconfig would stay inside Lambda. Weirkey API
+  errors go back to the model with `REPROMPT`.
+
+**Azure AI Foundry Agent Service.** `pip install 'weirkey[azure-ai-foundry]'`. Foundry prompt
+agents call function tools in your app, which runs them and sends back the results. Example:
+[examples/azure-ai-foundry](examples/azure-ai-foundry/agent.py).
+
+```python
+from weirkey.azure_ai_foundry import (
+    WEIRKEY_INSTRUCTIONS,
+    call_weirkey_tools,
+    weirkey_function_tools,
+)
+
+agent = project.agents.create_version(
+    agent_name="ops",
+    definition=PromptAgentDefinition(
+        model=..., instructions=WEIRKEY_INSTRUCTIONS, tools=weirkey_function_tools()
+    ),
+)
+response = openai.responses.create(input=..., conversation=conversation.id)
+while outputs := call_weirkey_tools(response.output):
+    response = openai.responses.create(input=outputs, conversation=conversation.id)
+```
+
+Calls to your other functions are left for you. `get_credentials` writes the kubeconfig on the
+machine running your app and returns only its path. For Foundry hosted agents built with
+Microsoft Agent Framework, use the [Agent Framework tools](#microsoft-agent-framework-tools).
+
+**Vertex AI Agent Engine.** Deploy an ADK agent with the [Google ADK tools](#google-adk-tools).
+Agent Engine reads the agent token from Secret Manager into `WEIRKEY_TOKEN`, using the agent's
+service account, which needs `roles/secretmanager.secretAccessor` on the secret. Leave out
+`get_credentials`, since the kubeconfig would stay inside Agent Engine. Example:
+[examples/vertex-agent-engine](examples/vertex-agent-engine/deploy.py).
+
+```python
+agent_engines.create(
+    agent_engines.AdkApp(agent=agent),
+    requirements=["weirkey[google-adk]", "google-cloud-aiplatform[agent_engines,adk]"],
+    env_vars={"WEIRKEY_API_URL": ..., "WEIRKEY_TOKEN": SecretRef(secret=..., version="latest")},
+    service_account=...,
+)
+```
 
 ## CLI
 
@@ -295,6 +619,485 @@ access namespace. Weirkey's own identity needs, in the target namespaces, to get
 deployments, get and patch `deployments/scale`, create and delete Roles and RoleBindings, and get
 and list pods, `pods/log` and ReplicaSets; in the access namespace, to create and delete
 ServiceAccounts and create `serviceaccounts/token`.
+
+## Terraform executor
+
+Weirkey doesn't run Terraform. Approved requests on a `terraform` system are handed to the
+runner you already use, which keeps the state, the locks and the cloud credentials. Weirkey
+holds only a runner token, and no credential goes to the requester, so `weirkey credentials`
+is refused; use `weirkey execute`:
+
+```bash
+weirkey ask "terraform apply aws_s3_bucket.logs in staging-infra"   # then a human approves
+weirkey execute $REQ
+```
+
+| Action              | Weirkey has the runner                                              |
+|---------------------|---------------------------------------------------------------------|
+| `terraform.plan`    | plan the resources and records the changes; never applies           |
+| `terraform.apply`   | apply creates and updates; a plan with any delete or replace is discarded |
+| `terraform.destroy` | destroy only those resources                                        |
+
+Resources are Terraform resource addresses such as `aws_instance.web`,
+`aws_instance.web["a"]` or `module.app.aws_s3_bucket.logs`; a module address covers the
+resources inside it. Data sources and wildcards are refused.
+
+Weirkey starts a run that targets the approved addresses and waits for its plan. Targeting also
+plans the dependencies of a target, so Weirkey checks every planned change: it must be to an
+approved address and of a kind the action allows. Only then does Weirkey confirm the apply;
+otherwise it discards the run, and the error lists what was wrong. The plan must be ready
+within the request's window, or Weirkey cancels the run. Once confirmed, the apply belongs to
+the runner: Weirkey never cancels it, and records its outcome if it finishes within the window
+(plus 5 minutes), or `"status": "applying"` and the run's URL otherwise. The evidence log
+records `action.executed` with the run, its URL and the planned changes.
+
+Each system's `config` picks the runner and the workspace. A request may pick another
+workspace with `params.workspace` only if it is listed in `workspaces`. Policy judges a request
+by its system, so give production workspaces their own production system. The starter policy
+lets `terraform.plan` through on non-production systems and sends apply and destroy for
+approval.
+
+### HCP Terraform and Terraform Enterprise
+
+```json
+{"runner": "hcp-terraform", "organization": "acme", "workspace": "staging", "workspaces": ["staging", "qa"]}
+```
+
+Set `WEIRKEY_HCP_TERRAFORM_TOKEN` to a team token that can queue and apply runs in those
+workspaces and has admin access to them, which reading the JSON plan needs. For Terraform
+Enterprise, also set `WEIRKEY_HCP_TERRAFORM_ADDRESS` to its URL. The workspace's own settings
+still apply: Weirkey creates runs with auto-apply off, and a run held by a failed policy check
+is discarded rather than overridden.
+
+### Spacelift
+
+```json
+{"runner": "spacelift", "workspace": "payments-staging", "workspaces": ["payments-staging", "payments-qa"]}
+```
+
+`workspace` is a stack ID. Set `WEIRKEY_SPACELIFT_ENDPOINT` (for example
+`https://acme.app.spacelift.io`), `WEIRKEY_SPACELIFT_API_KEY_ID` and
+`WEIRKEY_SPACELIFT_API_KEY_SECRET` to a secret-based API key with write access to those stacks.
+
+Spacelift can't start a targeted run, so Weirkey starts a tracked run, waits for its plan, then
+replans it with only the approved addresses. Targeted replans need Spacelift's Business plan
+or above. Stacks must have autodeploy off, or Spacelift would apply the full plan before
+Weirkey checks it; Weirkey refuses autodeploy stacks. `terraform.plan` starts a proposed run
+instead, which can't be applied and never triggers dependent stacks. It plans the whole stack,
+so Weirkey records only the approved addresses' changes and a count of the others. Spacelift has no targeted destroy either: on Spacelift,
+`terraform.destroy` applies the deletion of resources already removed from the stack's code,
+and fails if the targeted plan does anything else. A run that an approval policy keeps from
+being confirmed is discarded.
+
+### Atlantis
+
+```json
+{"runner": "atlantis", "repository": "acme/infra", "ref": "main", "vcs": "Github", "workspace": "payments"}
+```
+
+`workspace` is an Atlantis project name and `vcs` is Atlantis's name for the host (`Github`,
+`Gitlab`, `BitbucketCloud`, `BitbucketServer`, `AzureDevops` or `Gitea`). Set
+`WEIRKEY_ATLANTIS_URL`, `WEIRKEY_ATLANTIS_TOKEN` (Atlantis's `--api-secret`) and
+`WEIRKEY_RUNNER_TOKEN` (a random string of 32 or more characters).
+
+Atlantis's API can't target resources or show a plan before applying, so the project runs
+Weirkey's step instead of Terraform's. Install `weirkey` on the Atlantis server, give it
+`WEIRKEY_API_URL` and `WEIRKEY_RUNNER_TOKEN`, and set the workflow in the server-side repo
+config, without letting repos override it:
+
+```yaml
+repos:
+  - id: github.com/acme/infra
+    workflow: weirkey
+workflows:
+  weirkey:
+    plan:
+      steps: [init, {run: weirkey terraform plan}]
+    apply:
+      steps: [{run: weirkey terraform apply}]
+```
+
+`weirkey terraform plan` plans only the approved addresses and sends the planned actions (not
+their values) to Weirkey, which checks them. `weirkey terraform apply` applies that saved plan
+only if Weirkey accepted it, the window is still open, and the commit hasn't changed, then
+reports the outcome. Like Atlantis's own steps, the step runs in the project's Terraform
+workspace, adds `env/<workspace>.tfvars` when it exists, and runs the Terraform or OpenTofu
+version Atlantis set for the project (set `WEIRKEY_TERRAFORM` to override). Weirkey asks Atlantis to plan first and asks it to apply only after its
+step accepted a plan, so a project on another workflow never applies. Only Atlantis's run for
+Weirkey's API call can claim a Weirkey run: the step sends `PULL_NUM`, and a pull request's
+plan (a positive number) can't take it over, even from the branch in `ref`; nor can a fork.
+Only the step that started an apply can report how it ended. Plans and applies that Weirkey
+didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
+request runs per project at a time. Atlantis marks its API experimental.
+
+The step keeps `WEIRKEY_RUNNER_TOKEN` out of the environment it gives Terraform, so providers,
+modules and `external` programs can't read it. The token is still shared by every Atlantis
+server and CI pipeline, so anyone who has it can claim an open run whose ID (or Atlantis
+project) they know and report a plan for it or fail it before its apply starts. Keep it out of
+any environment that untrusted code shares, such as Atlantis's own `init` step with
+`--checkout-strategy=merge`.
+
+### GitHub Actions
+
+```json
+{"runner": "github-actions", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`workspace` is the directory of the Terraform configuration in the repository. Set
+`WEIRKEY_GITHUB_ACTIONS_TOKEN` to a token that can dispatch and cancel workflow runs in that
+repository (a fine-grained token or GitHub App with Actions write access), and
+`WEIRKEY_RUNNER_TOKEN`. `WEIRKEY_GITHUB_API_URL` points at GitHub Enterprise Server.
+
+Weirkey dispatches the workflow in `config.workflow` (default `weirkey.yml`) on `ref` with the
+inputs `weirkey_run` and `workspace`. The workflow runs `terraform init`, then the
+`actions/terraform` step, which plans only the approved addresses, has Weirkey check the plan,
+and applies it only if Weirkey accepts it. Start from
+[`examples/github-actions/weirkey.yml`](examples/github-actions/weirkey.yml). Put
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials in a GitHub environment whose deployment
+branches are limited to `ref`: the step reports its branch, but only the environment stops a
+workflow on another branch from using the token. A pipeline that hasn't reported a plan
+within the window, or hasn't started its apply, is cancelled. One request runs per directory
+at a time.
+
+### GitLab CI
+
+```json
+{"runner": "gitlab-ci", "repository": "acme/platform/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project path and `workspace` the directory of the configuration. Set
+`WEIRKEY_GITLAB_TOKEN` to a project or group access token with the `api` scope and a role that
+may run pipelines on `ref`, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_GITLAB_URL` points at a
+self-managed GitLab.
+
+Weirkey starts a pipeline on `ref` with the pipeline inputs `weirkey_run` and `workspace`
+(GitLab 17.10 or later). Its `weirkey` job runs `terraform init`, then `weirkey terraform run`,
+which works as on GitHub Actions. Start from
+[`examples/gitlab-ci/weirkey.gitlab-ci.yml`](examples/gitlab-ci/weirkey.gitlab-ci.yml) and
+commit a `weirkey-requirements.txt` (below). Make
+`ref` a protected branch and store `WEIRKEY_RUNNER_TOKEN` and the cloud credentials as
+protected, masked variables, so pipelines on other branches and from forks never get them.
+GitLab gives protected variables to every protected branch and tag, so make `ref` the
+project's only protected ref, or keep the configuration in a project used only by Weirkey. On
+GitLab Premium, you can instead scope the variables to the job's `weirkey` environment and
+protect that environment so only `ref`'s maintainers can deploy to it.
+
+The job that gets `WEIRKEY_RUNNER_TOKEN` installs the SDK from PyPI, so the example pipelines
+install only the exact versions and hashes in a `weirkey-requirements.txt` at the root of the
+repository, as wheels and into a fresh venv on every run
+(`pip install --require-hashes --only-binary :all: --no-deps`). A new release of the SDK or any
+of its dependencies then never runs with the token. Generate the file for an exact Weirkey
+release that has `weirkey terraform run`, commit it, and review its diff whenever you change the
+release:
+
+```sh
+echo 'weirkey==RELEASE_VERSION' |
+  uv pip compile --universal --generate-hashes --python-version 3.12 - -o weirkey-requirements.txt
+```
+
+### Azure DevOps Pipelines
+
+```json
+{"runner": "azure-devops", "organization": "acme", "project": "Platform", "pipeline": 12, "ref": "main", "workspace": "live/payments"}
+```
+
+`pipeline` is the numeric ID of the pipeline and `workspace` the directory of the
+configuration. Set `WEIRKEY_AZURE_DEVOPS_TOKEN` to a personal access token or a service
+principal's Entra token with the Build (Read & execute) scope that may run that pipeline, and
+`WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
+`organization` is the collection.
+
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`.
+Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
+Start from
+[`examples/azure-devops/weirkey.azure-pipelines.yml`](examples/azure-devops/weirkey.azure-pipelines.yml)
+and commit `weirkey-requirements.txt` as for GitLab CI.
+Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the `weirkey` variable group and
+service connections, and give each a Branch control check that allows only `ref`: anyone who
+can edit a pipeline on another branch could otherwise use them. Azure DevOps passes secret
+variables to a step only when they are mapped, so map each secret cloud credential in the
+step's `env` too, as the template's comments show.
+
+### Jenkins
+
+```json
+{"runner": "jenkins", "job": "infra/weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`job` is the job's full name, with its folders, and `workspace` the directory of the
+configuration. Set `WEIRKEY_JENKINS_URL`, and `WEIRKEY_JENKINS_USER` and
+`WEIRKEY_JENKINS_TOKEN` to a Jenkins user and its API token with Job/Read, Job/Build and
+Job/Cancel on the job, and `WEIRKEY_RUNNER_TOKEN`.
+
+Weirkey builds the job with the parameters `weirkey_run` and `weirkey_workspace`. Its
+Jenkinsfile checks out `ref`, runs `terraform init`, then `weirkey terraform run`, which works as
+on GitHub Actions. Start from [`examples/jenkins/Jenkinsfile`](examples/jenkins/Jenkinsfile) in
+a Pipeline job (not a multibranch one) that reads the Jenkinsfile from `ref` only, and commit
+`weirkey-requirements.txt` as for GitLab CI. Keep the
+`weirkey-runner-token` credential and the cloud credentials in a folder that holds only this
+job, and let only administrators configure the job or replay its builds: either lets someone
+run their own script with the credentials.
+
+### Bitbucket Pipelines
+
+```json
+{"runner": "bitbucket-pipelines", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is `workspace/repo_slug` and `workspace` the directory of the configuration. Set
+`WEIRKEY_BITBUCKET_TOKEN` to a repository, project or workspace access token with the
+`pipeline:write` scope, and `WEIRKEY_RUNNER_TOKEN`. For an Atlassian API token instead, also set
+`WEIRKEY_BITBUCKET_USER` to its account's email.
+
+Weirkey runs the custom pipeline `weirkey` on `ref` with the variables `WEIRKEY_RUN_ID` and
+`WEIRKEY_WORKSPACE`. Its step runs `terraform init`, then `weirkey terraform run`, which works as
+on GitHub Actions. Start from
+[`examples/bitbucket-pipelines/bitbucket-pipelines.yml`](examples/bitbucket-pipelines/bitbucket-pipelines.yml),
+set `WEIRKEY_API_URL` in it and commit `weirkey-requirements.txt` as for GitLab CI. Keep
+`WEIRKEY_RUNNER_TOKEN` and the cloud credentials as secured variables of the step's `weirkey` deployment environment, never as
+repository or workspace variables, which every pipeline gets. On Bitbucket Premium, allow
+deployments to that environment only from `ref` and only by admins, and give Weirkey's token
+admin rights; otherwise anyone who can push to `ref` or run its pipelines can use them, so keep
+the configuration in a repository used only by Weirkey. Bitbucket pauses a second deployment
+to an environment until someone resumes it, so Weirkey runs one request per repository at a time
+and refuses others until it finishes.
+
+### CircleCI
+
+```json
+{"runner": "circleci", "repository": "gh/acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the project slug from Project Settings and `workspace` the directory of the
+configuration. Projects in GitHub App organizations have slugs like
+`circleci/<org id>/<project id>` and also need `definition`, the pipeline definition's ID from
+Project Settings > Pipelines; setting it elsewhere uses CircleCI's newer trigger API. CircleCI's
+API can't trigger pipelines of GitLab projects, so use the GitLab CI runner for those. Set
+`WEIRKEY_CIRCLECI_TOKEN` to a personal API token of a user who may trigger the project's
+pipelines, and `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_CIRCLECI_URL` points at CircleCI Server, which
+needs no `definition`.
+
+Weirkey triggers a pipeline on `ref` with the pipeline parameters `weirkey_run` and
+`workspace`. Its `weirkey` workflow runs only for API triggers with a run ID, and its job runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/circleci/config.yml`](examples/circleci/config.yml), set `WEIRKEY_API_URL` in it and
+commit `weirkey-requirements.txt` as for GitLab CI. Keep `WEIRKEY_RUNNER_TOKEN` and the cloud credentials in the job's
+`weirkey` context, never in project environment variables, which every job gets. Restrict the
+context to this project and give it an expression restriction that allows only `ref`, such as
+`pipeline.git.branch == "main"`. GitHub App projects can run the configuration from one branch
+against a checkout of another, so add `and pipeline.config.ref == "refs/heads/main"` there.
+Anyone who can push to `ref` can still use the context, so protect `ref`.
+
+### AWS CodeBuild
+
+```json
+{"runner": "aws-codebuild", "project": "weirkey-infra", "region": "us-east-1", "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey starts a build of the CodeBuild `project` on `ref`, with the environment variables
+`WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. The buildspec runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/aws-codebuild/buildspec.yml`](examples/aws-codebuild/buildspec.yml), set
+`WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt` as
+for GitLab CI. Weirkey uses AWS's
+default credentials, such as IRSA on its service account, and needs only `codebuild:StartBuild`
+and `codebuild:StopBuild` on the project; set `WEIRKEY_RUNNER_TOKEN` too. Set the project's build
+timeout long enough for a slow apply.
+
+The build gets its cloud credentials from the project's service role and the runner token from
+Secrets Manager. Whoever can start a build of the project can change its branch, buildspec and
+variables, and so use both. Allow only Weirkey's role to call `codebuild:StartBuild`,
+`codebuild:StartBuildBatch`, `codebuild:RetryBuild`, `codebuild:RetryBuildBatch`,
+`codebuild:UpdateProject` and `codebuild:CreateWebhook` on it, give the project no webhook, and
+protect `ref`.
+
+### Google Cloud Build
+
+```json
+{"runner": "google-cloud-build", "project": "acme-infra", "location": "global", "trigger": "0e5f6a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey runs the manual trigger `trigger` (its ID) on `ref`, with the substitutions
+`_WEIRKEY_RUN_ID` and `_WEIRKEY_WORKSPACE`. The build config runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/google-cloud-build/cloudbuild.yaml`](examples/google-cloud-build/cloudbuild.yaml),
+set `WEIRKEY_API_URL` and the runner token's secret in it, and commit `weirkey-requirements.txt`
+as for GitLab CI. Turn off the trigger's approval requirement, since Weirkey's approval replaces it. Weirkey uses Google's
+Application Default Credentials, such as Workload Identity on its service account, which need
+`roles/cloudbuild.builds.editor` on the project and permission to act as the trigger's service
+account; set `WEIRKEY_RUNNER_TOKEN` too.
+
+The build gets its cloud credentials from the trigger's service account and the runner token
+from Secret Manager. Whoever can run the trigger or start builds in the project can change its
+branch and substitutions, and so use both. Keep the trigger in a project where only Weirkey may
+create builds, give nobody else permission to act as the trigger's service account, use a manual
+trigger rather than one that runs on pushes, and protect `ref`.
+
+### Buildkite
+
+```json
+{"runner": "buildkite", "repository": "acme/infra", "ref": "main", "workspace": "live/payments"}
+```
+
+`repository` is the organization and pipeline slugs. Weirkey creates a build of the pipeline on
+`ref`, with the build environment variables `WEIRKEY_RUN_ID` and `WEIRKEY_WORKSPACE`. Its step
+runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/buildkite/pipeline.yml`](examples/buildkite/pipeline.yml), set `WEIRKEY_API_URL` in it
+and commit `weirkey-requirements.txt` as for GitLab CI. Set `WEIRKEY_BUILDKITE_TOKEN` to an API access token, of a user
+used only by Weirkey, with the `write_builds` scope, and set `WEIRKEY_RUNNER_TOKEN`.
+
+Keep the runner token and cloud credentials in Buildkite secrets (agent 3.106 or later) whose
+access policy allows only this pipeline, `ref`, and builds Weirkey's user created:
+
+```yaml
+- pipeline_slug: "infra"
+  build_branch: "main"
+  build_creator: "weirkey@acme.example"
+```
+
+Anyone who can create builds of the pipeline can set its environment, so the policy, not the
+build's variables, is what keeps the credentials to Weirkey's builds. Don't give the agents cloud
+credentials themselves, such as an instance role: any build of the pipeline, on any branch,
+could use them.
+
+### TeamCity
+
+```json
+{"runner": "teamcity", "build_configuration": "Infra_Weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
+prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
+build parameters `env.WEIRKEY_RUN_ID` and `env.WEIRKEY_WORKSPACE`. Its step runs
+`terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/teamcity/`](examples/teamcity/): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
+in `weirkey.sh`, and commit `weirkey-requirements.txt` as for GitLab CI. Give the VCS root a branch
+specification such as `+:refs/heads/*`, so the build's branch name is `ref` itself. Set
+`WEIRKEY_TEAMCITY_URL`, `WEIRKEY_TEAMCITY_TOKEN` (an access token of a user only Weirkey uses)
+and `WEIRKEY_RUNNER_TOKEN`.
+
+Anyone who may run builds of the configuration can start a custom build with any branch and
+parameters, and so can use its runner token and cloud credentials. Keep the configuration in a
+project where only Weirkey's user has the Run build permission, and only admins can edit
+settings or push to `ref` and the versioned-settings branch: the build runs the step and
+Terraform code from `ref` with those credentials.
+
+### Tekton
+
+```json
+{"runner": "tekton", "namespace": "weirkey-terraform", "pipeline": "weirkey", "service_account": "terraform", "in_cluster": true, "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey creates a PipelineRun of the Pipeline, run as `service_account`, with the params
+`revision` (`ref`), `weirkey-run-id` and `weirkey-workspace`. Its step clones the repository
+at `revision`, then runs `terraform init` and `weirkey terraform run`, which works as on GitHub
+Actions. Start from [`examples/tekton/pipeline.yaml`](examples/tekton/pipeline.yaml): set the
+image, the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that
+repository as for GitLab CI, and create the Secret `weirkey-runner` with the runner token.
+Weirkey reaches the cluster in-cluster (`"in_cluster": true`, with the chart's
+`rbac.tektonNamespaces`) or through `WEIRKEY_KUBECONFIG` and `context`; it needs only `get` on
+Pipelines and `create` and `patch` on PipelineRuns. Set `WEIRKEY_TEKTON_DASHBOARD_URL` to link runs
+to the Tekton Dashboard.
+
+Anyone who can create PipelineRuns, TaskRuns or Pods in the namespace, or read its Secrets, can
+use the runner token and the service account's cloud identity. Keep the Pipeline in a
+namespace where only Weirkey creates PipelineRuns, only admins can edit Pipelines, and nothing
+else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload Identity)
+to `service_account` only.
+
+### Argo Workflows
+
+```json
+{"runner": "argo", "namespace": "weirkey-terraform", "template": "weirkey", "in_cluster": true, "ref": "main", "workspace": "live/payments"}
+```
+
+Weirkey creates a Workflow from the WorkflowTemplate `template`, with the parameters `revision`
+(`ref`), `weirkey-run-id` and `weirkey-workspace`. The template sets the service account, which the example also lets Argo's executor record step
+results with, and its
+step clones the repository at `revision`, then runs `terraform init` and `weirkey terraform run`,
+which works as on GitHub Actions. Start from
+[`examples/argo/workflow-template.yaml`](examples/argo/workflow-template.yaml): set the image,
+the repository URL and `WEIRKEY_API_URL`, commit `weirkey-requirements.txt` to that repository
+as for GitLab CI, and create the Secret `weirkey-runner` with the runner token. Weirkey reaches
+the cluster as for Tekton, with the chart's `rbac.argoNamespaces`; it needs only `get` on
+WorkflowTemplates and `create` and `patch` on Workflows. It sets only fields that Argo's
+`templateReferencing: Strict` allows, so turn that on in the controller to stop Workflows
+overriding the template's service account. If the controller has an `instanceID`, set it as
+`instance_id` so Workflows carry its label. Set `WEIRKEY_ARGO_URL` to the Argo Server UI to link
+runs to it.
+
+Anyone who can create Workflows, Pods or other templates in the namespace, or read its Secrets,
+can use the runner token and the service account's cloud identity. Keep the template in a
+namespace where only Weirkey creates Workflows, only admins can edit WorkflowTemplates, and
+nothing else runs, and let only admins push to `ref`. Give the cloud identity (IRSA, Workload
+Identity) to the template's service account only.
+
+### Harness
+
+```json
+{"runner": "harness", "account": "abc123XYZ", "org": "default", "project": "infra", "pipeline": "weirkey", "ref": "main", "workspace": "live/payments"}
+```
+
+`account`, `org`, `project` and `pipeline` are the Harness identifiers. Weirkey executes the CI
+pipeline with runtime inputs: the codebase builds branch `ref`, and the pipeline variables
+`weirkey_run_id` and `weirkey_workspace` carry the run. Its step runs `terraform init`, then
+`weirkey terraform run`, which works as on GitHub Actions. Start from
+[`examples/harness/pipeline.yaml`](examples/harness/pipeline.yaml), and set `WEIRKEY_API_URL`,
+the connector and the build infrastructure in it. Commit `weirkey-requirements.txt` as for GitLab
+CI, and `weirkey-uv-requirements.txt` for the uv the step bootstraps its Python with:
+
+```sh
+echo 'uv==0.13.15' |
+  uv pip compile --universal --generate-hashes - -o weirkey-uv-requirements.txt
+```
+
+Set `WEIRKEY_HARNESS_TOKEN` to an API key token of a service account used only by Weirkey, with
+Pipeline Execute on this pipeline only, and set `WEIRKEY_RUNNER_TOKEN`. For self-managed Harness,
+set `WEIRKEY_HARNESS_URL`.
+
+Anyone who can execute the pipeline can choose its branch and variables, and so can use the
+runner token and cloud credentials. Give Pipeline Execute on it only to Weirkey's service account,
+and Pipeline Edit only to admins. Keep the runner token and cloud credentials in secrets and
+connectors of a project only this pipeline uses, and protect `ref` so only admins can push to it.
+
+### Flux (Tofu Controller) (experimental)
+
+```json
+{"runner": "flux", "namespace": "flux-system", "terraform": "payments", "workspace": "live/payments", "in_cluster": true}
+```
+
+For Terraform run by Flux's [Tofu Controller](https://flux-iac.github.io/tofu-controller/),
+Weirkey approves the controller's plan instead of starting a run. `terraform` names a
+`Terraform` object (`infra.contrib.fluxcd.io/v1alpha2`) in `namespace`, whose `spec.path` must
+be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approvePlan: auto`,
+`disable` or `force`, so the controller plans and holds each plan until it's approved. After approval, Weirkey:
+1. Clears any earlier `spec.approvePlan`, requests a reconcile and waits for the controller to
+   finish planning.
+2. Reads the pending plan's JSON from the `tfplan-<workspace>-<name>.json` Secret and checks
+   every change, as for the other runners. The whole plan must fit the approval: the controller
+   plans everything at the source revision, not just the approved resources.
+3. Only then sets `spec.approvePlan` to that plan's ID, with the object's resource version as a
+   precondition, so a plan made after the check is checked again rather than approved. A plan
+   that doesn't match stays pending and unapproved. `terraform.plan` never approves.
+4. Reports the controller's apply, which it never cancels, and clears `spec.approvePlan` once
+   the apply ends, so no later plan at the same revision can reuse the approval. It also clears
+   it when it stops watching first or a request fails, but an apply the controller already
+   started goes on, so the request then fails with "outcome unknown" and says to check the
+   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand. If
+   the Weirkey server stops while watching, the approval stays until the next request for that
+   system clears it.
+
+The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
+and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).
+Anyone else who can patch the object, or push to its source, can approve or change what is
+planned; give that only to admins. Plans over 1 MB, which the controller splits across Secrets,
+are refused.
+
+**Experimental: weaker guarantee.** The controller makes a new plan just before it applies,
+and a plan ID names the source revision, not the plan's content. If the cloud changes between
+Weirkey's check and that last plan, the controller applies the new plan under the approval.
+Weirkey can't close this gap from outside the controller. Use this runner only where the
+resources aren't changed outside Terraform, or use another runner for "only what was approved".
 
 ## Cloud resources through Kubernetes (ACK)
 
@@ -624,6 +1427,36 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_KUBERNETES_ACCESS_NAMESPACE` | unset (target namespace) |
+| `WEIRKEY_HCP_TERRAFORM_TOKEN`     | unset (HCP Terraform runs refused) |
+| `WEIRKEY_HCP_TERRAFORM_ADDRESS`   | `https://app.terraform.io` |
+| `WEIRKEY_SPACELIFT_ENDPOINT`      | unset (Spacelift runs refused) |
+| `WEIRKEY_SPACELIFT_API_KEY_ID`    | unset                    |
+| `WEIRKEY_SPACELIFT_API_KEY_SECRET`| unset                    |
+| `WEIRKEY_ATLANTIS_URL`            | unset (Atlantis runs refused) |
+| `WEIRKEY_ATLANTIS_TOKEN`          | unset                    |
+| `WEIRKEY_GITHUB_ACTIONS_TOKEN`    | unset (GitHub Actions runs refused) |
+| `WEIRKEY_GITHUB_API_URL`          | `https://api.github.com` |
+| `WEIRKEY_GITLAB_TOKEN`            | unset (GitLab CI runs refused) |
+| `WEIRKEY_GITLAB_URL`              | `https://gitlab.com`     |
+| `WEIRKEY_AZURE_DEVOPS_TOKEN`      | unset (Azure DevOps runs refused) |
+| `WEIRKEY_AZURE_DEVOPS_URL`        | `https://dev.azure.com`  |
+| `WEIRKEY_JENKINS_URL`             | unset (Jenkins runs refused) |
+| `WEIRKEY_JENKINS_USER`            | unset                    |
+| `WEIRKEY_JENKINS_TOKEN`           | unset                    |
+| `WEIRKEY_BITBUCKET_TOKEN`         | unset (Bitbucket Pipelines runs refused) |
+| `WEIRKEY_BITBUCKET_USER`          | unset (access token)     |
+| `WEIRKEY_BITBUCKET_API_URL`       | `https://api.bitbucket.org/2.0` |
+| `WEIRKEY_CIRCLECI_TOKEN`          | unset (CircleCI runs refused) |
+| `WEIRKEY_CIRCLECI_URL`            | `https://circleci.com`   |
+| `WEIRKEY_BUILDKITE_TOKEN`         | unset (Buildkite runs refused) |
+| `WEIRKEY_BUILDKITE_API_URL`       | `https://api.buildkite.com` |
+| `WEIRKEY_TEAMCITY_URL`            | unset (TeamCity runs refused) |
+| `WEIRKEY_TEAMCITY_TOKEN`          | unset (TeamCity runs refused) |
+| `WEIRKEY_TEKTON_DASHBOARD_URL`    | unset (Tekton runs have no URL) |
+| `WEIRKEY_ARGO_URL`                | unset (Argo runs have no URL) |
+| `WEIRKEY_HARNESS_TOKEN`           | unset (Harness runs refused) |
+| `WEIRKEY_HARNESS_URL`             | `https://app.harness.io` |
+| `WEIRKEY_RUNNER_TOKEN`            | unset (pipeline step callbacks off) |
 | `WEIRKEY_GITOPS_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
 | `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
@@ -632,7 +1465,8 @@ The full spec is committed at `server/openapi.json`; CI fails if it drifts from 
 | `WEIRKEY_ARGOCD_TOKEN`            | unset (GitOps changes off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
-Both secrets must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
+`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY` and `WEIRKEY_RUNNER_TOKEN` must be at
+least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
@@ -645,6 +1479,11 @@ Weirkey recorded who set them, and requests submitted before then, count as set 
 admin: an admin's request can't be approved through such a link, and such a request needs a
 non-admin approver. To clear that, an admin the request doesn't involve re-sends the actor's
 current `external_id` (`PATCH /v1/actors/{id}`).
+
+**Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
+threads while it waits for the run, so a replica serves about 40 runs at once; further calls
+wait for a free thread. Add replicas to serve more. A run outlives a restart of the replica
+that started it: the runner keeps it, and Weirkey records `"status": "applying"` with its URL.
 
 ## Development
 
@@ -677,7 +1516,7 @@ Layout:
 Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
 machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
 proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
-`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
+`k8s.py` (Kubernetes executor), `terraform/` (Terraform executor and runners), `api/` (FastAPI routes). The CLI is
 `sdk-python/src/weirkey/cli.py`.
 
 ## Roadmap
@@ -689,7 +1528,7 @@ proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revok
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
 6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
-8. Terraform executor
+8. Terraform executor that hands approved, plan-checked runs to your Terraform runner — *done*
 9. Backstage plugin and thin web UI
 
 ## License

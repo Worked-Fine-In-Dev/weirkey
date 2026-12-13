@@ -22,6 +22,9 @@ classifiers = [
 ]
 dependencies = [
     "alembic>=1.13",
+    "botocore>=1.40",
+    "google-auth[urllib3]>=2.40",
+    "urllib3>=2.5",
     "fastapi>=0.133",
     "httpx>=0.27",
     "kubernetes>=31",

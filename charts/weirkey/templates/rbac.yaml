@@ -46,11 +46,15 @@ when you can. */}}
 {{- if and .Values.rbac.namespaces $clusterWide }}
 {{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
 {{- end }}
-{{- if or (eq $access .Release.Namespace) (has $access (.Values.rbac.namespaces | default list)) }}
-{{- fail "rbac.accessNamespace.name must be a namespace of its own, not the release namespace or one of rbac.namespaces: Weirkey can issue a token for any ServiceAccount in it" }}
+{{- $used := concat (.Values.rbac.namespaces | default list) (.Values.rbac.tektonNamespaces | default list) (.Values.rbac.argoNamespaces | default list) }}
+{{- range (.Values.rbac.fluxTerraforms | default list) }}
+{{- $used = append $used .namespace }}
 {{- end }}
-{{- if not (or .Values.rbac.namespaces $clusterWide) }}
-{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace" }}
+{{- if or (eq $access .Release.Namespace) (has $access $used) }}
+{{- fail "rbac.accessNamespace.name must be a namespace of its own, not the release namespace or one Weirkey acts in: Weirkey can issue a token for any ServiceAccount in it" }}
+{{- end }}
+{{- if not (or .Values.rbac.namespaces $clusterWide .Values.rbac.tektonNamespaces .Values.rbac.argoNamespaces .Values.rbac.fluxTerraforms) }}
+{{- fail "set rbac.namespaces to the namespaces Weirkey may act in (e.g. --set 'rbac.namespaces={apps}'), or rbac.clusterWide=true for every namespace (or only rbac.tektonNamespaces, rbac.argoNamespaces or rbac.fluxTerraforms for Tekton, Argo or Flux alone)" }}
 {{- end }}
 {{- if .Values.rbac.namespaces }}
 {{- range .Values.rbac.namespaces }}
@@ -78,7 +82,7 @@ subjects:
     name: {{ include "weirkey.serviceAccountName" $ }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
-{{- else }}
+{{- else if $clusterWide }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

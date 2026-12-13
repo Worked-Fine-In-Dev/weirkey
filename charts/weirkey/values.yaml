@@ -21,6 +21,34 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
+  # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
+  WEIRKEY_HCP_TERRAFORM_TOKEN: ""
+  # A Spacelift API key that can trigger, replan, confirm and discard runs on the configured stacks.
+  WEIRKEY_SPACELIFT_API_KEY_ID: ""
+  WEIRKEY_SPACELIFT_API_KEY_SECRET: ""
+  # Atlantis's API secret, and the token Weirkey's step in Atlantis or CI uses to report plans.
+  WEIRKEY_ATLANTIS_TOKEN: ""
+  # Dispatches and cancels the Weirkey workflow in the configured GitHub repositories.
+  WEIRKEY_GITHUB_ACTIONS_TOKEN: ""
+  # A GitLab token with the api scope that may run pipelines on the configured refs.
+  WEIRKEY_GITLAB_TOKEN: ""
+  # An Azure DevOps token with Build (Read & execute) that may run the configured pipelines.
+  WEIRKEY_AZURE_DEVOPS_TOKEN: ""
+  # The API token of the Jenkins user in WEIRKEY_JENKINS_USER (set in config), which may build and
+  # cancel the configured jobs.
+  WEIRKEY_JENKINS_TOKEN: ""
+  # A Bitbucket access token with pipeline:write that may run the configured repositories'
+  # pipelines (or an Atlassian API token, with WEIRKEY_BITBUCKET_USER set in config).
+  WEIRKEY_BITBUCKET_TOKEN: ""
+  # A CircleCI personal API token of a user who may trigger the configured projects' pipelines.
+  WEIRKEY_CIRCLECI_TOKEN: ""
+  # A Buildkite API access token with write_builds for the configured pipelines' organization.
+  WEIRKEY_BUILDKITE_TOKEN: ""
+  # An access token of a TeamCity user who may run the configured build configurations.
+  WEIRKEY_TEAMCITY_TOKEN: ""
+  # A Harness API key token of a service account that may execute only the configured pipelines.
+  WEIRKEY_HARNESS_TOKEN: ""
+  WEIRKEY_RUNNER_TOKEN: ""
   # GitOps changes (systems with config.gitops): a Git token that may push only to the GitOps
   # repository, and an Argo CD token of an account that may only get and sync its applications.
   WEIRKEY_GITOPS_TOKEN: ""
@@ -64,6 +92,9 @@ serviceAccount:
   create: true
   # Required when create is false and rbac.create is true.
   name: ""
+  # For the AWS CodeBuild runner, IRSA's eks.amazonaws.com/role-arn: a role that may only start
+  # and stop the configured projects' builds. For Google Cloud Build, Workload Identity's
+  # iam.gke.io/gcp-service-account: a service account that may only run the configured triggers.
   annotations: {}
 
 # Lets the Kubernetes executor issue request-scoped access in this cluster (systems with
@@ -88,6 +119,16 @@ rbac:
     name: ""
     # Set false if you create the namespace yourself.
     create: true
+  # Namespaces of the Tekton runner's Pipelines: Weirkey may read Pipelines and create and
+  # cancel PipelineRuns there (Tekton systems with {"in_cluster": true}).
+  tektonNamespaces: []
+  # Namespaces of the Argo runner's WorkflowTemplates: Weirkey may read WorkflowTemplates and
+  # create and stop Workflows there (Argo systems with {"in_cluster": true}).
+  argoNamespaces: []
+  # Tofu Controller Terraform objects of the Flux runner, as {namespace, name, workspace}
+  # (workspace is the object's spec.workspace, default "default"): Weirkey may get and patch
+  # each object and get its JSON plan Secret, nothing else (Flux systems with {"in_cluster": true}).
+  fluxTerraforms: []
   # Cloud resources Weirkey may create, change and delete through a controller (systems of kind
   # ack, aso or kcc), e.g. [{apiGroups: [s3.services.k8s.aws], resources: [buckets]}]. Never a
   # wildcard.

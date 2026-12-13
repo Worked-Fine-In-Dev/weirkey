@@ -32,6 +32,36 @@ class Settings(BaseSettings):
     oidc_user_claim: str = "sub"
     kubeconfig: str | None = None
     kubernetes_access_namespace: str | None = None
+    hcp_terraform_token: SecretStr | None = None
+    hcp_terraform_address: str = "https://app.terraform.io"
+    spacelift_endpoint: str | None = None
+    spacelift_api_key_id: str | None = None
+    spacelift_api_key_secret: SecretStr | None = None
+    atlantis_url: str | None = None
+    atlantis_token: SecretStr | None = None
+    github_actions_token: SecretStr | None = None
+    github_api_url: str = "https://api.github.com"
+    gitlab_token: SecretStr | None = None
+    gitlab_url: str = "https://gitlab.com"
+    azure_devops_token: SecretStr | None = None
+    azure_devops_url: str = "https://dev.azure.com"
+    jenkins_url: str | None = None
+    jenkins_user: str | None = None
+    jenkins_token: SecretStr | None = None
+    bitbucket_token: SecretStr | None = None
+    bitbucket_user: str | None = None
+    bitbucket_api_url: str = "https://api.bitbucket.org/2.0"
+    circleci_token: SecretStr | None = None
+    circleci_url: str = "https://circleci.com"
+    buildkite_token: SecretStr | None = None
+    buildkite_api_url: str = "https://api.buildkite.com"
+    harness_token: SecretStr | None = None
+    harness_url: str = "https://app.harness.io"
+    teamcity_url: str | None = None
+    teamcity_token: SecretStr | None = None
+    tekton_dashboard_url: str | None = None
+    argo_url: str | None = None
+    runner_token: SecretStr | None = None
     gitops_token: SecretStr | None = None
     gitops_username: str = "x-access-token"
     gitops_author_name: str = "Weirkey"
@@ -40,7 +70,7 @@ class Settings(BaseSettings):
     argocd_token: SecretStr | None = None
     sweep_interval_seconds: float = 30.0
 
-    @field_validator("bootstrap_admin_token", "evidence_key")
+    @field_validator("bootstrap_admin_token", "evidence_key", "runner_token")
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < MIN_SECRET_LENGTH:
