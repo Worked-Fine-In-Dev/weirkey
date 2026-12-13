@@ -84,7 +84,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)" \
             --notes "Still publishing. This page gets its release notes when every package is out."
-          echo "id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id)" >> "$GITHUB_OUTPUT"
+          id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id)
+          [[ -n $id ]] || { echo "::error::could not read back the $GITHUB_REF_NAME release id"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
     needs: [check, release-page]
