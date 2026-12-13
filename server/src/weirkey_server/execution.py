@@ -8,7 +8,8 @@ each operation records its intent, commits, calls the executor, then records the
 """
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -36,6 +37,9 @@ class Grant:
     system_config: dict[str, Any]
     scope: dict[str, Any]
     expires_at: datetime
+    # Executors making several changes check this between them; True once the request was
+    # cancelled, so changes not started yet are skipped.
+    cancelled: Callable[[], bool] = field(default=lambda: False, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,16 @@ def _grant(req: AccessRequest) -> Grant:
         scope=dict(req.scope),
         expires_at=req.expires_at,
     )
+
+
+def _cancelled(session: Session, request_id: str) -> Callable[[], bool]:
+    def check() -> bool:
+        stmt = select(AccessRequest.status).where(AccessRequest.id == request_id)
+        status = session.scalar(stmt)
+        session.rollback()  # never hold a transaction while the executor works
+        return status is not S.EXECUTING
+
+    return check
 
 
 def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executor:
@@ -165,7 +179,7 @@ def run(
     session.commit()
 
     try:
-        result = executor.run(grant, plan)
+        result = executor.run(replace(grant, cancelled=_cancelled(session, request_id)), plan)
     except ExecutorError as exc:
         req = _locked(session, request_id) or req
         if req.status is S.EXECUTING:
