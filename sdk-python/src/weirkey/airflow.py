@@ -226,7 +226,9 @@ class WeirkeyRequestOperator(BaseOperator):
         request_id = event["request_id"]
         with self._hook().get_conn() as client:
             req = client.get(request_id)
-            if req["status"] in WAITING:
+            # An approval that lands after the deadline doesn't count.
+            late = event.get("status") == "timeout" and req["status"] == "approved"
+            if req["status"] in WAITING or late:
                 _cancel(client, request_id, self.log)
                 why = event.get("error") or f"no decision within {self.decision_timeout:g}s"
                 raise AirflowFailException(f"Weirkey request {request_id} cancelled: {why}")
@@ -253,6 +255,9 @@ class WeirkeyRequestOperator(BaseOperator):
             req = client.execute(req["id"])
         want = "completed" if self.execute_change else "approved"
         if req["status"] != want:
+            if req["status"] == "submitted":
+                # A rerun submits a new request; don't leave this one open.
+                _cancel(client, req["id"], self.log)
             hint = " (no scope could be proposed; give system, action and scope_resources)"
             raise AirflowFailException(
                 f"Weirkey request {req['id']} is {req['status']}, not {want}"
