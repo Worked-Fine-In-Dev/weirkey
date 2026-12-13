@@ -1076,6 +1076,7 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             "can't set member:",
         ),
         ({"x": {"sa": "999-compute@developer.gserviceaccount.com"}}, "can't set x.sa:"),
+        ({"x": {"sa": "bq-999@bigquery-encryption.iam.gserviceaccount.com"}}, "can't set x.sa:"),
         ({"x": {"sa": "acme-prod@appspot.gserviceaccount.com"}}, "can't set x.sa:"),
         ({"x": {"sa": "x@unknown.gserviceaccount.com"}}, "can't set x.sa:"),
         (
@@ -1141,6 +1142,8 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
                 "x": {
                     "account": "123456789-compute@developer.gserviceaccount.com",
                     "pool": "serviceAccount:acme-weirkey.svc.id.goog[ns/ksa]",
+                    "gcs": "service-123456789@gs-project-accounts.iam.gserviceaccount.com",
+                    "bq": "bq-123456789@bigquery-encryption.iam.gserviceaccount.com",
                 },
             },
             {"project_number": "123456789"},

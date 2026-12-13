@@ -650,12 +650,14 @@ KCC_IMAGE = re.compile(r"(?:^|/)projects/([^/\s]+)/global/images/(?:family/)?[^/
 # number for Google's (`service-<n>@gcp-sa-pubsub...`, `<n>-compute@developer...`), and workload
 # identity pools as `<id>.svc.id.goog`. `example.com:proj` is written `proj.example.com`.
 KCC_ACCOUNT = re.compile(r"([a-z0-9][a-z0-9._-]*)@([a-z0-9.-]*)\.gserviceaccount\.com", re.I)
-KCC_ACCOUNT_NUMBER = re.compile(r"(?:service-|p)?(\d+)(?:-|$)")
+KCC_ACCOUNT_NUMBER = re.compile(r"(?:service-|bq-|p)?(\d+)(?:-|$)")
 KCC_WORKLOAD_POOL = re.compile(r"([a-z0-9.-]+)\.svc\.id\.goog", re.I)
 # Google-owned service agent domains that name the project only by number.
 KCC_AGENT_DOMAINS = frozenset(
     {
         "compute-system.iam",
+        "gs-project-accounts.iam",
+        "bigquery-encryption.iam",
         "container-engine-robot.iam",
         "containerregistry.iam",
         "serverless-robot-prod.iam",
