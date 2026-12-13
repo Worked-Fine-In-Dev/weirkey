@@ -24,11 +24,20 @@ in these namespaces. Per-request ServiceAccounts live in the access namespace in
   resources: [pods/log]
   verbs: [get]
 ` }}
-{{- /* Patching a pod template can change its image and ServiceAccount, so name the deployments
-when you can. */}}
+{{- $clusterWide := eq (toString .Values.rbac.clusterWide) "true" }}
+{{- /* Patching a pod template can change its image and ServiceAccount, so restarts need the
+deployments named, unless the operator explicitly allows every deployment (never cluster-wide). */}}
+{{- $allowAllRestarts := eq (toString .Values.rbac.allowAllDeploymentRestarts) "true" }}
+{{- if and $allowAllRestarts .Values.rbac.restartableDeployments }}
+{{- fail "set rbac.restartableDeployments or rbac.allowAllDeploymentRestarts=true, not both" }}
+{{- end }}
+{{- if and $allowAllRestarts $clusterWide }}
+{{- fail "rbac.allowAllDeploymentRestarts=true can't be combined with rbac.clusterWide=true: it would let Weirkey rewrite every deployment in the cluster, including kube-system; name them in rbac.restartableDeployments" }}
+{{- end }}
+{{- if .Values.rbac.restartableDeployments }}
+{{- $rules = print $rules "- apiGroups: [apps]\n  resources: [deployments]\n  verbs: [patch]\n" (printf "  resourceNames: %s\n" (toJson .Values.rbac.restartableDeployments)) }}
+{{- else if $allowAllRestarts }}
 {{- $rules = print $rules "- apiGroups: [apps]\n  resources: [deployments]\n  verbs: [patch]\n" }}
-{{- with .Values.rbac.restartableDeployments }}
-{{- $rules = print $rules (printf "  resourceNames: %s\n" (toJson .)) }}
 {{- end }}
 {{- range .Values.rbac.cloudResources }}
 {{- if or (has "*" .apiGroups) (has "*" .resources) (not .apiGroups) (not .resources) }}
@@ -42,7 +51,6 @@ when you can. */}}
 {{- end }}
 {{- $rules = printf "%s- apiGroups: %s\n  resources: %s\n  verbs: [get]\n" $rules (toJson .apiGroups) (toJson .resources) }}
 {{- end }}
-{{- $clusterWide := eq (toString .Values.rbac.clusterWide) "true" }}
 {{- if and .Values.rbac.namespaces $clusterWide }}
 {{- fail "set rbac.namespaces or rbac.clusterWide=true, not both" }}
 {{- end }}

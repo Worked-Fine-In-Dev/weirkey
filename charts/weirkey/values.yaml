@@ -105,10 +105,14 @@ rbac:
   namespaces: []
   # Grant Weirkey's permissions in every namespace, including kube-system (ClusterRole).
   clusterWide: false
-  # Names of the deployments Weirkey may restart, in each of those namespaces. Empty allows
-  # every deployment: Weirkey can then change any deployment's pod template, so whoever controls
-  # the Weirkey pod can run any image as any ServiceAccount there. Scaling isn't affected.
+  # Names of the deployments Weirkey may restart, in each of those namespaces. Restarting needs
+  # patch on the deployment, and RBAC can't limit a patch to the restart annotation, so Weirkey
+  # can change these deployments' pod templates. Empty (with allowAllDeploymentRestarts false)
+  # grants no deployment patch, so restarts fail with 403. Scaling isn't affected.
   restartableDeployments: []
+  # Let Weirkey restart every deployment in rbac.namespaces. Whoever controls the Weirkey pod can
+  # then run any image as any ServiceAccount there. Not allowed with clusterWide.
+  allowAllDeploymentRestarts: false
   # Where Weirkey creates the per-request ServiceAccounts that log access gets, bound into the
   # target namespaces by RoleBindings. It is the only namespace where Weirkey may create
   # ServiceAccounts and tokens; keep everything else out of it, since Weirkey can issue a token
