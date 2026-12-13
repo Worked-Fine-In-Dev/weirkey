@@ -10,7 +10,7 @@ inputs:
     description: Weirkey API URL.
     required: true
   runner-token:
-    description: Weirkey's runner token. Keep it in an environment that only the approved branch can use.
+    description: Weirkey's runner token. Keep it in an environment that only the approved branch can use, and run the job on a runner without root or passwordless sudo (not GitHub-hosted).
     required: true
   run:
     description: The `weirkey_run` input Weirkey dispatched the workflow with.

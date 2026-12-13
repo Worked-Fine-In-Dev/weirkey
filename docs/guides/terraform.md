@@ -132,6 +132,19 @@ On Atlantis, the token is in the server's environment, which every project's Ter
 read: keep it out of any environment untrusted code shares, such as Atlantis's own `init` step
 with `--checkout-strategy=merge`, and give Atlantis its own runner token, as above.
 
+**Runners without root.** Run Weirkey's Terraform jobs only on runners where the job's user is
+not root and can't become root: no passwordless `sudo`, no `docker` group, no privileged
+container. Being undumpable only stops processes of the same user, and root can read any
+process's memory, so Terraform code that can get root reads the runner token from the Weirkey
+step. GitHub-hosted runners give the job passwordless `sudo`, so there root can read the runner
+token: don't use them for production. Use self-hosted or other customer-owned runners set up
+without root, and check other CI systems' hosted runners the same way, since many run jobs as
+root. Make the runners ephemeral, too: one job per runner, which starts clean (GitHub's
+`--ephemeral` or just-in-time runners). Otherwise a provider from an earlier job can leave a
+process or change a file on the runner, under the same user, that the next job's Weirkey step
+then runs with the runner token. The run key only limits a leaked token to its own run; it
+doesn't keep the token secret.
+
 ## GitHub Actions
 
 ```json
@@ -152,7 +165,9 @@ and applies it only if Weirkey accepts it. Start from
 branches are limited to `ref`: the step reports its branch, but only the environment stops a
 workflow on another branch from using the token. A pipeline that hasn't reported a plan
 within the window, or hasn't started its apply, is cancelled. One request runs per directory
-at a time.
+at a time. The example runs on an ephemeral self-hosted runner labelled `weirkey`, not on `ubuntu-latest`:
+GitHub-hosted runners give the job passwordless `sudo`, so they can't keep the runner token from
+Terraform (see **Runners without root** above).
 
 ## GitLab CI
 
