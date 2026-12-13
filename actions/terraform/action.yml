@@ -1,0 +1,51 @@
+name: Weirkey Terraform step
+description: Plan only what Weirkey approved, have Weirkey check the plan, and apply it only if Weirkey allows.
+author: Worked Fine In Dev LLC
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  api-url:
+    description: Weirkey API URL.
+    required: true
+  runner-token:
+    description: Weirkey's runner token. Keep it in an environment that only the approved branch can use.
+    required: true
+  run:
+    description: The `weirkey_run` input Weirkey dispatched the workflow with.
+    required: true
+  working-directory:
+    description: Directory of the Terraform configuration, after `terraform init`.
+    required: false
+    default: "."
+  terraform:
+    description: The binary to run, `terraform` or `tofu`.
+    required: false
+    default: terraform
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: false
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        WEIRKEY_API_URL: ${{ inputs.api-url }}
+        WEIRKEY_RUNNER_TOKEN: ${{ inputs.runner-token }}
+        WEIRKEY_RUN_ID: ${{ inputs.run }}
+        WEIRKEY_WORKSPACE: ${{ inputs.working-directory }}
+        WEIRKEY_TERRAFORM: ${{ inputs.terraform }}
+        WEIRKEY_PIPELINE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # This step holds the runner token, so nothing is resolved or built here: the SDK's
+      # dependencies come from the repository's uv.lock (exact versions and hashes, wheels only)
+      # and the SDK itself runs from this checkout of the action.
+      run: |
+        root="$GITHUB_ACTION_PATH/../.."
+        export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/weirkey-venv"
+        uv sync --quiet --frozen --no-dev --no-build --reinstall --package weirkey \
+          --no-install-project --python '>=3.12' --project "$root"
+        PYTHONPATH="$root/sdk-python/src" uv run --no-sync --frozen --package weirkey --project "$root" \
+          python -P -m weirkey terraform run

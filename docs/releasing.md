@@ -9,12 +9,16 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | Container image (amd64, arm64) | `ghcr.io/worked-fine-in-dev/weirkey-server:X.Y.Z` and `:latest` |
 | Container image mirror (optional) | Docker Hub `$DOCKERHUB_IMAGE:X.Y.Z` and `:latest` |
 | Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
+| TypeScript SDK | npm `weirkey` |
+| Backstage plugin | npm `backstage-plugin-weirkey` |
 | MCP server listing | MCP Registry `io.github.Worked-Fine-In-Dev/weirkey` |
 | Release notes | GitHub Releases |
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
 `sdk-python/pyproject.toml`, `server/pyproject.toml`, `version`/`appVersion` and the
-`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, and both versions in `server.json`, and a reviewer approves the run in the `release` environment.
+`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`, and
+`sdk-typescript/package.json` and `backstage-plugin/package.json`, and a reviewer approves the run
+in the `release` environment.
 
 ## One-time setup
 
@@ -36,7 +40,13 @@ Nothing is published unless the tagged commit is on `main`, the tag matches the 
 6. **Artifact Hub.** Sign in at artifacthub.io, *Control Panel → Add repository*, kind *Helm
    charts*, URL `oci://ghcr.io/worked-fine-in-dev/charts/weirkey`. Optionally add a *Container
    images* repository for `oci://ghcr.io/worked-fine-in-dev/weirkey-server`.
-7. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
+7. **npm trusted publishing** (no tokens). npm only accepts a trusted publisher on a package
+   that already exists, so publish a first version of `weirkey` and `backstage-plugin-weirkey` by
+   hand. Then on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
+   organization `Worked-Fine-In-Dev`, repository `weirkey`, workflow `release.yml`, environment
+   `release`. Under *Publishing access* choose *Require two-factor authentication and disallow
+   tokens*. Trusted publishing also adds npm provenance to each version.
+8. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
    grants the `io.github.Worked-Fine-In-Dev/*` namespace. The registry only accepts the listing if
    the `weirkey` PyPI description contains `<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->`
    (kept at the end of `sdk-python/README.md`).
@@ -63,8 +73,9 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 ## Cutting a release
 
 ```bash
-# bump the versions above (and regenerate server/openapi.json), merge to main, then:
-git tag v0.1.0 && git push origin v0.1.0
+# bump the versions above (npm version X.Y.Z --no-git-tag-version in each npm package, uv lock,
+# and regenerate server/openapi.json), merge to main, then:
+git tag vX.Y.Z && git push origin vX.Y.Z
 # then approve the run under Actions → release → Review deployments
 ```
 

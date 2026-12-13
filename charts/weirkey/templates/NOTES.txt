@@ -9,8 +9,12 @@ Reach the API:
 Let it grant access in this cluster:
   weirkey systems add my-cluster --kind kubernetes --environment staging \
     --config '{"in_cluster": true, "namespace": "<namespace>"{{ if .Values.rbac.namespaces }}, "namespaces": {{ toJson .Values.rbac.namespaces }}{{ end }}}'
+  Log access gets a ServiceAccount in {{ include "weirkey.accessNamespace" . }}; keep everything else out of that namespace.
 {{- if not .Values.rbac.create }}
   (rbac.create is false: give the {{ include "weirkey.serviceAccountName" . }} ServiceAccount the executor's permissions yourself.)
+{{- else if not .Values.rbac.restartableDeployments }}
+  Weirkey may patch every deployment it can reach, so whoever takes over its pod can run any image
+  as any ServiceAccount there. Set rbac.restartableDeployments to the ones it may restart.
 {{- end }}
 {{- if and (not .Values.existingSecret) (not .Values.secrets.WEIRKEY_DATABASE_URL) }}
 

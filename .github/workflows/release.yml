@@ -26,11 +26,14 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           for found in \
+            "$(jq -r .version sdk-typescript/package.json)" \
+            "$(jq -r .version backstage-plugin/package.json)" \
             "$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version' server/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version:' charts/weirkey/Chart.yaml | awk '{print $2}')" \
             "$(grep -m1 '^appVersion:' charts/weirkey/Chart.yaml | cut -d'"' -f2)" \
             "$(grep -m1 'image: ghcr.io/worked-fine-in-dev/weirkey-server:' charts/weirkey/Chart.yaml | cut -d: -f3)" \
+            "$(grep -m1 'default: weirkey==' examples/argo-workflows/weirkey-request-access.yaml | cut -d= -f3)" \
             "$(jq -r .version server.json)" \
             "$(jq -r '.packages[0].version' server.json)"; do
             [[ $found == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME but found version $found"; exit 1; }
@@ -55,8 +58,36 @@ jobs:
           name: python-dist
           path: dist/
 
+  # Packs the npm packages here, outside the `release` environment, so their dependencies and
+  # build scripts never run next to a token that can publish.
+  npm-pack:
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        package: [sdk-typescript, backstage-plugin]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - run: npm ci
+      - run: |
+          mkdir -p "$RUNNER_TEMP/npm"
+          npm pack --pack-destination "$RUNNER_TEMP/npm"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-${{ matrix.package }}
+          path: ${{ runner.temp }}/npm/*.tgz
+
   # Every publishing job runs in the `release` environment, so nothing is published until a
-  # required reviewer approves the run. Both jobs wait at the same time and are approved together.
+  # required reviewer approves the run. These jobs wait at the same time and are approved together.
   # Only this job can mint the PyPI identity, so it runs no build code and checks out nothing.
   pypi:
     needs: build
@@ -72,6 +103,43 @@ jobs:
           name: python-dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Publishes the packed tarballs with npm trusted publishing (GitHub OIDC). It installs nothing
+  # and runs no package scripts. Each package needs a trusted publisher on npm before the first run.
+  npm:
+    needs: npm-pack
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+      url: https://www.npmjs.com/package/weirkey
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: npm-*
+          merge-multiple: true
+          path: npm/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Trusted publishing needs npm 11.5.1 or later
+        run: |
+          found=$(npm --version)
+          printf '%s\n' 11.5.1 "$found" | sort -V -C \
+            || { echo "::error::npm $found is older than 11.5.1"; exit 1; }
+      - name: Publish, skipping versions already on npm so a re-run finishes the rest
+        run: |
+          for tarball in npm/*.tgz; do
+            spec=$(tar -xOzf "$tarball" package/package.json | jq -r '.name + "@" + .version')
+            if [[ -n $(npm view "$spec" version 2>/dev/null) ]]; then
+              echo "$spec is already on npm"
+              continue
+            fi
+            npm publish "$tarball" --access public --provenance --ignore-scripts
+          done
 
   image-and-chart:
     needs: [check, build]
@@ -219,7 +287,7 @@ jobs:
           exit 1
 
   github-release:
-    needs: [pypi, image-and-chart]
+    needs: [pypi, npm, image-and-chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -2,7 +2,7 @@
 
 from weirkey import Client
 
-wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN from the environment
+wk = Client()  # WEIRKEY_API_URL and WEIRKEY_TOKEN (or WEIRKEY_TOKEN_SECRET) from the environment
 req = wk.request("restart the payments pods in staging", wait=True)
 if req["status"] == "approved":
     kubeconfig = wk.credentials(req["id"])["kubeconfig"]
@@ -13,6 +13,7 @@ import os
 import time
 from collections.abc import Callable, Generator
 from typing import Any, Literal, Self
+from urllib.parse import quote
 
 import httpx
 
@@ -23,6 +24,11 @@ DEFAULT_URL = "http://localhost:8000"
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
+
+
+def _seg(value: str) -> str:
+    """One URL path segment, so an id like "x/execute" can't reach another endpoint."""
+    return quote(value, safe="")
 
 
 class Unset:
@@ -88,8 +94,15 @@ class Client:
         if http is None:
             url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
             token = token or os.environ.get("WEIRKEY_TOKEN")
+            if not token and (ref := os.environ.get("WEIRKEY_TOKEN_SECRET")):
+                from weirkey.secrets import read_secret
+
+                token = read_secret(ref).strip()
             if not token:
-                raise WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token")
+                raise WeirkeyError(
+                    "set WEIRKEY_TOKEN to your Weirkey API token, "
+                    "or WEIRKEY_TOKEN_SECRET to the cloud secret that holds it"
+                )
             http = httpx.Client(base_url=url, auth=_Bearer(token), timeout=timeout)
         self._http = http
 
@@ -177,7 +190,7 @@ class Client:
         return req
 
     def get(self, request_id: str) -> Request:
-        result: Request = self._call("GET", f"/v1/requests/{request_id}")
+        result: Request = self._call("GET", f"/v1/requests/{_seg(request_id)}")
         return result
 
     def list_requests(
@@ -194,14 +207,16 @@ class Client:
     def set_scope(self, request_id: str, system: str, scope: dict[str, Any]) -> Request:
         """Scope a request Weirkey could not scope by itself; policy then decides."""
         body = {"system_id": system, "scope": scope}
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/scope", json=body)
+        result: Request = self._call("POST", f"/v1/requests/{_seg(request_id)}/scope", json=body)
         return result
 
     def decide(
         self, request_id: str, verdict: Literal["approve", "deny"], comment: str | None = None
     ) -> Request:
         body = {"verdict": verdict, "comment": comment}
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/approvals", json=body)
+        result: Request = self._call(
+            "POST", f"/v1/requests/{_seg(request_id)}/approvals", json=body
+        )
         return result
 
     def approve(self, request_id: str, comment: str | None = None) -> Request:
@@ -212,7 +227,7 @@ class Client:
 
     def cancel(self, request_id: str) -> Request:
         """Cancel your request; live access is revoked."""
-        result: Request = self._call("POST", f"/v1/requests/{request_id}/cancel")
+        result: Request = self._call("POST", f"/v1/requests/{_seg(request_id)}/cancel")
         return result
 
     def execute(self, request_id: str) -> Request:
@@ -220,13 +235,13 @@ class Client:
         # The reply comes once the change is made, which can take minutes (a cloud resource).
         t = self._http.timeout
         wait = httpx.Timeout(connect=t.connect, read=None, write=t.write, pool=t.pool)
-        path = f"/v1/requests/{request_id}/execute"
+        path = f"/v1/requests/{_seg(request_id)}/execute"
         result: Request = self._call("POST", path, extensions={"timeout": wait.as_dict()})
         return result
 
     def credentials(self, request_id: str) -> dict[str, Any]:
         """Collect the short-lived credential for an approved request. Works only once."""
-        result: dict[str, Any] = self._call("POST", f"/v1/requests/{request_id}/credentials")
+        result: dict[str, Any] = self._call("POST", f"/v1/requests/{_seg(request_id)}/credentials")
         return result
 
     # Evidence
@@ -297,12 +312,12 @@ class Client:
             body["is_approver"] = approver
         if disabled is not None:
             body["disabled"] = disabled
-        result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{actor_id}", json=body)
+        result: dict[str, Any] = self._call("PATCH", f"/v1/actors/{_seg(actor_id)}", json=body)
         return result
 
     def revoke_tokens(self, actor_id: str) -> int:
         """Revoke every API token an actor holds (admin). Returns how many were revoked."""
-        result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{actor_id}/tokens")
+        result: dict[str, Any] = self._call("DELETE", f"/v1/actors/{_seg(actor_id)}/tokens")
         return int(result["revoked"])
 
     def rotate_token(self) -> str:

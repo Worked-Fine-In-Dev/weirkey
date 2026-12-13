@@ -1,0 +1,44 @@
+# .github/workflows/weirkey.yml: the workflow Weirkey dispatches for an approved Terraform request.
+name: weirkey
+on:
+  workflow_dispatch:
+    inputs:
+      weirkey_run:
+        description: Weirkey run ID
+        required: true
+        type: string
+      workspace:
+        description: Directory of the approved Terraform configuration
+        required: true
+        type: string
+
+# One Weirkey run per directory at a time, and never cancel one mid-apply.
+concurrency:
+  group: weirkey-${{ inputs.workspace }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    # Holds WEIRKEY_RUNNER_TOKEN and the cloud credentials. Limit its deployment branches to
+    # the branch in the system's config.ref, so a workflow on another branch can't use them.
+    environment: weirkey
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+      - run: terraform init -input=false
+        working-directory: ${{ inputs.workspace }}
+      # This step gets WEIRKEY_RUNNER_TOKEN: pin it to a release's commit SHA, never a branch.
+      - uses: Worked-Fine-In-Dev/weirkey/actions/terraform@RELEASE_COMMIT_SHA
+        with:
+          api-url: ${{ vars.WEIRKEY_API_URL }}
+          runner-token: ${{ secrets.WEIRKEY_RUNNER_TOKEN }}
+          run: ${{ inputs.weirkey_run }}
+          working-directory: ${{ inputs.workspace }}
