@@ -43,10 +43,10 @@ function signedInAs(sub: string): WeirkeyClient {
   });
 }
 
-async function admin(method: string, path: string, body?: unknown): Promise<any> {
+async function admin(method: string, path: string, body?: unknown, token = adminToken): Promise<any> {
   const resp = await fetch(`${url}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   assert.ok(resp.ok, `${method} ${path}: ${resp.status} ${await resp.clone().text()}`);
@@ -66,12 +66,14 @@ test("Backstage users ask and approve as themselves", { skip: !url }, async () =
     external_id: `backstage:${devRef}`,
     is_approver: true,
   });
-  await admin("POST", "/v1/actors", {
-    kind: "human",
-    name: `lee-${run}`,
-    external_id: `backstage:${leeRef}`,
-    is_approver: true,
-  });
+  // Whoever links a sign-in could use it, so a second admin links the approver's.
+  const ops = await admin("POST", "/v1/actors", { kind: "human", name: `ops-${run}`, is_admin: true });
+  await admin(
+    "POST",
+    "/v1/actors",
+    { kind: "human", name: `lee-${run}`, external_id: `backstage:${leeRef}`, is_approver: true },
+    ops.token,
+  );
   const system = await admin("POST", "/v1/systems", {
     name: `prod-${run}`,
     kind: "kubernetes",
