@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 from kubernetes import client, config
 
+from weirkey_server import k8s
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.k8s import (
@@ -138,6 +140,95 @@ def test_plan_is_deterministic_and_secret_free() -> None:
     assert "nope" not in json.dumps(plan)
 
 
+def test_service_account_namespace() -> None:
+    executor = KubernetesExecutor(
+        api_client=lambda _: pytest.fail("plan must not call Kubernetes"),
+        access_namespace="weirkey-access",
+    )
+
+    def sa_ns(system_config: dict[str, Any]) -> str:
+        g = grant("kubernetes.pods.logs", resources=["pod/p1"], system_config=system_config)
+        result: str = executor.plan(g)["service_account_namespace"]
+        return result
+
+    assert sa_ns({"namespace": "apps"}) == "apps"  # kubeconfig systems keep the old place
+    assert sa_ns({"namespace": "apps", "in_cluster": True}) == "weirkey-access"
+    assert sa_ns({"in_cluster": True, "access_namespace": "wk-sa"}) == "wk-sa"
+    assert sa_ns({"namespace": "apps", "access_namespace": "wk-sa"}) == "wk-sa"
+    with pytest.raises(InvalidInputError, match="invalid access namespace"):
+        sa_ns({"access_namespace": "../kube-system"})
+    assert (
+        KubernetesExecutor(api_client=lambda _: pytest.fail("no call")).plan(
+            grant("kubernetes.pods.logs", resources=["pod/p1"], system_config={"in_cluster": True})
+        )["service_account_namespace"]
+        == "default"
+    )
+
+
+class _Recorder:
+    def __init__(self, calls: list[tuple[str, str, Any]]) -> None:
+        self._calls = calls
+
+    def __getattr__(self, method: str) -> Any:
+        def call(*args: Any, **_: Any) -> Any:
+            if method == "create_namespaced_service_account_token":
+                self._calls.append((method, args[1], args[0]))
+                status = client.V1TokenRequestStatus(
+                    token="tok", expiration_timestamp=utcnow() + timedelta(hours=1)
+                )
+                return client.AuthenticationV1TokenRequest(spec={}, status=status)
+            if method.startswith("delete_"):
+                self._calls.append((method, args[1], args[0]))
+            else:
+                self._calls.append((method, args[0], args[1]))
+            return None
+
+        return call
+
+
+def test_service_account_and_token_live_in_the_access_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str, Any]] = []
+    monkeypatch.setattr(k8s.client, "CoreV1Api", lambda _: _Recorder(calls))
+    monkeypatch.setattr(k8s.client, "RbacAuthorizationV1Api", lambda _: _Recorder(calls))
+    executor = KubernetesExecutor(
+        api_client=lambda _: client.ApiClient(client.Configuration(host="https://k8s")),
+        access_namespace="weirkey-access",
+    )
+    g = grant(
+        "kubernetes.pods.logs",
+        resources=["pod/p1"],
+        system_config={"in_cluster": True, "namespace": "apps"},
+    )
+    plan = executor.plan(g)
+    cred = executor.issue(g, plan)
+    where = {method: ns for method, ns, _ in calls}
+    assert where == {
+        "create_namespaced_service_account": "weirkey-access",
+        "create_namespaced_role": "apps",
+        "create_namespaced_role_binding": "apps",
+        "create_namespaced_service_account_token": "weirkey-access",
+    }
+    binding = next(body for method, _, body in calls if method == "create_namespaced_role_binding")
+    assert [(s.name, s.namespace) for s in binding.subjects] == [
+        (plan["service_account"], "weirkey-access")
+    ]
+    assert json.loads(cred.secret)["contexts"][0]["context"]["namespace"] == "apps"
+
+    calls.clear()
+    executor.revoke(plan)
+    assert [(m, ns) for m, ns, _ in calls] == [
+        ("delete_namespaced_role_binding", "apps"),
+        ("delete_namespaced_role", "apps"),
+        ("delete_namespaced_service_account", "weirkey-access"),
+    ]
+    # Plans recorded before access namespaces existed kept the ServiceAccount in the target.
+    calls.clear()
+    executor.revoke({k: v for k, v in plan.items() if k != "service_account_namespace"})
+    assert calls[-1][:2] == ("delete_namespaced_service_account", "apps")
+
+
 def test_label_selector_keeps_match_expressions() -> None:
     req = client.V1LabelSelectorRequirement
     selector = client.V1LabelSelector(
@@ -169,6 +260,34 @@ def test_kubeconfig_embeds_ca_and_token(tmp_path: Path) -> None:
     assert doc["contexts"][0]["context"]["namespace"] == "shop"
 
 
+def test_cancel_skips_deployments_not_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    scaled: list[str] = []
+
+    class Apps:
+        def __init__(self, _: Any) -> None:
+            pass
+
+        def read_namespaced_deployment_scale(self, name: str, ns: str, **_: Any) -> Any:
+            return client.V1Scale(spec=client.V1ScaleSpec(replicas=1))
+
+        def patch_namespaced_deployment_scale(self, name: str, *_: Any, **__: Any) -> None:
+            scaled.append(name)
+
+    monkeypatch.setattr(client, "AppsV1Api", Apps)
+    executor = KubernetesExecutor(api_client=lambda _: client.ApiClient())
+    deps = ["deployment/a", "deployment/b", "deployment/c"]
+    g = grant("kubernetes.scale", resources=deps, params={"replicas": 2, "namespace": "apps"})
+    checks = iter([False, True])
+    g = dataclasses.replace(g, cancelled=lambda: next(checks))
+    assert executor.run(g, executor.plan(g)) == {
+        "namespace": "apps",
+        "deployments": {"a": {"replicas_before": 1, "replicas": 2}},
+        "cancelled": True,
+        "not_started": ["b", "c"],
+    }
+    assert scaled == ["a"]
+
+
 def test_unreachable_cluster_is_an_executor_error() -> None:
     def broken(_: dict[str, Any]) -> client.ApiClient:
         raise RuntimeError("no kubeconfig")
@@ -193,7 +312,8 @@ def cluster() -> Iterator[tuple[KubernetesExecutor, str]]:
     api = config.new_client_from_config(config_file=KUBECONFIG)
     core, apps = client.CoreV1Api(api), client.AppsV1Api(api)
     ns = f"wk-test-{uuid.uuid4().hex[:8]}"
-    core.create_namespace(client.V1Namespace(metadata=client.V1ObjectMeta(name=ns)))
+    for name in (ns, f"{ns}-access"):
+        core.create_namespace(client.V1Namespace(metadata=client.V1ObjectMeta(name=name)))
     for name in ("payments", "billing"):
         labels = {"app": name}
         container = client.V1Container(name="app", image="registry.k8s.io/pause:3.10")
@@ -212,6 +332,7 @@ def cluster() -> Iterator[tuple[KubernetesExecutor, str]]:
         yield KubernetesExecutor(KUBECONFIG), ns
     finally:
         core.delete_namespace(ns)
+        core.delete_namespace(f"{ns}-access")
 
 
 def kubectl(cfg: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -283,14 +404,22 @@ def test_scale_sets_the_approved_count(cluster) -> None:  # type: ignore[no-unty
 @live
 def test_token_stops_working_after_revoke(cluster, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     executor, ns = cluster
-    g = grant("kubernetes.pods.logs", resources=["pod/p1"], params={"namespace": ns})
+    access = f"{ns}-access"
+    g = grant(
+        "kubernetes.pods.logs",
+        resources=["pod/p1"],
+        system_config={"namespace": ns, "access_namespace": access},
+    )
     plan, cfg = issue(executor, g, tmp_path)
+    core = client.CoreV1Api(config.new_client_from_config(config_file=KUBECONFIG))
+    core.read_namespaced_service_account(plan["service_account"], access)
     assert "NotFound" in kubectl(cfg, "get", "pod", "p1").stderr  # allowed, just absent
     for denied in (
         ("get", "pod", "p2"),
         ("get", "secrets"),
         ("rollout", "restart", "deployment/payments"),
         ("get", "pods", "-n", "default"),
+        ("get", "pods", "-n", access),
     ):
         r = kubectl(cfg, *denied)
         assert r.returncode != 0 and "forbidden" in r.stderr, (denied, r.stderr)

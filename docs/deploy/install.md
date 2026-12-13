@@ -55,6 +55,13 @@ reinstall must reuse the same key, or the existing evidence fails verification.
 
 The chart gives Weirkey's ServiceAccount the permissions the Kubernetes executor needs, only in
 `rbac.namespaces`, so a system with `{"in_cluster": true}` grants access in the same cluster.
+Request ServiceAccounts go in `<release namespace>-access` (`rbac.accessNamespace`), the only
+namespace where Weirkey may create tokens. Set `rbac.restartableDeployments` to the deployments
+Weirkey may restart: without it Weirkey may patch every deployment in `rbac.namespaces`, so
+whoever takes over its pod can run any image as any ServiceAccount there. Upgrading from 0.1.1
+moves request ServiceAccounts, so let open log grants expire or cancel them first; Weirkey
+can't delete the old ones afterwards, so delete any `weirkey-<request id>` ServiceAccount left in
+those namespaces.
 `rbac.clusterWide=true` grants them in every namespace, including `kube-system`; avoid it unless
 you trust the Weirkey pod as much as a cluster admin. Settings are in
 `charts/weirkey/values.yaml`; put real secrets in your own Secret and set `existingSecret`

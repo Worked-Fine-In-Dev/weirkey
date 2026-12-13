@@ -54,6 +54,10 @@ approves, the evidence is verified, and the change is made on a local kind clust
 | [MCP server](docs/guides/mcp.md) · [Python SDK](docs/guides/sdk-python.md) · [CLI](docs/guides/cli.md) | Connect agents, scripts and people |
 | [GitHub Action](docs/guides/github-action.md) · [Slack](docs/guides/slack.md) | CI gate and chat approvals |
 | [Kubernetes executor](docs/guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [Terraform executor](docs/guides/terraform.md) | Hand approved, plan-checked runs to HCP Terraform, Spacelift, Atlantis, CI/CD or Flux |
+| [Cloud resources](docs/guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector or Argo CD |
+| [Pipelines](docs/guides/pipelines.md) · [Agent frameworks](docs/guides/agents.md) | Ask for access from Airflow, Argo, Kubeflow, Databricks, cloud ML pipelines and agent frameworks |
+| [TypeScript SDK](docs/guides/sdk-typescript.md) · [Backstage](docs/guides/backstage.md) · [OIDC sign-in](docs/guides/oidc.md) | More ways in, and signing in with Okta, Entra ID or Google |
 | [Install](docs/deploy/install.md) · [Configuration](docs/reference/configuration.md) · [API](docs/reference/api.md) | Run it for your team |
 | [Development](docs/development.md) · [Releasing](docs/releasing.md) | Work on Weirkey |
 
@@ -64,14 +68,16 @@ approves, the evidence is verified, and the change is made on a local kind clust
 3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
 4. Slack approvals and CLI — *done*
 5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
-6. Python SDK, MCP server, Helm chart and release pipeline — *done*
+6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
 7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
-8. Terraform executor
+8. Terraform executor that hands approved, plan-checked runs to your Terraform runner — *done*
 9. Backstage plugin and thin web UI
 
 ## License
 
 [Apache License 2.0](LICENSE), except files under `ee/`, which use the
-[Weirkey Enterprise License](ee/LICENSE). Contributions need the [CLA](CLA.md); see
+[Weirkey Enterprise License](ee/LICENSE). [ee/README.md](ee/README.md) lists which features are
+free and which are Enterprise. Contributions need the [CLA](CLA.md), plus the
+[corporate CLA](CCLA.md) if your employer owns your work; see
 [CONTRIBUTING.md](CONTRIBUTING.md). "Weirkey" is a trademark of Worked Fine In Dev LLC
 ([TRADEMARKS.md](TRADEMARKS.md)).

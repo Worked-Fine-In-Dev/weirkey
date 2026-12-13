@@ -59,6 +59,8 @@ class Actor(Base):
     kind: Mapped[ActorKind] = mapped_column(_enum(ActorKind))
     name: Mapped[str] = mapped_column(String(200))
     external_id: Mapped[str | None] = mapped_column(String(500), unique=True)
+    # The admin who last set external_id: they control which Slack/OIDC/Backstage login acts as it.
+    external_id_set_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     owner_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_approver: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -104,6 +106,8 @@ class AccessRequest(Base):
     system_id: Mapped[str | None] = mapped_column(ForeignKey("systems.id"))
     scope: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[RequestStatus] = mapped_column(_enum(RequestStatus), index=True)
+    # Who minted the tokens (or linked the sign-ins) used to submit and scope it.
+    credential_controller_ids: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # What the executor created for this request (never the secret), so it can be revoked.
     execution: Mapped[dict[str, Any] | None] = mapped_column(JSON)
@@ -179,3 +183,31 @@ class EvidenceChainHead(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     seq: Mapped[int] = mapped_column(Integer)
     hash: Mapped[str] = mapped_column(String(64))
+
+
+class TerraformRun(Base):
+    """A run handed to a pipeline (Atlantis, CI) whose Weirkey step reports its plan here.
+
+    `lock_key` is held while the run is open, so one pipeline project serves one request at a
+    time; `commit` binds the run to the commit its first plan came from, and `apply_token_hash`
+    its outcome to the step that started its apply.
+    """
+
+    __tablename__ = "terraform_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    request_id: Mapped[str] = mapped_column(ForeignKey("requests.id"), index=True)
+    runner: Mapped[str] = mapped_column(String(32))
+    lock_key: Mapped[str | None] = mapped_column(String(500), unique=True)
+    action: Mapped[str] = mapped_column(String(32))
+    targets: Mapped[list[str]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(16))
+    ref: Mapped[str | None] = mapped_column(String(255))
+    workspace: Mapped[str | None] = mapped_column(String(200))
+    commit: Mapped[str | None] = mapped_column(String(64))
+    apply_token_hash: Mapped[str | None] = mapped_column(String(64))
+    changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    detail: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)

@@ -11,7 +11,7 @@ The starter pack in [`policies/weirkey`](https://github.com/Worked-Fine-In-Dev/w
 | Rule                                                          | Outcome            |
 |---------------------------------------------------------------|--------------------|
 | No target system, wildcard resource, or duration over the cap (1h prod, 8h otherwise) | deny |
-| Production write, agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
+| Production write or Terraform run (including `plan`), agent acting in production, IAM, delete, scale above 10 replicas, or write not on the low-risk list | require approval |
 | Read-only verb (`get`, `list`, `describe`, `logs`, `read`, `plan`), or a low-risk write (`kubernetes.rollout_restart`, `kubernetes.scale`) outside production | allow |
 
 A system counts as production unless its environment is one of `dev`, `development`, `test`,

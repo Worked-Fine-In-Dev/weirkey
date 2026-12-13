@@ -1,3 +1,4 @@
+import importlib.util
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,6 +12,9 @@ from weirkey_server.config import Settings
 from weirkey_server.db import Base
 
 ADMIN_TOKEN = "wk_test_admin_token_0123456789abcdef"
+
+# CI runs these in their own environment, since their dependencies conflict with others in the lock.
+collect_ignore = [] if importlib.util.find_spec("dagster") else ["test_dagster.py"]
 
 
 @pytest.fixture

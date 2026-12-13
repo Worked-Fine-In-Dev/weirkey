@@ -10,9 +10,9 @@ WEIRKEY_TEST_DATABASE_URL=postgresql+psycopg://weirkey:weirkey@localhost:5432/we
 # Policies, and the API against a local OPA server:
 opa test policies
 opa run --server policies &  WEIRKEY_TEST_OPA_URL=http://localhost:8181 uv run pytest server/tests/test_policy.py
-# The Kubernetes executor against a real cluster (kind):
+# The Kubernetes and cloud controller executors against a real cluster (kind):
 kind create cluster --name weirkey
-WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py
+WEIRKEY_TEST_KUBECONFIG=~/.kube/config uv run pytest server/tests/test_k8s.py server/tests/test_controllers.py
 # New migration after changing models:
 uv run alembic -c server/alembic.ini revision --autogenerate -m "describe change"
 ```
@@ -29,5 +29,5 @@ Layout:
 Inside `server/src/weirkey_server/`: `models.py` (data model), `lifecycle.py` (request state
 machine), `evidence.py` (hash chain), `policy.py` (policy engine interface), `intake.py` (AI
 proposers), `slack.py` (approval cards, signatures), `execution.py` (issue/revoke/sweep),
-`k8s.py` (Kubernetes executor), `api/` (FastAPI routes). The CLI is
+`k8s.py` (Kubernetes executor), `terraform/` (Terraform executor and runners), `api/` (FastAPI routes). The CLI is
 `sdk-python/src/weirkey/cli.py`.
