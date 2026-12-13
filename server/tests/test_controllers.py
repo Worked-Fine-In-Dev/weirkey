@@ -1050,6 +1050,46 @@ MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
             {"x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"}},
             "can't set x.pool:",
         ),
+        (
+            {
+                "serviceAccount": {
+                    "serviceAccountRef": {"external": "x@acme-prod.iam.gserviceaccount.com"}
+                }
+            },
+            "can't set serviceAccount.serviceAccountRef:",
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "memberFrom": {
+                    "serviceAccountRef": {"external": "x@acme-prod.iam.gserviceaccount.com"}
+                },
+            },
+            "can't set memberFrom.serviceAccountRef:",
+        ),
+        (
+            {"member": "serviceAccount:X@ACME-PROD.iam.gserviceaccount.com"},
+            "can't set member:",
+        ),
+        (
+            {"member": "serviceAccount:service-999@gcp-sa-pubsub.iam.gserviceaccount.com"},
+            "can't set member:",
+        ),
+        ({"x": {"sa": "999-compute@developer.gserviceaccount.com"}}, "can't set x.sa:"),
+        ({"x": {"sa": "acme-prod@appspot.gserviceaccount.com"}}, "can't set x.sa:"),
+        ({"x": {"sa": "x@unknown.gserviceaccount.com"}}, "can't set x.sa:"),
+        (
+            {"member": "serviceAccount:acme-prod.svc.id.goog[ns/ksa]"},
+            "can't set member:",
+        ),
+        (
+            {"resourceRef": {"name": "logs"}, "bucketRef": {"external": "acme-prod-data"}},
+            r"can't set bucketRef \(a bare external name; see config.allow_bare_refs\):",
+        ),
+        (
+            {"resourceRef": {"name": "logs"}, "networkRef": {"external": "default"}},
+            "can't set networkRef",
+        ),
     ],
 )
 def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
@@ -1072,7 +1112,39 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
             },
             {},
         ),
-        ({"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}}, {}),
+        (
+            {"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}},
+            {"allow_bare_refs": ["networkRef"]},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "serviceAccount": {
+                    "serviceAccountRef": {"external": "x@acme-weirkey.iam.gserviceaccount.com"}
+                },
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "memberFrom": {
+                    "serviceAccountRef": {"external": "x@acme-weirkey.iam.gserviceaccount.com"}
+                },
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "member": "serviceAccount:service-123456789@gcp-sa-pubsub.iam.gserviceaccount.com",
+                "x": {
+                    "account": "123456789-compute@developer.gserviceaccount.com",
+                    "pool": "serviceAccount:acme-weirkey.svc.id.goog[ns/ksa]",
+                },
+            },
+            {"project_number": "123456789"},
+        ),
         ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
         (
             {
@@ -1165,3 +1237,25 @@ def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
 def test_kcc_plan_refuses_bad_image_projects(projects: Any) -> None:
     with pytest.raises(InvalidInputError, match="config.image_projects"):
         kcc_plan({"resourceRef": {"name": "logs"}}, image_projects=projects)
+
+
+def test_kcc_plan_refuses_other_projects_sa_with_bare_refs_allowed() -> None:
+    spec = {"serviceAccountRef": {"external": "x@acme-prod.iam.gserviceaccount.com"}}
+    with pytest.raises(InvalidInputError, match="can't set serviceAccountRef:"):
+        kcc_plan({**MEMBER, **spec}, allow_bare_refs=["serviceAccountRef"])
+
+
+def test_kcc_plan_allows_a_domain_scoped_projects_accounts() -> None:
+    spec = {
+        **MEMBER,
+        "resourceRef": {"name": "logs"},
+        "serviceAccountRef": {"external": "x@proj.example.com.iam.gserviceaccount.com"},
+    }
+    annotations = {"cnrm.cloud.google.com/project-id": "example.com:proj"}
+    assert kcc_plan(spec, annotations=annotations)["spec"] == spec
+
+
+@pytest.mark.parametrize("fields", ["networkRef", ["resourceRef"], ["labels"], [1]])
+def test_kcc_plan_refuses_bad_allow_bare_refs(fields: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.allow_bare_refs"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, allow_bare_refs=fields)

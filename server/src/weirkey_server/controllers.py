@@ -19,7 +19,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from kubernetes import client
 from kubernetes.client.exceptions import ApiException
@@ -646,6 +646,34 @@ KCC_FOLDER_SEGMENT = re.compile(r"(?:^|/)(?:folders|organizations)/\d+(?![^/\s])
 # Images are read-only sources, but another project's may be private; so only Google's public
 # image projects, and those in a system's `config.image_projects`, may be named.
 KCC_IMAGE = re.compile(r"(?:^|/)projects/([^/\s]+)/global/images/(?:family/)?[^/\s]+(?!\S)")
+# Service accounts name their project in their email: `x@<id>.iam.gserviceaccount.com`, or by
+# number for Google's (`service-<n>@gcp-sa-pubsub...`, `<n>-compute@developer...`), and workload
+# identity pools as `<id>.svc.id.goog`. `example.com:proj` is written `proj.example.com`.
+KCC_ACCOUNT = re.compile(r"([a-z0-9][a-z0-9._-]*)@([a-z0-9.-]*)\.gserviceaccount\.com", re.I)
+KCC_ACCOUNT_NUMBER = re.compile(r"(?:service-|p)?(\d+)(?:-|$)")
+KCC_WORKLOAD_POOL = re.compile(r"([a-z0-9.-]+)\.svc\.id\.goog", re.I)
+# Google-owned service agent domains that name the project only by number.
+KCC_AGENT_DOMAINS = frozenset(
+    {
+        "compute-system.iam",
+        "container-engine-robot.iam",
+        "containerregistry.iam",
+        "serverless-robot-prod.iam",
+        "gcf-admin-robot.iam",
+        "dataflow-service-producer-prod.iam",
+        "dataproc-accounts.iam",
+        "cloudcomposer-accounts.iam",
+        "cloud-ml.google.com.iam",
+        "cloud-redis.iam",
+        "cloud-filer.iam",
+        "cloud-tpu.iam",
+        "firebase-rules.iam",
+        "genomics-api.google.com.iam",
+        "developer",
+        "cloudservices",
+        "cloudbuild",
+    }
+)
 KCC_PUBLIC_IMAGE_PROJECTS = frozenset(
     {
         "debian-cloud",
@@ -706,8 +734,17 @@ class KccExecutor(ControllerExecutor):
         ):
             raise InvalidInputError("config.image_projects must list Google project IDs")
         images = KCC_PUBLIC_IMAGE_PROJECTS | set(extra)
+        bare = grant.system_config.get("allow_bare_refs") or []
+        if not isinstance(bare, list) or not all(
+            isinstance(f, str) and f.endswith(("Ref", "Refs")) and f != "resourceRef" for f in bare
+        ):
+            raise InvalidInputError(
+                "config.allow_bare_refs must list reference fields other than resourceRef, "
+                'e.g. ["networkRef"]'
+            )
         spec = plan.get("spec") or {}
-        named = _kcc_escapes(spec, "", projects, images, plan["namespace"], ref=None)
+        scope = _KccScope(projects, images, plan["namespace"], frozenset(bare))
+        named = _kcc_escapes(spec, "", scope, ref=None)
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
@@ -732,33 +769,36 @@ class KccExecutor(ControllerExecutor):
         return None
 
 
-def _kcc_escapes(
-    node: Any,
-    path: str,
-    projects: tuple[str, ...],
-    images: frozenset[str],
-    ns: str,
-    ref: str | None,
-) -> list[str]:
+class _KccScope(NamedTuple):
+    projects: tuple[str, ...]
+    images: frozenset[str]
+    ns: str
+    bare_refs: frozenset[str]
+
+
+def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> list[str]:
     """Where a spec points outside the system's project, namespace or into a folder or org.
 
     `ref` is the field holding `node` when that is a reference: Config Connector names every
     reference field `...Ref` or `...Refs` (`resourceRef`, `networkRefs`). Other maps, such as
     labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
-    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say) must name this project,
-    by ID or by `config.project_number`, unless it is an image from a project in `images`.
+    `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say), or a service account
+    or workload identity pool, must name this project, by ID or by `config.project_number`, unless
+    it is an image from a project in `images`.
     """
     found: list[str] = []
     if isinstance(node, str):
-        return [path] if _kcc_names_other_scope(node, projects, images) else []
+        return [path] if _kcc_names_other_scope(node, scope.projects, scope.images) else []
     if isinstance(node, list):
         for i, v in enumerate(node):
-            found += _kcc_escapes(v, f"{path}[{i}]", projects, images, ns, ref)
+            found += _kcc_escapes(v, f"{path}[{i}]", scope, ref)
         return found
     if not isinstance(node, dict):
         return found
-    if ref is not None and _kcc_ref_escapes(node, ref, projects, images, ns):
-        return [path]
+    if ref is not None:
+        escape = _kcc_ref_escapes(node, ref, scope)
+        if escape:
+            return [path if escape is True else f"{path} ({escape})"]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
         if k.lower() in FREE_FORM:
@@ -767,21 +807,41 @@ def _kcc_escapes(
             found.append(here)
         else:
             field = k if k.endswith(("Ref", "Refs")) else None
-            found += _kcc_escapes(v, here, projects, images, ns, field)
+            found += _kcc_escapes(v, here, scope, field)
     return found
+
+
+def _kcc_named_projects(value: str) -> list[str]:
+    """Every project `value` names, by path, service account or workload identity pool. A
+    service account whose project can't be told is named as `""`, which is never a project."""
+    named = KCC_PROJECT_SEGMENT.findall(value)
+    for local, domain in KCC_ACCOUNT.findall(value):
+        local, domain = local.lower(), domain.lower()
+        number = KCC_ACCOUNT_NUMBER.match(local)
+        if domain.startswith("gcp-sa-") or domain in KCC_AGENT_DOMAINS:
+            named.append(number[1] if number else "")
+        elif domain.endswith(".iam"):
+            named.append(domain.removesuffix(".iam"))
+        elif domain == "appspot":
+            named.append(local)
+        else:
+            named.append("")
+    named += [p.lower() for p in KCC_WORKLOAD_POOL.findall(value)]
+    return named
 
 
 def _kcc_names_other_scope(value: str, projects: tuple[str, ...], images: frozenset[str]) -> bool:
     value = KCC_IMAGE.sub(lambda m: " " if m[1] in images else m[0], value)
     if KCC_FOLDER_SEGMENT.search(value):
         return True
-    return any(p not in projects for p in KCC_PROJECT_SEGMENT.findall(value))
+    # Emails and pool domains write `example.com:proj` as `proj.example.com`.
+    own = set(projects) | {".".join(reversed(p.split(":", 1))) for p in projects if ":" in p}
+    return any(p not in own for p in _kcc_named_projects(value))
 
 
-def _kcc_ref_escapes(
-    ref: dict[str, Any], field: str, projects: tuple[str, ...], images: frozenset[str], ns: str
-) -> bool:
-    if ref.get("namespace", ns) != ns or ref.get("kind") in KCC_SCOPE_KINDS:
+def _kcc_ref_escapes(ref: dict[str, Any], field: str, scope: _KccScope) -> bool | str:
+    """True, or why, if a reference points outside the system's project or namespace."""
+    if ref.get("namespace", scope.ns) != scope.ns or ref.get("kind") in KCC_SCOPE_KINDS:
         return True
     names_project = field == "projectRef" or ref.get("kind") == "Project"
     external = ref.get("external")
@@ -791,13 +851,19 @@ def _kcc_ref_escapes(
     if not isinstance(external, str):
         return True
     # An IAM grant on another project's image is still a grant there.
-    if _kcc_names_other_scope(
-        external, projects, frozenset() if field == "resourceRef" else images
-    ):
+    images = frozenset() if field == "resourceRef" else scope.images
+    if _kcc_names_other_scope(external, scope.projects, images):
         return True
     if names_project:
         # Some resources take their project only from projectRef, so this project's is allowed.
-        return not any(external in (p, f"projects/{p}") for p in projects)
-    # IAM grants on a resource named only by its global name (a bucket, say) could reach any
-    # project, so they must name an object in the namespace, created in this project.
-    return field == "resourceRef" and not KCC_PROJECT_SEGMENT.search(external)
+        return not any(external in (p, f"projects/{p}") for p in scope.projects)
+    if _kcc_named_projects(external):
+        return False
+    # A bare name (a bucket's, say) could be in any project, so it must name an object in the
+    # namespace, created in this project. Where a field's bare names resolve in the resource's
+    # own project (a network), the system's admin can allow them.
+    if field == "resourceRef":
+        return True
+    if field in scope.bare_refs:
+        return False
+    return "a bare external name; see config.allow_bare_refs"
