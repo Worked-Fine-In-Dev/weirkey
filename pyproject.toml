@@ -3,10 +3,11 @@
 name = "weirkey-workspace"
 version = "0"
 requires-python = ">=3.12"
-dependencies = ["weirkey[mcp]", "weirkey-server"]
+dependencies = ["weirkey[mcp,langchain,openai-agents]", "weirkey-server"]
 
 [dependency-groups]
 dev = [
+    "langgraph>=1.2,<2",
     "mypy>=2.4",
     "pre-commit>=4.7",
     "pytest>=9.2",
@@ -28,8 +29,11 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "S"]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "TID251"]
 ignore = ["B008"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"weirkey_ee".msg = "Only code under ee/ may import Enterprise code (see ee/README.md)."
 
 [tool.ruff.lint.isort]
 known-first-party = ["weirkey", "weirkey_server", "tests"]
@@ -38,6 +42,7 @@ known-first-party = ["weirkey", "weirkey_server", "tests"]
 "server/tests/**" = ["S101", "S105", "S106"]
 "sdk-python/tests/**" = ["S101"]
 "server/migrations/versions/**" = ["E501"]
+"ee/**" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -58,6 +63,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # prefect pins an older FastAPI than the server, so it isn't in the dev environment.
 module = ["prefect", "prefect.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["botocore.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

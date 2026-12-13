@@ -1,0 +1,1167 @@
+import dataclasses
+import json
+import os
+import shutil
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from kubernetes import client, config
+from kubernetes.client.exceptions import ApiException
+
+from weirkey_server import controllers
+from weirkey_server.controllers import AckExecutor, AsoExecutor, KccExecutor, parse_resource
+from weirkey_server.errors import ExecutorError, InvalidInputError
+from weirkey_server.execution import Grant
+from weirkey_server.models import utcnow
+
+BUCKETS = "buckets.s3.services.k8s.aws"
+MINE = {"labels": {"app.kubernetes.io/managed-by": "weirkey"}}
+SPEC = {"name": "acme-logs", "tagging": {"tagSet": [{"key": "team", "value": "payments"}]}}
+
+
+def grant(
+    action: str = "aws.apply",
+    resources: list[str] | None = None,
+    params: dict[str, Any] | None = None,
+    system_config: dict[str, Any] | None = None,
+    minutes: int = 15,
+) -> Grant:
+    return Grant(
+        request_id=str(uuid.uuid4()),
+        system_name="aws-staging",
+        system_config={"namespace": "cloud", "kinds": [BUCKETS]}
+        if system_config is None
+        else system_config,
+        scope={
+            "action": action,
+            "resources": resources or [f"{BUCKETS}/logs"],
+            "duration_seconds": minutes * 60,
+            "params": {"spec": SPEC} if params is None else params,
+        },
+        expires_at=utcnow() + timedelta(minutes=minutes),
+    )
+
+
+def no_cluster(_: dict[str, Any]) -> client.ApiClient:
+    pytest.fail("plan must not call Kubernetes")
+
+
+@pytest.mark.parametrize(
+    ("ref", "parsed"),
+    [
+        (f"{BUCKETS}/logs", ("buckets", "s3.services.k8s.aws", "logs")),
+        (
+            "dbinstances.rds.services.k8s.aws/orders-db",
+            ("dbinstances", "rds.services.k8s.aws", "orders-db"),
+        ),
+    ],
+)
+def test_resource_refs(ref: str, parsed: tuple[str, str, str]) -> None:
+    assert parse_resource(ref, ".services.k8s.aws") == parsed
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "buckets/logs",
+        f"{BUCKETS}/",
+        f"{BUCKETS}/Logs",
+        f"{BUCKETS}/a/b",
+        "deployments.apps/web",
+        "buckets.evil-services.k8s.aws.example.com/logs",
+        f"{BUCKETS}/*",
+    ],
+)
+def test_unsupported_refs(ref: str) -> None:
+    with pytest.raises(InvalidInputError):
+        parse_resource(ref, ".services.k8s.aws")
+
+
+def test_apply_plan_records_exactly_what_was_approved() -> None:
+    g = grant(
+        system_config={
+            "namespace": "cloud",
+            "kinds": [BUCKETS],
+            "context": "kind-weirkey",
+            "annotations": {"services.k8s.aws/region": "eu-west-1"},
+            "token": "not copied",
+        }
+    )
+    assert AckExecutor(api_client=no_cluster).plan(g) == {
+        "executor": "ack",
+        "mode": "run",
+        "action": "aws.apply",
+        "namespace": "cloud",
+        "system_config": {"context": "kind-weirkey", "in_cluster": None},
+        "resources": [f"{BUCKETS}/logs"],
+        "annotations": {"services.k8s.aws/region": "eu-west-1"},
+        "wait_seconds": 600,
+        "spec": SPEC,
+    }
+
+
+@pytest.mark.parametrize(
+    ("g", "match"),
+    [
+        (grant(action="aws.describe"), "does not support"),
+        (grant(action="kubernetes.scale"), "does not support"),
+        (
+            grant(params={"spec": SPEC, "annotations": {"a": "b"}}),
+            "does not take params annotations",
+        ),
+        (grant(params={"metadata": {}}), "does not take params metadata"),
+        (grant(params={}), "params.spec"),
+        (grant(params={"spec": "name: x"}), "params.spec"),
+        (grant(resources=[f"{BUCKETS}/a", f"{BUCKETS}/b"]), "one resource"),
+        (grant(resources=["dbinstances.rds.services.k8s.aws/db"]), "not allowed on aws-staging"),
+        (grant(system_config={"namespace": "cloud"}), "lists no resource types"),
+        (grant(params={"spec": SPEC, "namespace": "kube-system"}), "namespace 'kube-system'"),
+        (
+            grant(system_config={"kinds": [BUCKETS], "annotations": {"a": 1}}),
+            "config.annotations",
+        ),
+        (grant(system_config={"kinds": [BUCKETS], "wait_seconds": -1}), "wait_seconds"),
+    ],
+)
+def test_plan_refuses(g: Grant, match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        AckExecutor(api_client=no_cluster).plan(g)
+
+
+def test_apply_plan_takes_an_empty_spec_for_defaults() -> None:
+    assert AckExecutor(api_client=no_cluster).plan(grant(params={"spec": {}}))["spec"] == {}
+
+
+def test_delete_plan_takes_several_resources_and_no_spec() -> None:
+    g = grant(
+        action="aws.delete", resources=[f"{BUCKETS}/b", f"{BUCKETS}/a", f"{BUCKETS}/a"], params={}
+    )
+    plan = AckExecutor(api_client=no_cluster).plan(g)
+    assert plan["resources"] == [f"{BUCKETS}/a", f"{BUCKETS}/b"] and "spec" not in plan
+
+
+def test_no_credentials_are_issued() -> None:
+    executor = AckExecutor(api_client=no_cluster)
+    g = grant()
+    with pytest.raises(InvalidInputError, match="use execute"):
+        executor.issue(g, executor.plan(g))
+
+
+RGS = "resourcegroups.resources.azure.com"
+POLICY = "serviceoperator.azure.com/reconcile-policy"
+
+
+def aso_grant(**kw: Any) -> Grant:
+    g = grant(
+        action=kw.pop("action", "azure.apply"),
+        resources=kw.pop("resources", [f"{RGS}/payments"]),
+        params=kw.pop("params", {"spec": {"location": "westeurope"}}),
+        system_config={"namespace": "cloud", "kinds": [RGS], **kw.pop("config", {})},
+    )
+    return g
+
+
+def test_aso_plan() -> None:
+    plan = AsoExecutor(api_client=no_cluster).plan(aso_grant())
+    assert (plan["executor"], plan["action"], plan["resources"]) == (
+        "aso",
+        "azure.apply",
+        [f"{RGS}/payments"],
+    )
+    assert plan["annotations"] == {POLICY: "manage"}
+
+
+def test_aso_config_can_choose_the_reconcile_policy() -> None:
+    cfg = {"annotations": {POLICY: "detach-on-delete", "serviceoperator.azure.com/x": "y"}}
+    plan = AsoExecutor(api_client=no_cluster).plan(aso_grant(config=cfg))
+    assert plan["annotations"] == cfg["annotations"]
+
+
+@pytest.mark.parametrize(
+    ("g", "match"),
+    [
+        (aso_grant(action="aws.apply"), "does not support"),
+        (aso_grant(resources=[f"{BUCKETS}/logs"]), "group ending in .azure.com"),
+        (aso_grant(resources=["storageaccounts.storage.azure.com/acme"]), "not allowed"),
+    ],
+)
+def test_aso_plan_refuses(g: Grant, match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        AsoExecutor(api_client=no_cluster).plan(g)
+
+
+ACCOUNTS = "storageaccounts.storage.azure.com"
+ARM_RGS = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups"
+STAGING = f"{ARM_RGS}/staging"
+
+
+def aso_spec(spec: dict[str, Any], **config: Any) -> Grant:
+    return aso_grant(
+        resources=[f"{ACCOUNTS}/acme"],
+        params={"spec": spec},
+        config={"kinds": [RGS, ACCOUNTS], **config},
+    )
+
+
+@pytest.mark.parametrize(
+    ("g", "match"),
+    [
+        (aso_grant(params={"spec": {"azureName": "prod-rg"}}), "can't set azureName"),
+        (
+            aso_spec({"owner": {"armId": "/subscriptions/0000/resourceGroups/prod"}}),
+            "spec.owner must be",
+        ),
+        (aso_spec({"owner": {"name": "payments", "armId": STAGING}}), "spec.owner must be"),
+        (aso_spec({"owner": {}}), "spec.owner must be"),
+        (aso_spec({"owner": "payments"}), "spec.owner must be"),
+        (aso_spec({"owner": {"name": "Not_A_Name"}}), "spec.owner must be"),
+        (
+            aso_spec({"networkAcls": {"virtualNetworkRules": [{"reference": {"armId": STAGING}}]}}),
+            r"spec.networkAcls.virtualNetworkRules\[0\].reference.armId .* outside",
+        ),
+        (
+            aso_spec(
+                {"xReference": {"armId": "/subscriptions/0000/resourceGroups/prod"}},
+                arm_scopes=[STAGING],
+            ),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec({"xReference": {"armId": f"{STAGING}-old"}}, arm_scopes=[STAGING]),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec({"xReference": {"armId": f"{STAGING}/../prod"}}, arm_scopes=[STAGING]),
+            "outside the ARM scopes",
+        ),
+        (aso_spec({"xReference": {"armId": 1}}, arm_scopes=[STAGING]), "outside the ARM scopes"),
+        (
+            aso_spec(
+                {"controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}x/id"}}},
+                arm_scopes=[STAGING],
+            ),
+            r"spec.controlPlaneOperatorsReferences.op.armId .* outside",
+        ),
+        (
+            aso_spec({"controlPlaneOperatorsReferences": {"op": {"armId": "/providers/x"}}}),
+            "outside the ARM scopes",
+        ),
+        (
+            aso_spec(
+                {
+                    "identity": {
+                        "ids": [
+                            "/SUBSCRIPTIONS/11111111-1111-1111-1111-111111111111/resourceGroups/prod/id"
+                        ]
+                    }
+                },
+                arm_scopes=[STAGING],
+            ),
+            r"spec.identity.ids\[0\] .* outside",
+        ),
+        (
+            aso_spec({"properties": {"source": f"see {STAGING}/x"}}),
+            r"spec.properties.source .* outside",
+        ),
+        (
+            aso_spec(
+                {
+                    "properties": {
+                        "url": "https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/x"
+                    }
+                },
+                arm_scopes=[STAGING],
+            ),
+            r"spec.properties.url .* outside",
+        ),
+        (
+            aso_spec(
+                {"properties": {"note": f"see {ARM_RGS}/rg(prod)/x"}},
+                arm_scopes=[f"{ARM_RGS}/rg"],
+            ),
+            r"spec.properties.note '/subscriptions/.*/rg\(prod\)/x' is outside",
+        ),
+        (aso_spec({}, arm_scopes=["staging"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=["/subscriptions/"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=["/subscriptions"]), "config.arm_scopes must list ARM IDs"),
+        (
+            aso_spec({}, arm_scopes=["/subscriptions//resourceGroups/staging"]),
+            "config.arm_scopes must list ARM IDs",
+        ),
+        (aso_spec({}, arm_scopes=["subscriptions/0000"]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=[f"{STAGING}/.."]), "config.arm_scopes must list ARM IDs"),
+        (aso_spec({}, arm_scopes=STAGING), "config.arm_scopes must list ARM IDs"),
+    ],
+)
+def test_aso_plan_refuses_specs_pointing_outside_the_system(g: Grant, match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        AsoExecutor(api_client=no_cluster).plan(g)
+
+
+@pytest.mark.parametrize(
+    "g",
+    [
+        aso_spec({"owner": {"name": "payments"}, "location": "westeurope"}),
+        aso_spec({"owner": {"name": "payments", "group": "resources.azure.com", "kind": "X"}}),
+        aso_grant(params={"spec": {"azureName": "payments"}}, config={"allow_azure_name": True}),
+        aso_spec(
+            {
+                "xReferences": [
+                    {"armId": STAGING.upper() + "/providers/Microsoft.Network/virtualNetworks/v"}
+                ]
+            },
+            arm_scopes=[STAGING],
+        ),
+        aso_grant(action="azure.delete", params={}),
+        aso_spec({"tags": {"armId": "/subscriptions/1111"}, "x": {"armId": "anything"}}),
+        aso_spec({"xReference": {"name": "vnet"}}),
+        aso_spec({"Tags": {"source": "/subscriptions/1111/resourceGroups/prod"}}),
+        aso_spec(
+            {"properties": {"route": "billing/subscriptions/v1", "path": "/subscriptions/v1"}}
+        ),
+        aso_spec(
+            {"properties": {"note": f"in ({STAGING}/x), see '{STAGING}'"}}, arm_scopes=[STAGING]
+        ),
+        aso_spec(
+            {"properties": {"note": f"in ({ARM_RGS}/rg(prod)/x)"}},
+            arm_scopes=[f"{ARM_RGS}/rg(prod)"],
+        ),
+        aso_spec(
+            {
+                "controlPlaneOperatorsReferences": {"op": {"armId": f"{STAGING}/id"}},
+                "identity": {"ids": [f"{STAGING.upper()}/id"]},
+            },
+            arm_scopes=[STAGING],
+        ),
+    ],
+)
+def test_aso_plan_allows_specs_within_the_system(g: Grant) -> None:
+    AsoExecutor(api_client=no_cluster).plan(g)
+
+
+class FakeCluster:
+    """Just enough of CustomObjectsApi and ApisApi; `react` plays the controller."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, dict[str, Any]] = {}
+        self.applied: list[dict[str, Any]] = []
+        self.react: Any = lambda obj: None
+        self.finalize = True
+        self.versions, self.served = ["v1alpha1"], "v1alpha1"
+        self.group, self.plural, self.kind = "s3.services.k8s.aws", "buckets", "Bucket"
+
+    def get_api_versions(self, **_: Any) -> Any:
+        versions = [SimpleNamespace(version=v) for v in self.versions]
+        group = SimpleNamespace(name=self.group, versions=versions)
+        group.preferred_version = versions[0]
+        return SimpleNamespace(groups=[group])
+
+    def get_api_resources(self, group: str, version: str, **_: Any) -> Any:
+        if version != self.served:
+            return SimpleNamespace(resources=[])
+        return SimpleNamespace(
+            resources=[SimpleNamespace(name=self.plural, kind=self.kind, namespaced=True)]
+        )
+
+    def get_namespaced_custom_object(
+        self, group: str, version: str, ns: str, plural: str, name: str, **_: Any
+    ) -> Any:
+        if name not in self.objects:
+            raise ApiException(status=404, reason="Not Found")
+        self.react(self.objects[name])
+        return json.loads(json.dumps(self.objects[name]))
+
+    def patch_namespaced_custom_object(
+        self,
+        group: str,
+        version: str,
+        ns: str,
+        plural: str,
+        name: str,
+        body: dict[str, Any],
+        **kw: Any,
+    ) -> Any:
+        assert kw["field_manager"] == "weirkey"
+        assert kw["_content_type"] == "application/apply-patch+yaml"
+        assert kw["_preload_content"] is False
+        self.applied.append(body)
+        obj = self.objects.setdefault(
+            name, {"metadata": {"generation": 0, "uid": f"uid-{name}"}, "status": {}}
+        )
+        old = obj["metadata"]
+        rv = body["metadata"].get("resourceVersion")
+        if rv is not None and rv != old.get("resourceVersion"):
+            raise ApiException(status=409, reason="Conflict")
+        gen = old["generation"] + 1
+        obj["metadata"] = {**body["metadata"], "generation": gen, "uid": old["uid"]}
+        obj["metadata"]["resourceVersion"] = str(gen)
+        obj["spec"] = body["spec"]
+        return SimpleNamespace(data=json.dumps(obj).encode())
+
+    def delete_namespaced_custom_object(
+        self, group: str, version: str, ns: str, plural: str, name: str, **kw: Any
+    ) -> Any:
+        if kw["body"].preconditions.uid != self.objects[name]["metadata"]["uid"]:
+            raise ApiException(status=409, reason="Conflict")
+        if self.finalize:
+            del self.objects[name]
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeCluster:
+    cluster = FakeCluster()
+    monkeypatch.setattr(controllers.client, "CustomObjectsApi", lambda api: cluster)
+    monkeypatch.setattr(controllers.client, "ApisApi", lambda api: cluster)
+    return cluster
+
+
+def executor() -> AckExecutor:
+    return AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+
+
+def run(g: Grant) -> dict[str, Any]:
+    ex = executor()
+    return ex.run(g, ex.plan(g))
+
+
+def ready(obj: dict[str, Any], kind: str = "Ready") -> None:
+    gen = obj["metadata"]["generation"]
+    obj["status"] = {"conditions": [{"type": kind, "status": "True", "observedGeneration": gen}]}
+
+
+def test_apply_sends_the_approved_spec_and_waits_for_ready(fake: FakeCluster) -> None:
+    fake.react = ready
+    cfg = {
+        "namespace": "cloud",
+        "kinds": [BUCKETS],
+        "annotations": {"services.k8s.aws/region": "eu-west-1"},
+    }
+    out = run(grant(system_config=cfg))
+    assert out == {
+        "namespace": "cloud",
+        "resources": {f"{BUCKETS}/logs": {"generation": 1, "ready": True}},
+    }
+    assert fake.applied == [
+        {
+            "apiVersion": "s3.services.k8s.aws/v1alpha1",
+            "kind": "Bucket",
+            "metadata": {
+                "name": "logs",
+                "namespace": "cloud",
+                "labels": {"app.kubernetes.io/managed-by": "weirkey"},
+                "annotations": {"services.k8s.aws/region": "eu-west-1"},
+            },
+            "spec": SPEC,
+        }
+    ]
+
+
+def test_older_ack_runtimes_report_resource_synced(fake: FakeCluster) -> None:
+    fake.react = lambda obj: ready(obj, "ACK.ResourceSynced")
+    assert run(grant())["resources"][f"{BUCKETS}/logs"]["ready"] is True
+
+
+def test_a_condition_about_an_earlier_spec_is_not_ready(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {
+        "metadata": {**MINE, "generation": 1, "uid": "u1", "resourceVersion": "1"},
+        "status": {"conditions": [{"type": "Ready", "status": "True", "observedGeneration": 1}]},
+    }
+    out = run(grant(system_config={"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}))
+    assert out["resources"][f"{BUCKETS}/logs"] == {"generation": 2, "ready": False}
+
+
+def test_updates_and_deletes_only_touch_the_object_that_was_checked(
+    fake: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch = fake.get_namespaced_custom_object
+
+    def replaced_after_check(*args: Any, **kw: Any) -> Any:
+        found = fetch(*args, **kw)
+        fake.objects["logs"] = {"metadata": {"generation": 1, "uid": "theirs"}}
+        fake.objects["logs"]["metadata"]["resourceVersion"] = "9"
+        return found
+
+    for g in (grant(), grant(action="aws.delete", params={})):
+        fake.objects["logs"] = {"metadata": {**MINE, "generation": 1, "uid": "u1"}}
+        fake.objects["logs"]["metadata"]["resourceVersion"] = "1"
+        monkeypatch.setattr(fake, "get_namespaced_custom_object", replaced_after_check)
+        with pytest.raises(ExecutorError, match="409"):
+            run(g)
+        assert fake.objects["logs"]["metadata"]["uid"] == "theirs"
+        monkeypatch.setattr(fake, "get_namespaced_custom_object", fetch)
+
+
+def test_a_later_change_supersedes_the_request(fake: FakeCluster) -> None:
+    def someone_else_applies(obj: dict[str, Any]) -> None:
+        obj["metadata"]["generation"] = 2
+        obj["spec"] = {**obj["spec"], "name": "something-else"}
+        ready(obj)
+
+    fake.react = someone_else_applies
+    out = run(grant())
+    assert out["resources"][f"{BUCKETS}/logs"] == {
+        "generation": 1,
+        "ready": False,
+        "superseded_by_generation": 2,
+    }
+
+
+def test_defaults_the_controller_fills_in_dont_supersede(fake: FakeCluster) -> None:
+    def late_initialize(obj: dict[str, Any]) -> None:
+        if obj["metadata"]["generation"] == 1:
+            obj["metadata"]["generation"] = 2
+            obj["spec"] = {**obj["spec"], "objectOwnership": "BucketOwnerEnforced"}
+        ready(obj)
+
+    fake.react = late_initialize
+    out = run(grant())
+    assert out["resources"][f"{BUCKETS}/logs"] == {"generation": 1, "ready": True}
+
+
+def test_terminal_error_fails_the_request(fake: FakeCluster) -> None:
+    def terminal(obj: dict[str, Any]) -> None:
+        obj["status"] = {
+            "conditions": [
+                {"type": "ACK.Terminal", "status": "True", "message": "BucketAlreadyExists"}
+            ]
+        }
+
+    fake.react = terminal
+    with pytest.raises(ExecutorError, match="could not apply it: BucketAlreadyExists"):
+        run(grant())
+
+
+def test_still_working_when_the_wait_ends(fake: FakeCluster) -> None:
+    out = run(grant(system_config={"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is False
+
+
+def test_objects_weirkey_did_not_create_are_left_alone(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {"metadata": {"generation": 3, "labels": {"app": "gitops"}}}
+    for g in (grant(), grant(action="aws.delete", params={})):
+        with pytest.raises(ExecutorError, match="not created by Weirkey"):
+            run(g)
+    assert fake.applied == [] and "logs" in fake.objects
+
+
+def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
+    g = grant(action="aws.delete", resources=[f"{BUCKETS}/logs", f"{BUCKETS}/gone"], params={})
+    assert run(g)["resources"] == {
+        f"{BUCKETS}/gone": {"deleted": True, "already_gone": True},
+        f"{BUCKETS}/logs": {"deleted": True},
+    }
+    assert fake.objects == {}
+
+
+def test_cancel_skips_deletes_not_started(fake: FakeCluster) -> None:
+    fake.objects["a"] = {"metadata": {**MINE, "uid": "u1"}}
+    fake.objects["b"] = {"metadata": {**MINE, "uid": "u2"}}
+    checks = iter([False, True])
+    g = grant(action="aws.delete", resources=[f"{BUCKETS}/a", f"{BUCKETS}/b"], params={})
+    g = dataclasses.replace(g, cancelled=lambda: next(checks))
+    assert run(g) == {
+        "namespace": "cloud",
+        "resources": {f"{BUCKETS}/a": {"deleted": True}},
+        "cancelled": True,
+        "not_started": [f"{BUCKETS}/b"],
+    }
+    assert list(fake.objects) == ["b"]
+
+
+def test_delete_says_when_ack_keeps_the_aws_resource(fake: FakeCluster) -> None:
+    retain = {"services.k8s.aws/deletion-policy": "retain"}
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1", "annotations": retain}}
+    out = run(grant(action="aws.delete", params={}))
+    assert out["resources"] == {f"{BUCKETS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+def test_delete_still_finalizing_when_the_wait_ends(fake: FakeCluster) -> None:
+    fake.finalize = False
+    fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
+    cfg = {"namespace": "cloud", "kinds": [BUCKETS], "wait_seconds": 0}
+    out = run(grant(action="aws.delete", params={}, system_config=cfg))
+    assert out["resources"] == {f"{BUCKETS}/logs": {"deleted": False}}
+
+
+def test_types_served_outside_the_preferred_version(fake: FakeCluster) -> None:
+    fake.versions, fake.served = ["v1", "v1alpha1"], "v1alpha1"
+    fake.react = ready
+    run(grant())
+    assert fake.applied[0]["apiVersion"] == "s3.services.k8s.aws/v1alpha1"
+    fake.served = "v2"
+    with pytest.raises(ExecutorError, match="has no namespaced resource buckets"):
+        run(grant())
+
+
+def test_missing_controller(fake: FakeCluster, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fake, "get_api_versions", lambda **_: SimpleNamespace(groups=[]))
+    with pytest.raises(ExecutorError, match="is the controller installed"):
+        run(grant())
+
+
+def test_kubernetes_refusal_carries_its_message(
+    fake: FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kw: Any) -> None:
+        exc = ApiException(status=422, reason="Unprocessable Entity")
+        exc.body = json.dumps({"message": "spec.name: Invalid value: integer"})
+        raise exc
+
+    monkeypatch.setattr(fake, "patch_namespaced_custom_object", refuse)
+    with pytest.raises(ExecutorError, match="422 spec.name: Invalid value: integer"):
+        run(grant())
+
+
+# Against a real cluster (e.g. kind): WEIRKEY_TEST_KUBECONFIG=~/.kube/config. There's no ACK
+# controller; a stand-in CRD and a thread that sets status play its part.
+KUBECONFIG = os.environ.get("WEIRKEY_TEST_KUBECONFIG")
+live = pytest.mark.skipif(
+    not KUBECONFIG or not shutil.which("kubectl"), reason="needs WEIRKEY_TEST_KUBECONFIG"
+)
+CRD = {
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "kind": "CustomResourceDefinition",
+    "metadata": {"name": BUCKETS},
+    "spec": {
+        "group": "s3.services.k8s.aws",
+        "names": {
+            "kind": "Bucket",
+            "plural": "buckets",
+            "singular": "bucket",
+            "listKind": "BucketList",
+        },
+        "scope": "Namespaced",
+        "versions": [
+            {
+                "name": "v1alpha1",
+                "served": True,
+                "storage": True,
+                "subresources": {"status": {}},
+                "schema": {
+                    "openAPIV3Schema": {
+                        "type": "object",
+                        "properties": {
+                            "spec": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {"name": {"type": "string"}},
+                                "x-kubernetes-preserve-unknown-fields": True,
+                            },
+                            "status": {
+                                "type": "object",
+                                "x-kubernetes-preserve-unknown-fields": True,
+                            },
+                        },
+                    }
+                },
+            }
+        ],
+    },
+}
+
+
+@pytest.fixture
+def cluster() -> Iterator[tuple[client.ApiClient, str]]:
+    api = config.new_client_from_config(config_file=KUBECONFIG)
+    ext, core = client.ApiextensionsV1Api(api), client.CoreV1Api(api)
+    try:
+        ext.create_custom_resource_definition(CRD)
+    except ApiException as exc:
+        if exc.status != 409:
+            raise
+    for _ in range(60):
+        conds = ext.read_custom_resource_definition(BUCKETS).status.conditions or []
+        if any(c.type == "Established" and c.status == "True" for c in conds):
+            break
+        time.sleep(0.5)
+    ns = f"wk-test-{uuid.uuid4().hex[:8]}"
+    core.create_namespace(client.V1Namespace(metadata=client.V1ObjectMeta(name=ns)))
+    try:
+        yield api, ns
+    finally:
+        core.delete_namespace(ns)
+
+
+def controller(api: client.ApiClient, ns: str, name: str, stop: threading.Event) -> None:
+    """Marks each new generation of the object Ready, like ACK does once AWS has caught up."""
+    objects = client.CustomObjectsApi(api)
+    while not stop.wait(0.2):
+        try:
+            obj = objects.get_namespaced_custom_object(
+                "s3.services.k8s.aws", "v1alpha1", ns, "buckets", name
+            )
+        except ApiException:
+            continue
+        gen = obj["metadata"]["generation"]
+        cond = {
+            "type": "Ready",
+            "status": "True",
+            "observedGeneration": gen,
+            "reason": "Synced",
+            "lastTransitionTime": utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "message": "",
+        }
+        objects.patch_namespaced_custom_object_status(
+            "s3.services.k8s.aws",
+            "v1alpha1",
+            ns,
+            "buckets",
+            name,
+            {"status": {"conditions": [cond]}},
+        )
+
+
+@live
+def test_apply_update_and_delete_on_a_real_cluster(cluster, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    api, ns = cluster
+    monkeypatch.setattr(controllers, "POLL_SECONDS", 0.2)
+    objects = client.CustomObjectsApi(api)
+    ex = AckExecutor(KUBECONFIG)
+    cfg = {
+        "namespace": ns,
+        "kinds": [BUCKETS],
+        "wait_seconds": 30,
+        "annotations": {"services.k8s.aws/region": "eu-west-1"},
+    }
+    stop = threading.Event()
+    thread = threading.Thread(target=controller, args=(api, ns, "logs", stop), daemon=True)
+    thread.start()
+    try:
+        for gen, spec in ((1, SPEC), (2, {**SPEC, "versioning": {"status": "Enabled"}})):
+            g = grant(params={"spec": spec}, system_config=cfg)
+            out = ex.run(g, ex.plan(g))
+            assert out["resources"][f"{BUCKETS}/logs"] == {"generation": gen, "ready": True}
+            obj = objects.get_namespaced_custom_object(
+                "s3.services.k8s.aws", "v1alpha1", ns, "buckets", "logs"
+            )
+            assert obj["spec"] == spec
+            assert obj["metadata"]["annotations"] == {"services.k8s.aws/region": "eu-west-1"}
+            assert obj["metadata"]["labels"] == {"app.kubernetes.io/managed-by": "weirkey"}
+    finally:
+        stop.set()
+        thread.join()
+    g = grant(action="aws.delete", params={}, system_config=cfg)
+    assert ex.run(g, ex.plan(g))["resources"] == {f"{BUCKETS}/logs": {"deleted": True}}
+
+
+@live
+def test_real_cluster_refuses_invalid_specs_and_foreign_objects(cluster) -> None:  # type: ignore[no-untyped-def]
+    api, ns = cluster
+    ex = AckExecutor(KUBECONFIG)
+    cfg = {"namespace": ns, "kinds": [BUCKETS], "wait_seconds": 0}
+    g = grant(params={"spec": {"name": 7}}, system_config=cfg)
+    with pytest.raises(ExecutorError, match="Kubernetes refused to change .*expected string"):
+        ex.run(g, ex.plan(g))
+    body = {
+        "apiVersion": "s3.services.k8s.aws/v1alpha1",
+        "kind": "Bucket",
+        "metadata": {"name": "logs"},
+        "spec": {"name": "theirs"},
+    }
+    client.CustomObjectsApi(api).create_namespaced_custom_object(
+        "s3.services.k8s.aws", "v1alpha1", ns, "buckets", body
+    )
+    for g in (grant(system_config=cfg), grant(action="aws.delete", params={}, system_config=cfg)):
+        with pytest.raises(ExecutorError, match="not created by Weirkey"):
+            ex.run(g, ex.plan(g))
+
+
+def aso_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    fake.react = react
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(**kw)
+    return ex.run(g, ex.plan(g))
+
+
+def aso_ready(status: str, severity: str) -> Any:
+    def react(obj: dict[str, Any]) -> None:
+        gen = obj["metadata"]["generation"]
+        cond = {"type": "Ready", "status": status, "severity": severity, "observedGeneration": gen}
+        obj["status"] = {"conditions": [{**cond, "message": "location is not allowed"}]}
+
+    return react
+
+
+def test_aso_ready(fake: FakeCluster) -> None:
+    out = aso_run(fake, aso_ready("True", ""))
+    assert out["resources"] == {f"{RGS}/payments": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}
+    assert fake.applied[0]["apiVersion"] == "resources.azure.com/v1alpha1"
+    assert fake.applied[0]["kind"] == "ResourceGroup"
+
+
+def test_aso_error_severity_fails(fake: FakeCluster) -> None:
+    with pytest.raises(ExecutorError, match="aso controller could not apply it: location is not"):
+        aso_run(fake, aso_ready("False", "Error"))
+
+
+def test_aso_warning_severity_keeps_waiting(fake: FakeCluster) -> None:
+    out = aso_run(fake, aso_ready("False", "Warning"), config={"wait_seconds": 0})
+    assert out["resources"][f"{RGS}/payments"]["ready"] is False
+
+
+def test_aso_delete_says_when_azure_keeps_the_resource(fake: FakeCluster) -> None:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    detach = {"serviceoperator.azure.com/reconcile-policy": "detach-on-delete"}
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1", "annotations": detach}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    assert ex.run(g, ex.plan(g))["resources"] == {
+        f"{RGS}/payments": {"deleted": True, "cloud_resource_kept": True}
+    }
+
+
+def test_aso_update_keeps_a_policy_someone_set(fake: FakeCluster) -> None:
+    detach = {POLICY: "detach-on-delete"}
+    fake.objects["payments"] = {
+        "metadata": {
+            **MINE,
+            "generation": 1,
+            "uid": "u1",
+            "resourceVersion": "1",
+            "annotations": detach,
+        }
+    }
+    aso_run(fake, aso_ready("True", ""))
+    assert fake.applied[0]["metadata"]["annotations"] == detach
+    fake.applied.clear()
+    aso_run(fake, aso_ready("True", ""), config={"annotations": {POLICY: "manage"}})
+    assert fake.applied[0]["metadata"]["annotations"] == {POLICY: "manage"}  # admin's choice
+
+
+def test_aso_skip_policy_refuses_apply(fake: FakeCluster) -> None:
+    skip = {"serviceoperator.azure.com/reconcile-policy": "skip"}
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        aso_run(fake, aso_ready("True", ""), config={"annotations": skip})
+    fake.objects["payments"] = {
+        "metadata": {**MINE, "generation": 1, "uid": "u1", "annotations": skip}
+    }
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        aso_run(fake, aso_ready("True", ""))
+    assert fake.applied == []
+
+
+def test_aso_delete_records_azure_deletion(fake: FakeCluster) -> None:
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    manage = {POLICY: "manage"}
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1", "annotations": manage}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    assert ex.run(g, ex.plan(g))["resources"] == {f"{RGS}/payments": {"deleted": True}}
+
+
+def test_aso_delete_refuses_objects_without_a_policy(fake: FakeCluster) -> None:
+    # ASO's cluster-wide default decides, so "deleted" might not be true in Azure.
+    fake.group, fake.plural, fake.kind = "resources.azure.com", "resourcegroups", "ResourceGroup"
+    fake.objects["payments"] = {"metadata": {**MINE, "uid": "u1"}}
+    ex = AsoExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = aso_grant(action="azure.delete", params={})
+    with pytest.raises(ExecutorError, match="no serviceoperator.azure.com/reconcile-policy"):
+        ex.run(g, ex.plan(g))
+    assert "payments" in fake.objects
+
+
+GCS = "storagebuckets.storage.cnrm.cloud.google.com"
+
+
+KCC_CONFIG = {
+    "namespace": "cloud",
+    "kinds": [GCS],
+    "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+}
+
+
+def kcc_run(fake: FakeCluster, react: Any, **kw: Any) -> dict[str, Any]:
+    fake.group, fake.plural, fake.kind = (
+        "storage.cnrm.cloud.google.com",
+        "storagebuckets",
+        "StorageBucket",
+    )
+    fake.react = react
+    ex = KccExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action=kw.pop("action", "gcp.apply"),
+        resources=[f"{GCS}/logs"],
+        params=kw.pop("params", {"spec": {"location": "EU"}}),
+        system_config={**KCC_CONFIG, **kw.pop("config", {})},
+    )
+    return ex.run(g, ex.plan(g))
+
+
+def kcc_status(status: str, reason: str) -> Any:
+    def react(obj: dict[str, Any]) -> None:
+        cond = {"type": "Ready", "status": status, "reason": reason, "message": f"{reason} here"}
+        obj["status"] = {"conditions": [cond], "observedGeneration": obj["metadata"]["generation"]}
+
+    return react
+
+
+def test_kcc_plan_refuses_other_clouds() -> None:
+    g = grant(action="gcp.apply", resources=[f"{BUCKETS}/logs"], system_config={"kinds": [GCS]})
+    with pytest.raises(InvalidInputError, match="cnrm.cloud.google.com, e.g. storagebuckets"):
+        KccExecutor(api_client=no_cluster).plan(g)
+
+
+def test_kcc_plan_binds_the_system_project() -> None:
+    g = grant(action="gcp.apply", resources=[f"{GCS}/logs"], system_config=KCC_CONFIG)
+    plan = KccExecutor(api_client=no_cluster).plan(g)
+    assert plan["annotations"] == {"cnrm.cloud.google.com/project-id": "acme-weirkey"}
+
+
+@pytest.mark.parametrize(
+    ("config", "spec", "match"),
+    [
+        ({"annotations": {}}, {}, "names no Google project"),
+        (
+            {"annotations": {"cnrm.cloud.google.com/folder-id": "123"}},
+            {},
+            "names no Google project",
+        ),
+        (
+            {
+                "annotations": {
+                    "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                    "cnrm.cloud.google.com/organization-id": "456",
+                }
+            },
+            {},
+            "can't set cnrm.cloud.google.com/organization-id",
+        ),
+        ({}, {"projectRef": {"external": "prod"}}, "can't set projectRef"),
+        ({}, {"projectRef": {"name": "acme-weirkey"}}, "can't set projectRef"),
+        ({}, {"location": "EU", "folderRef": {"external": "1"}}, "can't set folderRef"),
+        ({}, {"organizationRef": {"external": "2"}}, "can't set organizationRef"),
+    ],
+)
+def test_kcc_plan_refuses_other_scopes(config: Any, spec: Any, match: str) -> None:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{GCS}/logs"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, **config},
+    )
+    with pytest.raises(InvalidInputError, match=match):
+        KccExecutor(api_client=no_cluster).plan(g)
+
+
+@pytest.mark.parametrize("ref", ["acme-weirkey", "projects/acme-weirkey"])
+def test_kcc_plan_allows_the_systems_own_project_ref(ref: str) -> None:
+    spec = {"location": "EU", "projectRef": {"external": ref}}
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{GCS}/logs"],
+        params={"spec": spec},
+        system_config=KCC_CONFIG,
+    )
+    assert KccExecutor(api_client=no_cluster).plan(g)["spec"] == spec
+
+
+IAM_MEMBERS = "iampolicymembers.iam.cnrm.cloud.google.com"
+
+
+def kcc_plan(spec: dict[str, Any], **config: Any) -> dict[str, Any]:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{IAM_MEMBERS}/grant"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, "kinds": [GCS, IAM_MEMBERS], **config},
+    )
+    return KccExecutor(api_client=no_cluster).plan(g)
+
+
+MEMBER = {"member": "user:mallory@acme.example", "role": "roles/owner"}
+
+
+@pytest.mark.parametrize(
+    ("spec", "match"),
+    [
+        ({"resourceRef": {"kind": "Project", "external": "acme-prod"}}, "can't set resourceRef:"),
+        (
+            {"resourceRef": {"kind": "Project", "external": "projects/acme-prod"}},
+            "can't set resourceRef:",
+        ),
+        ({"resourceRef": {"kind": "Project", "name": "acme-weirkey"}}, "can't set resourceRef:"),
+        ({"resourceRef": {"kind": "Folder", "external": "folders/1"}}, "can't set resourceRef:"),
+        ({"resourceRef": {"kind": "Organization", "external": "2"}}, "can't set resourceRef:"),
+        (
+            {"resourceRef": {"kind": "StorageBucket", "external": "acme-prod-data"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {
+                "resourceRef": {
+                    "kind": "StorageBucket",
+                    "external": "//storage.googleapis.com/projects/_/buckets/acme-prod-data",
+                }
+            },
+            "can't set resourceRef:",
+        ),
+        (
+            {"resourceRef": {"kind": "StorageBucket", "name": "logs", "namespace": "prod"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {
+                "resourceRef": {
+                    "kind": "PubSubTopic",
+                    "external": "projects/acme-weirkey/topics/t",
+                },
+                "memberFrom": {
+                    "serviceAccountRef": {"external": "projects/acme-prod/serviceAccounts/x"}
+                },
+            },
+            "can't set memberFrom.serviceAccountRef:",
+        ),
+        (
+            {"network": {"subnetworkRefs": [{"external": "projects/acme-prod/regions/r/s"}]}},
+            r"can't set network.subnetworkRefs\[0\]:",
+        ),
+        ({"parent": {"folderRef": {"external": "folders/1"}}}, "can't set parent.folderRef:"),
+        ({"x": {"sourceRef": {"external": "organizations/2"}}}, "can't set x.sourceRef:"),
+        ({"resourceRef": {"kind": "Project", "external": 1}}, "can't set resourceRef:"),
+        ({"resourceID": "acme-prod-data"}, "can't set resourceID"),
+        (
+            {"secretPaths": ["projects/acme-prod/secrets/kafka/versions/1"]},
+            r"can't set secretPaths\[0\]:",
+        ),
+        ({"x": {"source": "//pubsub.googleapis.com/folders/1"}}, "can't set x.source:"),
+        (
+            {"resourceRef": {"external": "projects/debian-cloud/global/images/family/debian-12"}},
+            "can't set resourceRef:",
+        ),
+        (
+            {"x": {"image": "projects/debian-cloud/global/images/x/../../../projects/acme-prod/s"}},
+            "can't set x.image:",
+        ),
+        (
+            {"x": {"imageRef": {"external": "projects/acme-prod/global/images/private"}}},
+            "can't set x.imageRef:",
+        ),
+        ({"x": {"image": "projects/my-images/global/images/family/base"}}, "can't set x.image:"),
+        (
+            {"x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"}},
+            "can't set x.pool:",
+        ),
+    ],
+)
+def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        kcc_plan({**MEMBER, **spec})
+
+
+@pytest.mark.parametrize(
+    ("spec", "config"),
+    [
+        ({"resourceRef": {"kind": "Project", "external": "projects/acme-weirkey"}}, {}),
+        ({"resourceRef": {"kind": "StorageBucket", "name": "logs"}}, {}),
+        ({"resourceRef": {"kind": "StorageBucket", "name": "logs", "namespace": "cloud"}}, {}),
+        (
+            {
+                "resourceRef": {
+                    "kind": "PubSubTopic",
+                    "external": "projects/acme-weirkey/topics/t",
+                }
+            },
+            {},
+        ),
+        ({"networkRef": {"external": "default"}, "resourceRef": {"name": "logs"}}, {}),
+        ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "labels": {"external": "organizations/2", "namespace": "prod", "folderRef": "x"},
+                "nodeConfig": {"labels": {"external": "projects/acme-prod", "kind": "Folder"}},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "secretPaths": ["projects/acme-weirkey/secrets/kafka/versions/1"],
+                "annotations": {"note": "projects/acme-prod/secrets/s"},
+                "Tags": {"from": "organizations/2"},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "bootDisk": {
+                    "sourceImageRef": {"external": "projects/debian-cloud/global/images/family/d"},
+                    "image": "https://www.googleapis.com/compute/v1/projects/cos-cloud/global/images/c",
+                },
+                "website": {"notFoundPage": "folders/404.html", "x": "site/organizations/a1"},
+            },
+            {},
+        ),
+        (
+            {
+                "resourceRef": {"name": "logs"},
+                "imageRef": {"external": "projects/my-images/global/images/family/base"},
+                "image": "projects/windows-cloud/global/images/family/windows-2022",
+            },
+            {"image_projects": ["my-images"]},
+        ),
+        (
+            {
+                "resourceRef": {"external": "projects/123456789/locations/global/p"},
+                "x": {"pool": "projects/123456789/locations/global/workloadIdentityPools/p"},
+                "projectRef": {"external": "projects/123456789"},
+            },
+            {"project_number": "123456789"},
+        ),
+    ],
+)
+def test_kcc_plan_allows_refs_within_the_project(
+    spec: dict[str, Any], config: dict[str, Any]
+) -> None:
+    assert kcc_plan({**MEMBER, **spec}, **config)["spec"] == {**MEMBER, **spec}
+
+
+def test_kcc_ready_from_status_observed_generation(fake: FakeCluster) -> None:
+    out = kcc_run(fake, kcc_status("True", "UpToDate"))
+    assert out["resources"] == {f"{GCS}/logs": {"generation": 1, "ready": True}}
+    assert fake.applied[0]["apiVersion"] == "storage.cnrm.cloud.google.com/v1alpha1"
+
+
+@pytest.mark.parametrize("reason", ["ManagementConflict", "DependencyInvalid"])
+def test_kcc_conflicts_fail(fake: FakeCluster, reason: str) -> None:
+    with pytest.raises(ExecutorError, match=f"kcc controller could not apply it: {reason} here"):
+        kcc_run(fake, kcc_status("False", reason))
+
+
+def test_kcc_retried_failures_keep_waiting(fake: FakeCluster) -> None:
+    out = kcc_run(fake, kcc_status("False", "UpdateFailed"), config={"wait_seconds": 0})
+    assert out["resources"][f"{GCS}/logs"]["ready"] is False
+
+
+def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {
+        "metadata": {
+            **MINE,
+            "uid": "u1",
+            "annotations": {"cnrm.cloud.google.com/deletion-policy": "abandon"},
+        }
+    }
+    out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
+    assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+@pytest.mark.parametrize("number", ["12a", "", True, ["1"]])
+def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.project_number"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, project_number=number)
+
+
+@pytest.mark.parametrize("projects", ["my-images", [""], ["a/b"], [1]])
+def test_kcc_plan_refuses_bad_image_projects(projects: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.image_projects"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, image_projects=projects)
