@@ -85,18 +85,9 @@ async function beginSignIn(config) {
     location.assign(oidc.authorizeUrl(doc, pending, await oidc.codeChallenge(pending.verifier)));
 }
 async function finishSignIn(params) {
-    const raw = sessionStorage.getItem(PENDING_KEY);
-    sessionStorage.removeItem(PENDING_KEY);
-    const error = params.get("error");
-    if (error)
-        throw new Error(`sign-in failed: ${params.get("error_description") ?? error}`);
-    const pending = raw ? JSON.parse(raw) : null;
-    const code = params.get("code");
-    // The state ties the response to the sign-in this tab started (CSRF protection).
-    if (!pending || !code || params.get("state") !== pending.state) {
-        throw new Error("that sign-in wasn't started here; sign in again");
-    }
-    save({ kind: "oidc", value: await oidc.exchange(pending, code) });
+    const idToken = await oidc.finishSignIn(params, sessionStorage, PENDING_KEY);
+    if (idToken)
+        save({ kind: "oidc", value: idToken });
 }
 async function showSignIn(notice) {
     let config = null;

@@ -4,10 +4,12 @@ import { test } from "node:test";
 import {
   authorizeUrl,
   base64url,
+  callbackError,
   codeChallenge,
   discover,
   exchange,
   expiry,
+  finishSignIn,
   idTokenProblem,
   type Discovery,
   type Pending,
@@ -110,4 +112,51 @@ test("the code exchange reports provider errors and bad tokens", async () => {
   await assert.rejects(exchange(PENDING, "c", respond(200, {})), /no ID token/);
   const replayed = jwt({ ...good, nonce: "other", exp: Date.now() / 1000 + 3600 });
   await assert.rejects(exchange(PENDING, "c", respond(200, { id_token: replayed })), /sign-in/);
+});
+
+const KEY = "weirkey.signin:https://weirkey.example.com/";
+
+function storage(pending: Pending | null = null): Map<string, string> & Storage {
+  const m = new Map<string, string>();
+  if (pending) m.set(KEY, JSON.stringify(pending));
+  return Object.assign(m, {
+    getItem: (k: string) => m.get(k) ?? null,
+    removeItem: (k: string) => void m.delete(k),
+  }) as Map<string, string> & Storage;
+}
+
+const noFetch = (() => {
+  throw new Error("must not call the token endpoint");
+}) as unknown as typeof fetch;
+
+test("a callback for no sign-in started here shows nothing and keeps a pending one", async () => {
+  const attack = new URLSearchParams("error=x&error_description=attacker");
+  assert.equal(await finishSignIn(attack, storage(), KEY, noFetch), null);
+  const started = storage(PENDING);
+  assert.equal(await finishSignIn(attack, started, KEY, noFetch), null);
+  const wrongState = new URLSearchParams("code=c&state=other&error_description=attacker");
+  assert.equal(await finishSignIn(wrongState, started, KEY, noFetch), null);
+  assert.deepEqual(JSON.parse(started.get(KEY) ?? "null"), PENDING);
+  const unreadable = storage();
+  unreadable.set(KEY, "{");
+  assert.equal(await finishSignIn(attack, unreadable, KEY, noFetch), null);
+});
+
+test("a provider error for this sign-in shows fixed text, not error_description", async () => {
+  const started = storage(PENDING);
+  const params = new URLSearchParams("error=access_denied&error_description=attacker&state=state-1");
+  const err = await finishSignIn(params, started, KEY, noFetch).catch((e: unknown) => e);
+  assert.ok(err instanceof Error);
+  assert.equal(err.message, callbackError("access_denied"));
+  assert.doesNotMatch(err.message, /attacker/);
+  assert.equal(started.has(KEY), false);
+  assert.doesNotMatch(callbackError("attacker"), /attacker/);
+});
+
+test("a code for this sign-in is exchanged and the pending sign-in removed", async () => {
+  const started = storage(PENDING);
+  const idToken = jwt({ ...good, exp: Date.now() / 1000 + 3600 });
+  const params = new URLSearchParams("code=code-1&state=state-1");
+  assert.equal(await finishSignIn(params, started, KEY, respond(200, { id_token: idToken })), idToken);
+  assert.equal(started.has(KEY), false);
 });

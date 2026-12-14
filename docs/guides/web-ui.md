@@ -32,6 +32,9 @@ secret, and add `https://<your-weirkey>/ui/` as a redirect URI.
 - Sign-in uses the authorization code flow with PKCE, `state` and `nonce`, and asks only for
   `openid`, plus `email` and `profile` when the provider supports them. The UI never gets a
   refresh token. When the ID token expires, you sign in again.
+- The UI accepts a sign-in response only for the sign-in started in that tab, and ignores any
+  other. For a provider error it shows its own message for the error code, never text from
+  the link.
 - The UI signs in only over `https://`, or `http://localhost` for development.
 - The ID token or API token is kept in the browser tab's `sessionStorage`, so closing the tab
   signs you out. It's sent only to Weirkey, as a bearer token, never in cookies.
