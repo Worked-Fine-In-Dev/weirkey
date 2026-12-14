@@ -21,6 +21,7 @@ nav = [
     { "Slack approvals" = "guides/slack.md" },
     { "Backstage" = "guides/backstage.md" },
     { "OIDC sign-in" = "guides/oidc.md" },
+    { "Web UI" = "guides/web-ui.md" },
     { "Kubernetes executor" = "guides/kubernetes.md" },
     { "Terraform executor" = "guides/terraform.md" },
     { "Cloud resources" = "guides/cloud-controllers.md" },

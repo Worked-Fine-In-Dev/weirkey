@@ -1,0 +1,102 @@
+import httpx
+from fastapi.testclient import TestClient
+
+from weirkey_server.api.app import create_app
+from weirkey_server.config import Settings
+from weirkey_server.db import Base
+from weirkey_server.oidc import OidcAuth
+
+ISSUER = "https://accounts.google.com"
+
+
+def make_app(settings: Settings, oidc: OidcAuth | None = None, **changes: object):  # type: ignore[no-untyped-def]
+    app = create_app(settings.model_copy(update=changes), oidc=oidc)
+    Base.metadata.drop_all(app.state.engine)
+    Base.metadata.create_all(app.state.engine)
+    return app
+
+
+def discovery(doc: dict[str, object] | None, status: int = 200) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"{ISSUER}/.well-known/openid-configuration"
+        return httpx.Response(status, json=doc)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def csp(client: TestClient) -> dict[str, str]:
+    r = client.get("/ui/")
+    assert r.status_code == 200, r.text
+    parts = (p.split(" ", 1) for p in r.headers["content-security-policy"].split("; "))
+    return {name: value for name, value in parts}
+
+
+def test_index_runs_only_its_own_files(client: TestClient) -> None:
+    r = client.get("/ui/")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "text/html; charset=utf-8"
+    assert '<script type="module" src="main.js"></script>' in r.text
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    policy = csp(client)
+    assert policy["default-src"] == "'none'"
+    assert policy["script-src"] == "'self'"
+    assert policy["connect-src"] == "'self'"
+    assert policy["frame-ancestors"] == "'none'"
+
+
+def test_assets_are_served_and_nothing_else(client: TestClient) -> None:
+    for name in ("main.js", "api.js", "oidc.js", "logic.js"):
+        r = client.get(f"/ui/{name}")
+        assert r.status_code == 200, name
+        assert r.headers["content-type"] == "text/javascript; charset=utf-8"
+        assert r.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/ui/style.css").headers["content-type"] == "text/css; charset=utf-8"
+    for path in ("/ui/missing.js", "/ui/..%2Fapi%2Fapp.py", "/ui/__init__.py"):
+        assert client.get(path).status_code == 404, path
+
+
+def test_root_and_ui_redirect_to_the_ui(client: TestClient) -> None:
+    for path in ("/", "/ui"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 307
+        assert r.headers["location"] == "ui/"
+    assert client.get("/").url.path == "/ui/"
+
+
+def test_ui_can_be_turned_off(settings: Settings) -> None:
+    app = make_app(settings, ui_enabled=False)
+    with TestClient(app) as c:
+        assert c.get("/ui/").status_code == 404
+        assert c.get("/").status_code == 404
+        assert c.get("/healthz").status_code == 200
+
+
+def test_csp_allows_the_provider_for_browser_sign_in(settings: Settings) -> None:
+    doc = {"issuer": ISSUER, "token_endpoint": "https://oauth2.googleapis.com/token"}
+    oidc = OidcAuth(ISSUER, "client", http=discovery(doc))
+    with TestClient(make_app(settings, oidc)) as c:
+        assert csp(c)["connect-src"] == (
+            "'self' https://accounts.google.com https://oauth2.googleapis.com"
+        )
+
+
+def test_csp_skips_token_endpoints_that_are_not_plain_https_hosts(settings: Settings) -> None:
+    for token_endpoint in (
+        "http://oauth2.googleapis.com/token",
+        "https://evil.example.com; script-src *",
+        "https://user@evil.example.com/token",
+        None,
+    ):
+        doc = {"issuer": ISSUER, "token_endpoint": token_endpoint}
+        oidc = OidcAuth(ISSUER, "client", http=discovery(doc))
+        with TestClient(make_app(settings, oidc)) as c:
+            assert csp(c)["connect-src"] == "'self' https://accounts.google.com", token_endpoint
+
+
+def test_csp_still_serves_the_page_when_discovery_fails(settings: Settings) -> None:
+    oidc = OidcAuth(ISSUER, "client", http=discovery(None, status=503))
+    with TestClient(make_app(settings, oidc)) as c:
+        assert csp(c)["connect-src"] == "'self' https://accounts.google.com"

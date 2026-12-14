@@ -7,8 +7,10 @@ provider's published keys, its issuer, audience and expiry, then acts as the hum
 """
 
 import logging
+import re
 import threading
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -28,6 +30,17 @@ ALGORITHMS = frozenset(
 # provider has verified it. Others, such as `preferred_username`, would let a user rename
 # themselves into a colleague.
 USER_CLAIMS = frozenset({"sub", "oid", "email"})
+
+
+# Only plain hosts go into the web UI's Content-Security-Policy, so a provider can't inject one.
+_HOST = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?")
+
+
+def _origin(url: object) -> str | None:
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return None
+    netloc = urlsplit(url).netloc
+    return f"https://{netloc}" if _HOST.fullmatch(netloc) else None
 
 
 def external_id(value: str) -> str:
@@ -57,28 +70,49 @@ class OidcAuth:
         self.client_id = client_id
         self.user_claim = user_claim
         self._jwks = jwks
+        self._doc: dict[str, Any] | None = None
         self._http = http
         self._lock = threading.Lock()
+
+    def _discovery(self) -> dict[str, Any]:
+        """The provider's OpenID configuration, fetched once. Call with the lock held."""
+        if self._doc is None:
+            url = f"{self.issuer.rstrip('/')}/.well-known/openid-configuration"
+            http = self._http or httpx.Client(timeout=10)
+            try:
+                resp = http.get(url)
+                resp.raise_for_status()
+                doc: dict[str, Any] = resp.json()
+            finally:
+                if self._http is None:
+                    http.close()
+            if doc.get("issuer") != self.issuer:
+                raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
+            self._doc = doc
+        return self._doc
 
     def _keys(self) -> jwt.PyJWKClient:
         with self._lock:
             if self._jwks is None:
-                url = f"{self.issuer.rstrip('/')}/.well-known/openid-configuration"
-                http = self._http or httpx.Client(timeout=10)
-                try:
-                    resp = http.get(url)
-                    resp.raise_for_status()
-                    doc: dict[str, Any] = resp.json()
-                finally:
-                    if self._http is None:
-                        http.close()
-                if doc.get("issuer") != self.issuer:
-                    raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
-                jwks_uri = str(doc["jwks_uri"])
+                jwks_uri = str(self._discovery()["jwks_uri"])
                 if not jwks_uri.startswith("https://"):
-                    raise ValueError(f"{url} has a jwks_uri that isn't https://")
+                    raise ValueError(f"{self.issuer} has a jwks_uri that isn't https://")
                 self._jwks = jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10)
             return self._jwks
+
+    def browser_origins(self) -> list[str]:
+        """Origins the web UI calls to sign in: the issuer, and its token endpoint's."""
+        origins = [o for o in (_origin(self.issuer),) if o]
+        try:
+            with self._lock:
+                doc = self._discovery()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("could not read the OIDC configuration of %s: %s", self.issuer, exc)
+            return origins
+        token = _origin(doc.get("token_endpoint"))
+        if token and token not in origins:
+            origins.append(token)
+        return origins
 
     def subject(self, token: str) -> str | None:
         """The verified value of the user claim, or None for any other token."""

@@ -8,7 +8,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import __version__
-from weirkey_server.api.routes import actors, auth, evidence, requests, slack, systems, terraform
+from weirkey_server.api.routes import (
+    actors,
+    auth,
+    evidence,
+    requests,
+    slack,
+    systems,
+    terraform,
+    ui,
+)
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
@@ -248,4 +257,6 @@ def create_app(
 
     for module in (auth, actors, systems, requests, evidence, slack, terraform):
         app.include_router(module.router)
+    if settings.ui_enabled:
+        app.include_router(ui.router)
     return app

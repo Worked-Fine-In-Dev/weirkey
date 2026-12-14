@@ -79,7 +79,7 @@ approves, the evidence is verified, and the change is made on a local kind clust
 9. Backstage plugin and OIDC sign-in (Okta, Entra ID, Google) — *done*
 10. Cloud resources through ACK, ASO, Config Connector and Argo CD — *done*
 11. Pipeline and agent-framework integrations — *done*
-12. Thin web UI
+12. Thin web UI — *done*
 
 ## License
 
