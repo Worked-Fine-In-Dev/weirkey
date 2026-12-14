@@ -9,6 +9,7 @@ provider's published keys, its issuer, audience and expiry, then acts as the hum
 import logging
 import re
 import threading
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -51,6 +52,10 @@ def external_id(value: str) -> str:
     return f"oidc:{value}"
 
 
+class DiscoveryUnavailable(Exception):
+    """The provider's OpenID configuration isn't loaded and can't be fetched right now."""
+
+
 class OidcAuth:
     def __init__(
         self,
@@ -60,6 +65,7 @@ class OidcAuth:
         *,
         jwks: jwt.PyJWKClient | None = None,
         http: httpx.Client | None = None,
+        retry_after: float = 30.0,
     ) -> None:
         if not issuer.startswith("https://"):
             raise ValueError("WEIRKEY_OIDC_ISSUER must be an https:// URL")
@@ -75,47 +81,90 @@ class OidcAuth:
         self._jwks = jwks
         self._doc: dict[str, Any] | None = None
         self._http = http
-        self._lock = threading.Lock()
+        self._retry_after = retry_after
+        self._retry_at = 0.0
+        # Only the thread fetching the document holds this; others never wait for it.
+        self._fetching = threading.Lock()
+        self.loaded = threading.Event()
 
-    def _discovery(self) -> dict[str, Any]:
-        """The provider's OpenID configuration, fetched once. Call with the lock held."""
-        if self._doc is None:
-            url = f"{self.issuer.rstrip('/')}/.well-known/openid-configuration"
-            http = self._http or httpx.Client(timeout=10)
+    def _download(self) -> tuple[dict[str, Any], jwt.PyJWKClient | None]:
+        url = f"{self.issuer.rstrip('/')}/.well-known/openid-configuration"
+        http = self._http or httpx.Client(timeout=10)
+        try:
+            resp = http.get(url)
+            resp.raise_for_status()
+            doc = resp.json()
+        finally:
+            if self._http is None:
+                http.close()
+        if not isinstance(doc, dict):
+            raise ValueError(f"{url} isn't a JSON object")
+        if doc.get("issuer") != self.issuer:
+            raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
+        if self._jwks is not None:
+            return doc, None
+        jwks_uri = str(doc.get("jwks_uri"))
+        if not jwks_uri.startswith("https://"):
+            raise ValueError(f"{self.issuer} has a jwks_uri that isn't https://")
+        return doc, jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10)
+
+    def _fetch(self) -> None:
+        """Load the provider's OpenID configuration once.
+
+        Raises DiscoveryUnavailable without waiting while another thread is fetching it, or
+        for `retry_after` seconds after a failed fetch, so a slow or broken provider ties up
+        at most one thread at a time.
+        """
+        if self._doc is not None:
+            return
+        if time.monotonic() < self._retry_at:
+            raise DiscoveryUnavailable(f"{self.issuer} failed recently; retrying later")
+        if not self._fetching.acquire(blocking=False):
+            raise DiscoveryUnavailable(f"{self.issuer} is being fetched")
+        try:
+            if self._doc is not None:
+                return
             try:
-                resp = http.get(url)
-                resp.raise_for_status()
-                doc = resp.json()
-            finally:
-                if self._http is None:
-                    http.close()
-            if not isinstance(doc, dict):
-                raise ValueError(f"{url} isn't a JSON object")
-            if doc.get("issuer") != self.issuer:
-                raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
+                doc, jwks = self._download()
+            except (httpx.HTTPError, ValueError) as exc:
+                self._retry_at = time.monotonic() + self._retry_after
+                log.warning("could not read the OIDC configuration of %s: %s", self.issuer, exc)
+                raise DiscoveryUnavailable(str(exc)) from exc
+            if jwks is not None:
+                self._jwks = jwks
             self._doc = doc
-        return self._doc
+            self.loaded.set()
+        finally:
+            self._fetching.release()
+
+    def start(self) -> threading.Event:
+        """Fetch the configuration in the background, retrying until it loads or the returned
+        event is set, so serving the web UI never has to."""
+        stop = threading.Event()
+
+        def loop() -> None:
+            while self._doc is None and not stop.is_set():
+                try:
+                    self._fetch()
+                except DiscoveryUnavailable:
+                    stop.wait(max(self._retry_at - time.monotonic(), 1.0))
+
+        threading.Thread(target=loop, name="weirkey-oidc-discovery", daemon=True).start()
+        return stop
 
     def _keys(self) -> jwt.PyJWKClient:
-        with self._lock:
-            if self._jwks is None:
-                jwks_uri = str(self._discovery().get("jwks_uri"))
-                if not jwks_uri.startswith("https://"):
-                    self._doc = None  # fetch it again next time, in case the provider fixes it
-                    raise ValueError(f"{self.issuer} has a jwks_uri that isn't https://")
-                self._jwks = jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10)
-            return self._jwks
+        if self._jwks is None:
+            self._fetch()
+        if self._jwks is None:
+            raise DiscoveryUnavailable(f"{self.issuer} has no signing keys loaded")
+        return self._jwks
 
     def browser_origins(self) -> list[str]:
-        """Origins the web UI calls to sign in: the issuer, and its token endpoint's."""
+        """Origins the web UI calls to sign in: the issuer, and its token endpoint's once the
+        configuration has loaded. Never fetches anything."""
         origins = [o for o in (_origin(self.issuer),) if o]
-        try:
-            with self._lock:
-                doc = self._discovery()
-        except (httpx.HTTPError, ValueError) as exc:
-            log.warning("could not read the OIDC configuration of %s: %s", self.issuer, exc)
-            return origins
-        token = _origin(doc.get("token_endpoint"))
+        doc = self._doc
+        token = _origin(doc.get("token_endpoint")) if doc else None
         if token and token not in origins:
             origins.append(token)
         return origins
@@ -140,8 +189,10 @@ class OidcAuth:
             return None
         except jwt.PyJWTError:
             return None
+        except DiscoveryUnavailable:
+            return None
         except (httpx.HTTPError, ValueError, KeyError) as exc:
-            log.warning("could not read the OIDC configuration of %s: %s", self.issuer, exc)
+            log.warning("could not read the signing keys of %s: %s", self.issuer, exc)
             return None
         aud = claims["aud"]
         # OpenID Connect Core 3.1.3.7: with several audiences, it must have been issued to us.

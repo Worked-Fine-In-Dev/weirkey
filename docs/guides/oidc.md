@@ -37,3 +37,6 @@ How it's secured:
   people by their object ID. Weirkey refuses to start with any other claim, such as
   `preferred_username`, because users can often change it and sign in as a colleague.
 - The issuer and its signing-key URL must be `https://`.
+- Weirkey reads the provider's configuration when it starts, retrying every 30 seconds until it
+  loads. Until then it refuses ID tokens without waiting on the provider, and API tokens keep
+  working.

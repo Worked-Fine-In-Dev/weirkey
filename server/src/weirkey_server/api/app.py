@@ -217,6 +217,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
             ensure_bootstrap_admin(session, settings)
+        stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:
             stop = start_sweeper(
@@ -226,6 +227,8 @@ def create_app(
         yield
         if stop is not None:
             stop.set()
+        if stop_oidc is not None:
+            stop_oidc.set()
         engine.dispose()
 
     app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
