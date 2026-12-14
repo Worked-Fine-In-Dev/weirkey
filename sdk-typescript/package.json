@@ -1,6 +1,6 @@
 {
   "name": "weirkey",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "TypeScript client for Weirkey: ask for infrastructure access in plain language; policy-checked, human-approved, short-lived.",
   "license": "Apache-2.0",
   "repository": {

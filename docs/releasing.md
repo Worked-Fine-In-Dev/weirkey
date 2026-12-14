@@ -122,10 +122,10 @@ Check that it came from `release.yml` on the version's tag: `--repo` alone also 
 attestation from any other workflow or branch in the repository.
 
 ```bash
-for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.2 weirkey-0.2.2-py3-none-any.whl; do
+for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.2.3 weirkey-0.2.3-py3-none-any.whl; do
   gh attestation verify "$subject" --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
-    --source-ref refs/tags/v0.2.2
+    --source-ref refs/tags/v0.2.3
 done
 ```
 
