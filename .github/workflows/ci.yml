@@ -47,6 +47,7 @@ jobs:
               - server/**
               - pyproject.toml
               - uv.lock
+              - .python-version
             lint:
               - *server
               - "**/*.py"
