@@ -1,3 +1,6 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 from fastapi.testclient import TestClient
 
@@ -5,6 +8,8 @@ from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.oidc import OidcAuth
+
+from .conftest import ADMIN_TOKEN, auth
 
 ISSUER = "https://accounts.google.com"
 
@@ -75,9 +80,14 @@ def test_ui_can_be_turned_off(settings: Settings) -> None:
 
 
 def test_csp_allows_the_provider_for_browser_sign_in(settings: Settings) -> None:
-    doc = {"issuer": ISSUER, "token_endpoint": "https://oauth2.googleapis.com/token"}
+    doc = {
+        "issuer": ISSUER,
+        "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
+        "token_endpoint": "https://oauth2.googleapis.com/token",
+    }
     oidc = OidcAuth(ISSUER, "client", http=discovery(doc))
     with TestClient(make_app(settings, oidc)) as c:
+        assert oidc.loaded.wait(5)
         assert csp(c)["connect-src"] == (
             "'self' https://accounts.google.com https://oauth2.googleapis.com"
         )
@@ -91,9 +101,14 @@ def test_csp_skips_token_endpoints_that_are_not_plain_https_hosts(settings: Sett
         "https://[not-a-host/token",
         None,
     ):
-        doc = {"issuer": ISSUER, "token_endpoint": token_endpoint}
+        doc = {
+            "issuer": ISSUER,
+            "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
+            "token_endpoint": token_endpoint,
+        }
         oidc = OidcAuth(ISSUER, "client", http=discovery(doc))
         with TestClient(make_app(settings, oidc)) as c:
+            assert oidc.loaded.wait(5)
             assert csp(c)["connect-src"] == "'self' https://accounts.google.com", token_endpoint
 
 
@@ -104,3 +119,31 @@ def test_csp_still_serves_the_page_when_discovery_fails(settings: Settings) -> N
     ):
         with TestClient(make_app(settings, oidc)) as c:
             assert csp(c)["connect-src"] == "'self' https://accounts.google.com"
+
+
+def test_a_slow_provider_does_not_hold_up_page_loads_or_the_api(settings: Settings) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        time.sleep(2)
+        return httpx.Response(504)
+
+    oidc = OidcAuth(ISSUER, "client", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    with TestClient(make_app(settings, oidc)) as c, ThreadPoolExecutor(22) as pool:
+        start = time.monotonic()
+        pages = [pool.submit(c.get, "/ui/") for _ in range(20)]
+        api = pool.submit(c.get, "/v1/actors/me", headers=auth(ADMIN_TOKEN))
+        health = pool.submit(c.get, "/healthz")
+        assert api.result().status_code == 200
+        assert health.result().status_code == 200
+        assert time.monotonic() - start < 0.5
+        for page in pages:
+            r = page.result()
+            assert r.status_code == 200
+            assert (
+                "connect-src 'self' https://accounts.google.com;"
+                in r.headers["content-security-policy"]
+            )
+        assert time.monotonic() - start < 0.5
+    assert len(calls) <= 1

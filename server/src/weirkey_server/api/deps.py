@@ -12,7 +12,7 @@ from weirkey_server.config import Settings
 from weirkey_server.execution import Executor
 from weirkey_server.intake import Proposer
 from weirkey_server.models import Actor, ApiToken
-from weirkey_server.oidc import OidcAuth
+from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth
 from weirkey_server.policy import PolicyEngine
 from weirkey_server.slack import Notifier, SlackClient
 
@@ -107,7 +107,14 @@ def current_caller(
             if backstage is not None:
                 ref = backstage.user_ref(cred)
             if ref is None and oidc is not None:
-                sub = oidc.subject(cred)
+                try:
+                    sub = oidc.subject(cred)
+                except DiscoveryUnavailable:
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "can't reach the identity provider; try again shortly",
+                        headers={"Retry-After": "30"},
+                    ) from None
         if backstage is not None and ref is not None:
             actor = backstage.actor_for(session, ref)
             if actor is not None:

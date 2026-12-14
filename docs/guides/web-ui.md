@@ -27,7 +27,9 @@ secret, and add `https://<your-weirkey>/ui/` as a redirect URI.
 
 - The UI is a few static files with no third-party code, served from the same origin as the
   API. Its Content-Security-Policy allows only its own scripts and styles, network calls only to
-  Weirkey and your identity provider, and no framing.
+  Weirkey and your identity provider, and no framing. Weirkey reads the provider's configuration
+  in the background when it starts; until that loads, the policy allows only the issuer's host,
+  and a slow or unreachable provider never holds up the page or other API calls.
 - Request text, comments and names are shown as plain text, never as HTML.
 - Sign-in uses the authorization code flow with PKCE, `state` and `nonce`, and asks only for
   `openid`, plus `email` and `profile` when the provider supports them. The UI never gets a
