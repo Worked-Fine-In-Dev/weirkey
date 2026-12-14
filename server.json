@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.Worked-Fine-In-Dev/weirkey",
+  "name": "com.weirkey/weirkey",
   "title": "Weirkey",
   "description": "Ask for infrastructure access in plain language: policy-checked, human-approved, short-lived.",
   "icons": [

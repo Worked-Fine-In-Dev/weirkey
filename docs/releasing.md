@@ -11,7 +11,7 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
 | TypeScript SDK | npm `weirkey` |
 | Backstage plugin | npm `backstage-plugin-weirkey` |
-| MCP server listing | MCP Registry `io.github.Worked-Fine-In-Dev/weirkey` |
+| MCP server listing | MCP Registry `com.weirkey/weirkey` |
 | Release notes | GitHub Releases |
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
@@ -57,10 +57,20 @@ in the `release` environment.
    versions (`npm stage publish`) and a maintainer approves each one with 2FA. Under *Publishing
    access* choose *Require two-factor authentication and disallow tokens*. Trusted publishing
    also adds npm provenance to each version.
-8. **MCP Registry.** Nothing to set up: the `mcp-registry` job logs in with GitHub OIDC, which
-   grants the `io.github.Worked-Fine-In-Dev/*` namespace. The registry only accepts the listing if
-   the `weirkey` PyPI description contains `<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->`
-   (kept at the end of `sdk-python/README.md`).
+8. **MCP Registry.** The `mcp-registry` job logs in as `weirkey.com`, which grants the
+   `com.weirkey/*` namespace. Generate an Ed25519 key pair, publish the public key as a TXT record
+   on `weirkey.com`, and store the private key as the
+   `MCP_PRIVATE_KEY` secret on the `release` environment:
+   ```bash
+   openssl genpkey -algorithm Ed25519 -out mcp-key.pem
+   # TXT record content for weirkey.com:
+   echo "v=MCPv1; k=ed25519; p=$(openssl pkey -in mcp-key.pem -pubout -outform DER | tail -c 32 | base64)"
+   openssl pkey -in mcp-key.pem -noout -text | sed -n '/priv:/,/pub:/p' | sed '1d;$d' | tr -d ' :\n' \
+     | gh secret set MCP_PRIVATE_KEY --env release -R Worked-Fine-In-Dev/weirkey
+   rm mcp-key.pem
+   ```
+   The registry only accepts the listing if the `weirkey` PyPI description contains
+   `<!-- mcp-name: com.weirkey/weirkey -->` (kept at the end of `sdk-python/README.md`).
 
 ## Rehearsing on TestPyPI
 
@@ -91,7 +101,8 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 # workflow change since the last tag), approve the run under Actions → release → Review
 # deployments, and once the npm job has
 # staged both packages, approve them with 2FA under Staged Packages on npmjs.com
-# (or npm stage list, then npm stage approve <stage-id>)
+# (or npm stage list, then npm stage approve <stage-id>); after the PyPI upload, approve the
+# mcp-registry job under Review deployments too
 ```
 
 `release-page` publishes the tag's GitHub Release as a prerelease before anything waits for
@@ -121,6 +132,5 @@ done
 Deploy the image by digest (`weirkey-server@sha256:...`), not by tag, so a tag that is moved
 later can't change what runs.
 
-The MCP Registry listing is the one artifact a reviewer can't gate: the registry lets a GitHub
-Actions workflow in any `Worked-Fine-In-Dev` repository publish `io.github.Worked-Fine-In-Dev/*`,
-whatever its environment. Limit write access to the organization's repositories accordingly.
+The MCP Registry listing `com.weirkey/weirkey` can only be published with `MCP_PRIVATE_KEY`, so it
+needs the same approval as the other artifacts.

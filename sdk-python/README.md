@@ -11,4 +11,4 @@ export WEIRKEY_API_URL=https://weirkey.example.com WEIRKEY_TOKEN=...
 weirkey ask "restart the payments deployment in staging"
 ```
 
-<!-- mcp-name: io.github.Worked-Fine-In-Dev/weirkey -->
+<!-- mcp-name: com.weirkey/weirkey -->

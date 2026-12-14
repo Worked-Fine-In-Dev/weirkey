@@ -307,17 +307,17 @@ jobs:
           subject-digest: ${{ needs.image-and-chart.outputs.digest }}
 
   # Lists `weirkey mcp` in the MCP Registry (registry.modelcontextprotocol.io) as
-  # io.github.Worked-Fine-In-Dev/weirkey. The registry checks the `mcp-name:` line in the
-  # package's PyPI description, so this runs after the PyPI upload. It logs in with GitHub OIDC
-  # and runs outside the `release` environment, so its token can't publish to PyPI.
-  # The registry grants that login io.github.Worked-Fine-In-Dev/* for a workflow in any of the
-  # org's repos and ignores the environment, so gating this job wouldn't stop anyone else.
+  # com.weirkey/weirkey. The registry checks the `mcp-name:` line in the package's PyPI
+  # description, so this runs after the PyPI upload. It logs in by signing with MCP_PRIVATE_KEY,
+  # a `release` environment secret whose public key is a TXT record on weirkey.com. GitHub OIDC
+  # login isn't used: the registry grants it io.github.Worked-Fine-In-Dev/* for a workflow on any
+  # branch of any org repo, whatever its environment.
   mcp-registry:
     needs: [pypi]
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: read
-      id-token: write
     env:
       MCP_PUBLISHER_VERSION: v1.8.26
     steps:
@@ -335,7 +335,13 @@ jobs:
             --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$MCP_PUBLISHER_VERSION" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com "$archive"
           tar xzf "$archive" mcp-publisher
-      - run: ./mcp-publisher login github-oidc
+      - name: Log in as weirkey.com
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_PRIVATE_KEY }}
+        run: |
+          [[ -n $MCP_PRIVATE_KEY ]] \
+            || { echo "::error::add the MCP_PRIVATE_KEY secret to the release environment (docs/releasing.md)"; exit 1; }
+          ./mcp-publisher login dns --domain weirkey.com
       - name: Publish, retrying while PyPI's JSON API catches up with the upload
         run: |
           for attempt in 1 2 3 4 5; do

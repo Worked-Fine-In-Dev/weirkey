@@ -3,7 +3,7 @@
 `weirkey mcp` (install `weirkey[mcp]`) runs an MCP server on stdio, so agents in Claude,
 Cursor and other MCP clients can ask for access with no code. Setup: [examples/mcp](https://github.com/Worked-Fine-In-Dev/weirkey/tree/main/examples/mcp).
 It's listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as
-`io.github.Worked-Fine-In-Dev/weirkey`.
+`com.weirkey/weirkey`.
 
 | Tool | What it does |
 |---|---|
