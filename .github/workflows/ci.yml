@@ -29,6 +29,7 @@ jobs:
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
       helm: ${{ steps.filter.outputs.helm }}
       docker: ${{ steps.filter.outputs.docker }}
+      web-ui: ${{ steps.filter.outputs.web-ui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,6 +94,10 @@ jobs:
             docker:
               - *server
               - .dockerignore
+            web-ui:
+              - *workflow
+              - web/**
+              - server/src/weirkey_server/static/**
 
   lint:
     needs: changes
@@ -432,6 +437,8 @@ jobs:
           WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
 
   web-ui:
+    needs: changes
+    if: needs.changes.outputs.web-ui == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
