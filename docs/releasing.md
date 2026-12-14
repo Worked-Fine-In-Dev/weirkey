@@ -116,8 +116,8 @@ npm can't stage a version twice and can't see staged versions.
 
 ## Verifying a release
 
-The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. Once the
-repo is public, the `attest` job also adds GitHub-signed provenance to the wheels and the image.
+The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. The
+`attest` job also adds GitHub-signed provenance to the wheels and the image.
 Check that it came from `release.yml` on the version's tag: `--repo` alone also accepts an
 attestation from any other workflow or branch in the repository.
 

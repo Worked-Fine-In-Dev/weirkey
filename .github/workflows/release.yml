@@ -282,8 +282,7 @@ jobs:
 
   # Signed build provenance for the wheels and the image (verify with `gh attestation verify`).
   # A separate job without the `release` environment, so its OIDC token can't publish to PyPI.
-  # GitHub only offers attestations on private repos with Enterprise Cloud, so this waits for
-  # the repo to be public. PyPI uploads carry their own attestations either way.
+  # PyPI uploads carry their own attestations as well.
   # The attestations are stored with GitHub, not pushed to GHCR, which denies this repo's
   # GITHUB_TOKEN; `gh attestation verify oci://...` reads them from GitHub.
   attest:
@@ -309,9 +308,7 @@ jobs:
   # Lists `weirkey mcp` in the MCP Registry (registry.modelcontextprotocol.io) as
   # com.weirkey/weirkey. The registry checks the `mcp-name:` line in the package's PyPI
   # description, so this runs after the PyPI upload. It logs in by signing with MCP_PRIVATE_KEY,
-  # a `release` environment secret whose public key is a TXT record on weirkey.com. GitHub OIDC
-  # login isn't used: the registry grants it io.github.Worked-Fine-In-Dev/* for a workflow on any
-  # branch of any org repo, whatever its environment.
+  # a `release` environment secret whose public key is a TXT record on weirkey.com.
   mcp-registry:
     needs: [pypi]
     runs-on: ubuntu-latest
