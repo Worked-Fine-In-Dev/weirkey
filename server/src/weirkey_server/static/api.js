@@ -59,7 +59,8 @@ export class Api {
             query.set("status", options.status);
         if (options.mine)
             query.set("mine", "true");
-        return this.#call("GET", query.size ? `v1/requests?${query}` : "v1/requests");
+        query.set("limit", "500");
+        return this.#call("GET", `v1/requests?${query}`);
     }
     get(id) {
         return this.#call("GET", `v1/requests/${seg(id)}`);
