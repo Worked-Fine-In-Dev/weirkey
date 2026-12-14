@@ -1,9 +1,9 @@
 """Sign-in with an OpenID Connect provider such as Okta, Microsoft Entra ID or Google.
 
-A person signs in with the provider (`weirkey login`) and sends the ID token it issued to
-Weirkey's client ID as their bearer token. Weirkey checks the token's signature against the
-provider's published keys, its issuer, audience and expiry, then acts as the human actor whose
-`external_id` is `oidc:<value of the configured claim>`.
+A person signs in with the provider (`weirkey login` or the web UI) and sends the ID token it
+issued to Weirkey's client ID as their bearer token. Weirkey checks the token's signature against
+the provider's published keys, its issuer, audience and expiry, then acts as the human actor
+whose `external_id` is `oidc:<value of the configured claim>`.
 """
 
 import logging

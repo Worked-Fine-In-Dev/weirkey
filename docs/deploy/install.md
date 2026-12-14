@@ -86,4 +86,5 @@ uv run alembic -c server/alembic.ini upgrade head
 uv run uvicorn weirkey_server.main:app --reload
 ```
 
-API docs are served at `http://localhost:8000/docs` in every setup.
+API docs are served at `http://localhost:8000/docs` in every setup, and the
+[web UI](../guides/web-ui.md) at `/ui/`.

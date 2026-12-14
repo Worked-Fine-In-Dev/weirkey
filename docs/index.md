@@ -28,6 +28,7 @@ and asking a human to do every change by hand defeats the point. Weirkey sits in
 | [MCP server](guides/mcp.md) | Claude, Cursor and any MCP client |
 | [Python SDK](guides/sdk-python.md) | Scripts and agent frameworks |
 | [CLI](guides/cli.md) | Humans and any CI system |
+| [Web UI](guides/web-ui.md) | Ask, approve and audit from a browser |
 | [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
 | [Slack](guides/slack.md) | Approve and deny from a channel |
 | [TypeScript SDK](guides/sdk-typescript.md) | Node.js, Deno and Bun |
