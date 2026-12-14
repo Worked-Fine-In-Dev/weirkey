@@ -3,6 +3,7 @@ import {
   ApiError,
   oidcConfig,
   type Actor,
+  type EvidenceEvent,
   type OidcConfig,
   type System,
   type WeirkeyRequest,
@@ -67,6 +68,12 @@ function button(label: string, onClick: () => Promise<void> | void, cls = ""): H
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+// Why intake couldn't scope the request, so the requester knows what to add.
+function unscopedReason(e: EvidenceEvent): string {
+  const reason = e.event_type === "ai.unscoped" ? e.payload.reason : undefined;
+  return typeof reason === "string" ? `: ${reason}` : "";
 }
 
 function when(iso: string | null): string {
@@ -353,7 +360,11 @@ async function showDetail(ctx: Context, id: string): Promise<void> {
       h("h3", {}, "Evidence"),
       list(
         events.map((e) =>
-          h("li", {}, `#${e.seq} ${e.event_type} · ${who(e.actor_id)} · ${when(e.created_at)}`),
+          h(
+            "li",
+            {},
+            `#${e.seq} ${e.event_type}${unscopedReason(e)} · ${who(e.actor_id)} · ${when(e.created_at)}`,
+          ),
         ),
         "No evidence recorded.",
       ),

@@ -41,6 +41,11 @@ function button(label, onClick, cls = "") {
 function message(err) {
     return err instanceof Error ? err.message : String(err);
 }
+// Why intake couldn't scope the request, so the requester knows what to add.
+function unscopedReason(e) {
+    const reason = e.event_type === "ai.unscoped" ? e.payload.reason : undefined;
+    return typeof reason === "string" ? `: ${reason}` : "";
+}
 function when(iso) {
     return iso ? new Date(iso).toLocaleString() : "—";
 }
@@ -195,7 +200,7 @@ async function showDetail(ctx, id) {
         return;
     }
     const who = (actorId) => actorLabel(actorId, ctx.me, ctx.names);
-    ctx.detail.replaceChildren(h("section", { class: "card" }, h("div", { class: "heading" }, h("h2", {}, "Request"), button("Close", () => ctx.detail.replaceChildren())), h("dl", {}, row("ID", h("code", {}, req.id)), row("Status", statusLabel(req.status)), row("Asked", req.raw_text ?? "—"), row("Why", req.justification ?? "—"), row("System", systemName(ctx, req.system_id)), row("Scope", describeScope(req)), row("Asked by", who(req.requester_id)), req.on_behalf_of_id && row("On behalf of", who(req.on_behalf_of_id)), row("Access expires", when(req.expires_at))), h("h3", {}, "Policy"), list(req.decisions.map((d) => h("li", {}, `${d.outcome}: ${d.reasons.join("; ") || "no reasons given"}`)), "No policy decision yet."), h("h3", {}, "Approvals"), list(req.approvals.map((a) => h("li", {}, `${who(a.approver_id)}: ${a.verdict}${a.comment ? ` — “${a.comment}”` : ""} · ${when(a.created_at)}`)), "No approvals yet."), req.execution && h("h3", {}, "Execution"), req.execution && h("pre", {}, JSON.stringify(req.execution, null, 2)), h("h3", {}, "Evidence"), list(events.map((e) => h("li", {}, `#${e.seq} ${e.event_type} · ${who(e.actor_id)} · ${when(e.created_at)}`)), "No evidence recorded.")));
+    ctx.detail.replaceChildren(h("section", { class: "card" }, h("div", { class: "heading" }, h("h2", {}, "Request"), button("Close", () => ctx.detail.replaceChildren())), h("dl", {}, row("ID", h("code", {}, req.id)), row("Status", statusLabel(req.status)), row("Asked", req.raw_text ?? "—"), row("Why", req.justification ?? "—"), row("System", systemName(ctx, req.system_id)), row("Scope", describeScope(req)), row("Asked by", who(req.requester_id)), req.on_behalf_of_id && row("On behalf of", who(req.on_behalf_of_id)), row("Access expires", when(req.expires_at))), h("h3", {}, "Policy"), list(req.decisions.map((d) => h("li", {}, `${d.outcome}: ${d.reasons.join("; ") || "no reasons given"}`)), "No policy decision yet."), h("h3", {}, "Approvals"), list(req.approvals.map((a) => h("li", {}, `${who(a.approver_id)}: ${a.verdict}${a.comment ? ` — “${a.comment}”` : ""} · ${when(a.created_at)}`)), "No approvals yet."), req.execution && h("h3", {}, "Execution"), req.execution && h("pre", {}, JSON.stringify(req.execution, null, 2)), h("h3", {}, "Evidence"), list(events.map((e) => h("li", {}, `#${e.seq} ${e.event_type}${unscopedReason(e)} · ${who(e.actor_id)} · ${when(e.created_at)}`)), "No evidence recorded.")));
     ctx.detail.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function askForm(ctx) {

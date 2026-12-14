@@ -66,6 +66,7 @@ export interface EvidenceEvent {
   event_type: string;
   request_id: string | null;
   actor_id: string | null;
+  payload: Record<string, unknown>;
   created_at: string;
 }
 
