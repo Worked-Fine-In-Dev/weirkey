@@ -170,7 +170,11 @@ class OidcAuth:
         return origins
 
     def subject(self, token: str) -> str | None:
-        """The verified value of the user claim, or None for any other token."""
+        """The verified value of the user claim, or None for any other token.
+
+        Raises DiscoveryUnavailable for a JWT while the provider's configuration can't be
+        loaded, so callers can tell "try again" from "not a valid token".
+        """
         try:
             jwt.get_unverified_header(token)  # not a JWT: fail before fetching any keys
             key = self._keys().get_signing_key_from_jwt(token)
@@ -188,8 +192,6 @@ class OidcAuth:
             log.warning("could not fetch signing keys for OIDC issuer %s", self.issuer)
             return None
         except jwt.PyJWTError:
-            return None
-        except DiscoveryUnavailable:
             return None
         except (httpx.HTTPError, ValueError, KeyError) as exc:
             log.warning("could not read the signing keys of %s: %s", self.issuer, exc)
