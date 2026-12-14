@@ -28,11 +28,15 @@ How it's secured:
 - `weirkey login` saves the token, readable only by you, in `~/.weirkey/login.json`, and sends
   it only to the Weirkey server you signed in to, over https (plain http only to localhost). It
   refreshes the token when it expires. `WEIRKEY_TOKEN` takes precedence when set.
-- Only the CLI uses this sign-in. The Python SDK, the MCP server and agent integrations need an
-  explicit `WEIRKEY_TOKEN`, so an agent started by a signed-in person never acts as them.
+- Only the CLI and the [web UI](web-ui.md) use this sign-in. The Python SDK, the MCP server and
+  agent integrations need an explicit `WEIRKEY_TOKEN`, so an agent started by a signed-in person
+  never acts as them.
 - To link people by email instead, set `WEIRKEY_OIDC_USER_CLAIM=email`. Weirkey then accepts
   only tokens whose `email_verified` is true, which rules out Entra ID. Prefer `sub`: some
   providers let users change their email. On Entra ID, `WEIRKEY_OIDC_USER_CLAIM=oid` links
   people by their object ID. Weirkey refuses to start with any other claim, such as
   `preferred_username`, because users can often change it and sign in as a colleague.
 - The issuer and its signing-key URL must be `https://`.
+- Weirkey reads the provider's configuration when it starts, retrying every 30 seconds until it
+  loads. Until then it answers ID tokens with 503 and `Retry-After` instead of waiting on the
+  provider, and API tokens keep working.

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
+    ui_enabled: bool = True
     kubeconfig: str | None = None
     kubernetes_access_namespace: str | None = None
     hcp_terraform_token: SecretStr | None = None

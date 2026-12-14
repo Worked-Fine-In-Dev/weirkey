@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from typing import Any
 
@@ -12,7 +13,7 @@ from jwt.algorithms import RSAAlgorithm
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
-from weirkey_server.oidc import OidcAuth
+from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth
 
 from .conftest import ADMIN_TOKEN, auth
 
@@ -52,7 +53,9 @@ def make_app(settings: Settings, oidc: OidcAuth | None):  # type: ignore[no-unty
 
 @pytest.fixture
 def app(settings: Settings):  # type: ignore[no-untyped-def]
-    app = make_app(settings, OidcAuth(ISSUER, CLIENT_ID, jwks=StaticJWKS()))
+    app = make_app(
+        settings, OidcAuth(ISSUER, CLIENT_ID, jwks=StaticJWKS(), http=discovery(ISSUER, []))
+    )
     yield app
     Base.metadata.drop_all(app.state.engine)
 
@@ -191,7 +194,10 @@ def test_rotating_a_token_needs_an_api_token(client: TestClient, make_actor) -> 
 
 
 def test_email_claim_must_not_be_unverified(settings: Settings) -> None:
-    app = make_app(settings, OidcAuth(ISSUER, CLIENT_ID, "email", jwks=StaticJWKS()))
+    app = make_app(
+        settings,
+        OidcAuth(ISSUER, CLIENT_ID, "email", jwks=StaticJWKS(), http=discovery(ISSUER, [])),
+    )
     with TestClient(app) as c:
         c.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
         jane = c.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
@@ -205,7 +211,9 @@ def test_email_claim_must_not_be_unverified(settings: Settings) -> None:
 
 
 def test_entra_object_id_claim(settings: Settings) -> None:
-    app = make_app(settings, OidcAuth(ISSUER, CLIENT_ID, "oid", jwks=StaticJWKS()))
+    app = make_app(
+        settings, OidcAuth(ISSUER, CLIENT_ID, "oid", jwks=StaticJWKS(), http=discovery(ISSUER, []))
+    )
     with TestClient(app) as c:
         c.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
         jane = c.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
@@ -267,12 +275,81 @@ def test_keys_come_from_the_discovery_document(monkeypatch: pytest.MonkeyPatch) 
 def test_discovery_must_name_the_configured_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
     oidc = OidcAuth(ISSUER, CLIENT_ID, http=discovery("https://evil.example", []))
-    assert oidc.subject(id_token()) is None
+    with pytest.raises(DiscoveryUnavailable):
+        oidc.subject(id_token())
 
 
 def test_keys_must_come_over_https(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
     http = discovery(ISSUER, [], jwks_uri="http://acme.okta.com/keys")
-    assert OidcAuth(ISSUER, CLIENT_ID, http=http).subject(id_token()) is None
+    with pytest.raises(DiscoveryUnavailable):
+        OidcAuth(ISSUER, CLIENT_ID, http=http).subject(id_token())
     with pytest.raises(ValueError, match="https"):
         OidcAuth("http://acme.okta.com", CLIENT_ID)
+
+
+def test_a_fixed_jwks_uri_is_picked_up_without_a_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
+    uris = iter(["http://acme.okta.com/keys", f"{ISSUER}/v1/keys"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": next(uris)})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    oidc = OidcAuth(ISSUER, CLIENT_ID, http=http, retry_after=0)
+    with pytest.raises(DiscoveryUnavailable):
+        oidc.subject(id_token())
+    assert oidc.subject(id_token()) == "00u-jane"
+
+
+def test_a_failed_fetch_is_not_retried_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
+    calls: list[str] = []
+    oidc = OidcAuth(ISSUER, CLIENT_ID, http=discovery("https://evil.example", calls))
+    for _ in range(5):
+        with pytest.raises(DiscoveryUnavailable):
+            oidc.subject(id_token())
+    assert len(calls) == 1
+
+
+def test_tokens_do_not_wait_for_a_fetch_in_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
+    fetching, release = threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        fetching.set()
+        release.wait(5)
+        return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": f"{ISSUER}/v1/keys"})
+
+    oidc = OidcAuth(ISSUER, CLIENT_ID, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    stop = oidc.start()
+    try:
+        assert fetching.wait(5)
+        start = time.monotonic()
+        with pytest.raises(DiscoveryUnavailable):
+            oidc.subject(id_token())
+        assert oidc.browser_origins() == ["https://acme.okta.com"]
+        assert time.monotonic() - start < 0.5
+        release.set()
+        assert oidc.loaded.wait(5)
+        assert oidc.subject(id_token()) == "00u-jane"
+    finally:
+        release.set()
+        stop.set()
+
+
+def test_tokens_get_a_retry_while_the_provider_is_unavailable(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
+    calls: list[str] = []
+    oidc = OidcAuth(ISSUER, CLIENT_ID, http=discovery("https://evil.example", calls))
+    app = make_app(settings, oidc)
+    with TestClient(app) as c:
+        r = c.get("/v1/actors/me", headers=auth(id_token()))
+        assert r.status_code == 503, r.text
+        assert r.headers["retry-after"] == "30"
+        assert c.get("/v1/actors/me", headers=auth("not-a-jwt")).status_code == 401
+        assert c.get("/v1/actors/me", headers=auth(ADMIN_TOKEN)).status_code == 200
+    assert len(calls) == 1
+    Base.metadata.drop_all(app.state.engine)

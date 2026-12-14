@@ -8,7 +8,16 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import __version__
-from weirkey_server.api.routes import actors, auth, evidence, requests, slack, systems, terraform
+from weirkey_server.api.routes import (
+    actors,
+    auth,
+    evidence,
+    requests,
+    slack,
+    systems,
+    terraform,
+    ui,
+)
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
@@ -208,6 +217,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
             ensure_bootstrap_admin(session, settings)
+        stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:
             stop = start_sweeper(
@@ -217,6 +227,8 @@ def create_app(
         yield
         if stop is not None:
             stop.set()
+        if stop_oidc is not None:
+            stop_oidc.set()
         engine.dispose()
 
     app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
@@ -248,4 +260,6 @@ def create_app(
 
     for module in (auth, actors, systems, requests, evidence, slack, terraform):
         app.include_router(module.router)
+    if settings.ui_enabled:
+        app.include_router(ui.router)
     return app

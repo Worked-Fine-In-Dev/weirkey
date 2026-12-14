@@ -1,0 +1,69 @@
+const CANCELLABLE = new Set([
+    "submitted",
+    "scoped",
+    "pending_approval",
+    "approved",
+    "executing",
+]);
+function involves(req, me) {
+    return req.requester_id === me.id || req.on_behalf_of_id === me.id;
+}
+/** Whether to offer Approve/Deny. The server makes the final call (e.g. for your own agents). */
+export function canDecide(req, me) {
+    return (req.status === "pending_approval" &&
+        me.kind === "human" &&
+        (me.is_approver || me.is_admin) &&
+        !involves(req, me) &&
+        !req.approvals.some((a) => a.approver_id === me.id));
+}
+export function canCancel(req, me) {
+    return CANCELLABLE.has(req.status) && (me.is_admin || involves(req, me));
+}
+// Actions Weirkey carries out itself. The others hand out credentials, which the web UI never
+// shows; collect those with the weirkey CLI or SDK.
+const RUN_ACTIONS = new Set([
+    "kubernetes.rollout_restart",
+    "kubernetes.scale",
+    "terraform.plan",
+    "terraform.apply",
+    "terraform.destroy",
+    "aws.apply",
+    "aws.delete",
+    "azure.apply",
+    "azure.delete",
+    "gcp.apply",
+    "gcp.delete",
+]);
+export function canExecute(req, me) {
+    return (req.status === "approved" && RUN_ACTIONS.has(req.scope?.action ?? "") && involves(req, me));
+}
+export function describeScope(req) {
+    const scope = req.scope;
+    if (!scope)
+        return "Scope not proposed yet";
+    const seconds = scope.duration_seconds;
+    // Exact, so approvers see the access they grant: never rounded down.
+    const time = seconds % 3600 === 0
+        ? `${seconds / 3600} h`
+        : seconds % 60 === 0
+            ? `${seconds / 60} min`
+            : `${seconds} s`;
+    // Parameters change what runs (e.g. replicas, workspace), so reviewers see all of them.
+    const params = Object.entries(scope.params ?? {}).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`);
+    const base = `${scope.action} on ${scope.resources.join(", ")} for ${time}`;
+    return params.length ? `${base} (${params.join(", ")})` : base;
+}
+export function policyReasons(req) {
+    return req.decisions.at(-1)?.reasons ?? [];
+}
+export function statusLabel(status) {
+    return status.replace("_", " ");
+}
+/** Who an actor ID is, as far as this person can tell. */
+export function actorLabel(id, me, names) {
+    if (id === null)
+        return "Weirkey";
+    if (id === me.id)
+        return "you";
+    return names.get(id) ?? id.slice(0, 8);
+}

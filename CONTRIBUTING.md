@@ -26,6 +26,6 @@ License](ee/LICENSE). Code outside `ee/` must never import from `ee/`.
 ## Pull requests
 
 - Keep each pull request focused on one change, with tests.
-- Run the checks described in the README's development section before pushing; CI runs the
+- Run the checks in [docs/development.md](docs/development.md) before pushing; CI runs the
   same checks.
 - Write commit messages as `type: summary` (for example `fix: ...`, `feat: ...`).

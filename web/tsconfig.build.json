@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "newLine": "lf",
+    "rootDir": "src",
+    "outDir": "../server/src/weirkey_server/static"
+  },
+  "include": ["src"]
+}
