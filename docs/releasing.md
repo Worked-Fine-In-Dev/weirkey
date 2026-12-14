@@ -59,7 +59,7 @@ in the `release` environment.
    also adds npm provenance to each version.
 8. **MCP Registry.** The `mcp-registry` job logs in as `weirkey.com`, which grants the
    `com.weirkey/*` namespace. Generate an Ed25519 key pair, publish the public key as a TXT record
-   on `weirkey.com` (managed in wfid-cloudflare), and store the private key as the
+   on `weirkey.com`, and store the private key as the
    `MCP_PRIVATE_KEY` secret on the `release` environment:
    ```bash
    openssl genpkey -algorithm Ed25519 -out mcp-key.pem
@@ -134,6 +134,6 @@ later can't change what runs.
 
 The MCP Registry listing `com.weirkey/weirkey` can only be published with `MCP_PRIVATE_KEY`, so it
 needs the same approval as the other artifacts. Whoever can change `weirkey.com`'s DNS can replace
-its TXT record, so keep write access to wfid-cloudflare and its Cloudflare token as tight as
-this repo's. The earlier `io.github.Worked-Fine-In-Dev/weirkey` listing is no longer updated, and
-any workflow in an org repository can still publish under that name.
+its TXT record, so keep access to that DNS zone as tight as this repo's. The earlier
+`io.github.Worked-Fine-In-Dev/weirkey` listing is no longer updated, and any workflow in an org
+repository can still publish under that name.
