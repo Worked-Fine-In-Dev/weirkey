@@ -1,8 +1,8 @@
 # Quickstart: 5 minutes
 
 You'll run Weirkey, let an AI agent ask for a restart in plain language, watch policy send it to
-a human, approve it as someone else, and read the evidence. The last step makes the change on a
-local Kubernetes cluster.
+a human, have a second person approve it, and read the evidence. The last step makes the change
+on a local Kubernetes cluster.
 
 Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `openssl` and `jq`. The
 last step also needs [kind](https://kind.sigs.k8s.io/) and `kubectl`.
@@ -58,7 +58,7 @@ built-in rules did this with no LLM; point `WEIRKEY_LLM_URL` at a model to handl
 ([AI intake](guides/intake.md)). Without a policy engine, every request needs a human
 ([Policy](guides/policy.md)).
 
-## 4. Approve it, as someone else
+## 4. A second person approves it
 
 ```bash
 REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey list --json | jq -r '.[0].id')
