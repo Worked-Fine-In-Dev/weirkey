@@ -59,6 +59,7 @@ jobs:
               - examples/prefect/**
             dagster:
               - *server
+              - examples/dagster/**
             crewai:
               - *sdk
             kubeflow:
