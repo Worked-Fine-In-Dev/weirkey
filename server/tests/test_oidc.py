@@ -276,3 +276,15 @@ def test_keys_must_come_over_https(monkeypatch: pytest.MonkeyPatch) -> None:
     assert OidcAuth(ISSUER, CLIENT_ID, http=http).subject(id_token()) is None
     with pytest.raises(ValueError, match="https"):
         OidcAuth("http://acme.okta.com", CLIENT_ID)
+
+
+def test_a_fixed_jwks_uri_is_picked_up_without_a_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: jwks_data())
+    uris = iter(["http://acme.okta.com/keys", f"{ISSUER}/v1/keys"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"issuer": ISSUER, "jwks_uri": next(uris)})
+
+    oidc = OidcAuth(ISSUER, CLIENT_ID, http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert oidc.subject(id_token()) is None
+    assert oidc.subject(id_token()) == "00u-jane"

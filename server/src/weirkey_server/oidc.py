@@ -94,8 +94,9 @@ class OidcAuth:
     def _keys(self) -> jwt.PyJWKClient:
         with self._lock:
             if self._jwks is None:
-                jwks_uri = str(self._discovery()["jwks_uri"])
+                jwks_uri = str(self._discovery().get("jwks_uri"))
                 if not jwks_uri.startswith("https://"):
+                    self._doc = None  # fetch it again next time, in case the provider fixes it
                     raise ValueError(f"{self.issuer} has a jwks_uri that isn't https://")
                 self._jwks = jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10)
             return self._jwks
