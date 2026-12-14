@@ -39,7 +39,10 @@ _HOST = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 def _origin(url: object) -> str | None:
     if not isinstance(url, str) or not url.startswith("https://"):
         return None
-    netloc = urlsplit(url).netloc
+    try:
+        netloc = urlsplit(url).netloc
+    except ValueError:
+        return None
     return f"https://{netloc}" if _HOST.fullmatch(netloc) else None
 
 
@@ -82,10 +85,12 @@ class OidcAuth:
             try:
                 resp = http.get(url)
                 resp.raise_for_status()
-                doc: dict[str, Any] = resp.json()
+                doc = resp.json()
             finally:
                 if self._http is None:
                     http.close()
+            if not isinstance(doc, dict):
+                raise ValueError(f"{url} isn't a JSON object")
             if doc.get("issuer") != self.issuer:
                 raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
             self._doc = doc

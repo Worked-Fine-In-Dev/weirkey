@@ -16,7 +16,7 @@ def make_app(settings: Settings, oidc: OidcAuth | None = None, **changes: object
     return app
 
 
-def discovery(doc: dict[str, object] | None, status: int = 200) -> httpx.Client:
+def discovery(doc: object, status: int = 200) -> httpx.Client:
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == f"{ISSUER}/.well-known/openid-configuration"
         return httpx.Response(status, json=doc)
@@ -88,6 +88,7 @@ def test_csp_skips_token_endpoints_that_are_not_plain_https_hosts(settings: Sett
         "http://oauth2.googleapis.com/token",
         "https://evil.example.com; script-src *",
         "https://user@evil.example.com/token",
+        "https://[not-a-host/token",
         None,
     ):
         doc = {"issuer": ISSUER, "token_endpoint": token_endpoint}
@@ -97,6 +98,9 @@ def test_csp_skips_token_endpoints_that_are_not_plain_https_hosts(settings: Sett
 
 
 def test_csp_still_serves_the_page_when_discovery_fails(settings: Settings) -> None:
-    oidc = OidcAuth(ISSUER, "client", http=discovery(None, status=503))
-    with TestClient(make_app(settings, oidc)) as c:
-        assert csp(c)["connect-src"] == "'self' https://accounts.google.com"
+    for oidc in (
+        OidcAuth(ISSUER, "client", http=discovery(None, status=503)),
+        OidcAuth(ISSUER, "client", http=discovery(["not", "an", "object"])),
+    ):
+        with TestClient(make_app(settings, oidc)) as c:
+            assert csp(c)["connect-src"] == "'self' https://accounts.google.com"
