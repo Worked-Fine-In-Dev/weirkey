@@ -119,17 +119,8 @@ async function beginSignIn(config: OidcConfig): Promise<void> {
 }
 
 async function finishSignIn(params: URLSearchParams): Promise<void> {
-  const raw = sessionStorage.getItem(PENDING_KEY);
-  sessionStorage.removeItem(PENDING_KEY);
-  const error = params.get("error");
-  if (error) throw new Error(`sign-in failed: ${params.get("error_description") ?? error}`);
-  const pending = raw ? (JSON.parse(raw) as oidc.Pending) : null;
-  const code = params.get("code");
-  // The state ties the response to the sign-in this tab started (CSRF protection).
-  if (!pending || !code || params.get("state") !== pending.state) {
-    throw new Error("that sign-in wasn't started here; sign in again");
-  }
-  save({ kind: "oidc", value: await oidc.exchange(pending, code) });
+  const idToken = await oidc.finishSignIn(params, sessionStorage, PENDING_KEY);
+  if (idToken) save({ kind: "oidc", value: idToken });
 }
 
 async function showSignIn(notice: string | null): Promise<void> {
