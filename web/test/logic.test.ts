@@ -66,6 +66,8 @@ test("scopes and reasons read plainly", () => {
     scope: { action: "kubernetes.scale", resources: ["deployment/a"], duration_seconds: 900, params: { replicas: 3 } },
   });
   assert.equal(describeScope(scaled), "kubernetes.scale on deployment/a for 15 min (replicas=3)");
+  const odd = req({ scope: { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 3629 } });
+  assert.equal(describeScope(odd), "kubernetes.logs on pod/x for 3629 s");
   assert.equal(describeScope(req({ scope: null })), "Scope not proposed yet");
   assert.deepEqual(policyReasons(req()), ["prod needs a human"]);
 });

@@ -41,8 +41,13 @@ export function describeScope(req) {
     const scope = req.scope;
     if (!scope)
         return "Scope not proposed yet";
-    const minutes = Math.round(scope.duration_seconds / 60);
-    const time = minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
+    const seconds = scope.duration_seconds;
+    // Exact, so approvers see the access they grant: never rounded down.
+    const time = seconds % 3600 === 0
+        ? `${seconds / 3600} h`
+        : seconds % 60 === 0
+            ? `${seconds / 60} min`
+            : `${seconds} s`;
     // Parameters change what runs (e.g. replicas, workspace), so reviewers see all of them.
     const params = Object.entries(scope.params ?? {}).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`);
     const base = `${scope.action} on ${scope.resources.join(", ")} for ${time}`;
