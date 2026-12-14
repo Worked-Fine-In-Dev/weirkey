@@ -285,6 +285,11 @@ async function start(notice) {
     }
 }
 async function boot() {
+    // https://, or http://localhost. Elsewhere tokens would cross the network in plain text.
+    if (!window.isSecureContext) {
+        root.replaceChildren(h("p", { class: "error", role: "alert" }, "Open Weirkey over https:// to sign in."));
+        return;
+    }
     const params = new URLSearchParams(location.search);
     let notice = null;
     if (params.has("code") || params.has("error")) {

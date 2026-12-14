@@ -497,6 +497,13 @@ async function start(notice: string | null): Promise<void> {
 }
 
 async function boot(): Promise<void> {
+  // https://, or http://localhost. Elsewhere tokens would cross the network in plain text.
+  if (!window.isSecureContext) {
+    root.replaceChildren(
+      h("p", { class: "error", role: "alert" }, "Open Weirkey over https:// to sign in."),
+    );
+    return;
+  }
   const params = new URLSearchParams(location.search);
   let notice: string | null = null;
   if (params.has("code") || params.has("error")) {
