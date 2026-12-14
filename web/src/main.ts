@@ -18,11 +18,12 @@ import {
 } from "./logic.ts";
 import * as oidc from "./oidc.ts";
 
-// Kept for this tab only, and sent only to this server.
-const TOKEN_KEY = "weirkey.token";
-const PENDING_KEY = "weirkey.signin";
 // The UI is at <server>/ui/, so this is the server's URL, also behind a path prefix.
 const BASE = new URL("..", location.href).href;
+// Kept for this tab only, and sent only to this server: deployments behind different path
+// prefixes of one origin share sessionStorage, so the keys name the server.
+const TOKEN_KEY = `weirkey.token:${BASE}`;
+const PENDING_KEY = `weirkey.signin:${BASE}`;
 const root = document.getElementById("app") as HTMLElement;
 
 interface Saved {
