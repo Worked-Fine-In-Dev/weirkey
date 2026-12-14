@@ -133,7 +133,4 @@ Deploy the image by digest (`weirkey-server@sha256:...`), not by tag, so a tag t
 later can't change what runs.
 
 The MCP Registry listing `com.weirkey/weirkey` can only be published with `MCP_PRIVATE_KEY`, so it
-needs the same approval as the other artifacts. Whoever can change `weirkey.com`'s DNS can replace
-its TXT record, so keep access to that DNS zone as tight as this repo's. The earlier
-`io.github.Worked-Fine-In-Dev/weirkey` listing is no longer updated, and any workflow in an org
-repository can still publish under that name.
+needs the same approval as the other artifacts.
