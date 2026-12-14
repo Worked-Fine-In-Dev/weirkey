@@ -56,6 +56,8 @@ test("requesters cancel open requests and run approved changes", () => {
   assert.equal(canExecute(req({ status: "approved" }), lee), false);
   const creds = req({ status: "approved", scope: { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 60 } });
   assert.equal(canExecute(creds, dana), false);
+  const cloud = req({ status: "approved", scope: { action: "aws.apply", resources: ["buckets.s3.services.k8s.aws/b"], duration_seconds: 60 } });
+  assert.equal(canExecute(cloud, dana), true);
 });
 
 test("scopes and reasons read plainly", () => {

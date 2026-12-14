@@ -35,6 +35,12 @@ const RUN_ACTIONS: ReadonlySet<string> = new Set([
   "terraform.plan",
   "terraform.apply",
   "terraform.destroy",
+  "aws.apply",
+  "aws.delete",
+  "azure.apply",
+  "azure.delete",
+  "gcp.apply",
+  "gcp.delete",
 ]);
 
 export function canExecute(req: WeirkeyRequest, me: Actor): boolean {
