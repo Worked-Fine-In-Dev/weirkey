@@ -1,6 +1,6 @@
 [project]
 name = "weirkey-server"
-version = "0.2.3"
+version = "0.3.0"
 description = "Weirkey control plane: request API, policy decisions, approvals, executors and evidence"
 readme = "README.md"
 requires-python = ">=3.12"

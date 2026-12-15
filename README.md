@@ -12,7 +12,7 @@ evidence log.
 [How it works](docs/concepts.md) ·
 [Install](docs/deploy/install.md)
 
-> Status: 0.2. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
+> Status: 0.3. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
 > sign-in, the web UI, the Kubernetes and Terraform executors, cloud resources (AWS, Azure, Google), the CI
 > gate, the evidence log, the Python and TypeScript SDKs, the MCP server, pipeline and
 > agent-framework integrations, Docker Compose and the Helm chart work today. Upgrading from
