@@ -1,9 +1,9 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 from sqlalchemy import select
 
 from weirkey_server import evidence
-from weirkey_server.api.deps import ActorDep, AdminDep, SessionDep
-from weirkey_server.errors import ConflictError
+from weirkey_server.api.deps import ActorDep, AdminDep, ExecutorsDep, SessionDep
+from weirkey_server.errors import ConflictError, InvalidInputError
 from weirkey_server.models import System
 from weirkey_server.schemas import SystemCreate, SystemOut
 
@@ -11,7 +11,19 @@ router = APIRouter(prefix="/v1/systems", tags=["systems"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=SystemOut)
-def create_system(body: SystemCreate, admin: AdminDep, session: SessionDep) -> System:
+def create_system(
+    body: SystemCreate,
+    admin: AdminDep,
+    session: SessionDep,
+    executors: ExecutorsDep,
+    request: Request,
+) -> System:
+    # Kinds no connector serves stay allowed: their requests can be asked for and approved.
+    if body.kind in request.app.state.known_connectors and body.kind not in executors:
+        enabled = ", ".join(sorted(executors)) or "none"
+        raise InvalidInputError(
+            f"the {body.kind} connector is not enabled on this server (enabled: {enabled})"
+        )
     if session.scalars(select(System).where(System.name == body.name)).first():
         raise ConflictError(f"system {body.name} already exists")
     system = System(**body.model_dump())

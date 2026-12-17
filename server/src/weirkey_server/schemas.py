@@ -136,6 +136,15 @@ class SystemOut(_Out):
     created_at: datetime
 
 
+class ConnectorOut(_Out):
+    name: str = Field(examples=["kubernetes"])
+    runners: list[str] | None = Field(
+        default=None, description="The Terraform runners enabled; null for other connectors"
+    )
+    package: str | None = Field(default=None, description="The package of a plugin connector")
+    version: str | None = None
+
+
 class Scope(BaseModel):
     """A precise, least-privilege description of what is being asked for."""
 

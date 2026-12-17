@@ -102,7 +102,7 @@ def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executo
     kind = req.system.kind if req.system else None
     executor = executors.get(kind or "")
     if executor is None:
-        raise InvalidInputError(f"no executor for systems of kind {kind!r}")
+        raise InvalidInputError(f"no connector for systems of kind {kind!r} is enabled here")
     return executor
 
 

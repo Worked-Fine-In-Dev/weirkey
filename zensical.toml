@@ -30,6 +30,7 @@ nav = [
   ] },
   { "Deploy" = [
     { "Install" = "deploy/install.md" },
+    { "Choose connectors" = "deploy/connectors.md" },
     { "Configuration" = "reference/configuration.md" },
     { "Upgrading to 0.2" = "upgrading.md" },
   ] },

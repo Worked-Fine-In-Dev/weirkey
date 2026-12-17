@@ -25,6 +25,7 @@
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
 | `WEIRKEY_UI_ENABLED`              | `true` (web UI at `/ui/`) |
+| `WEIRKEY_CONNECTORS`              | unset (every built-in connector; see [Choose connectors](../deploy/connectors.md)) |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |
 | `WEIRKEY_KUBERNETES_ACCESS_NAMESPACE` | unset (target namespace) |
 | `WEIRKEY_HCP_TERRAFORM_TOKEN`     | unset (HCP Terraform runs refused) |

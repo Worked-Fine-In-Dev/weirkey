@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
     ui_enabled: bool = True
+    # Unset enables every built-in connector; see weirkey_server.connectors.
+    connectors: str | None = None
     kubeconfig: str | None = None
     kubernetes_access_namespace: str | None = None
     hcp_terraform_token: SecretStr | None = None

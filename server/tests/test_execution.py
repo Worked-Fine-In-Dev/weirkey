@@ -198,14 +198,16 @@ def test_lapsed_approval_cannot_collect(client, fake, approved, session) -> None
     assert fake.issued == []
 
 
-def test_no_executor_for_system_kind(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
-    tf = client.post(
-        "/v1/systems", json={"name": "tf", "kind": "terraform", "environment": "staging"}
-    ).json()
-    rid, dev, _ = approved(system=tf)
+@pytest.mark.parametrize("kind", ["terraform", "other"])
+def test_no_executor_for_system_kind(client, fake, approved, kind) -> None:  # type: ignore[no-untyped-def]
+    # Registered while its connector was enabled, then the connector was turned off.
+    client.app.state.executors[kind] = fake
+    tf = client.post("/v1/systems", json={"name": "tf", "kind": kind, "environment": "staging"})
+    del client.app.state.executors[kind]
+    rid, dev, _ = approved(system=tf.json())
     r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
     assert r.status_code == 422
-    assert "terraform" in r.json()["detail"]
+    assert r.json()["detail"] == f"no connector for systems of kind {kind!r} is enabled here"
     assert _status(client, rid) == "approved"
 
 
