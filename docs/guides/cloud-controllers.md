@@ -162,7 +162,8 @@ groups are your own, so `kinds` is the only list of what requests may create.
   first gave it, and a later edit of the Composition doesn't change it. A new object gets the
   Composition's latest revision when Weirkey creates it, so an edit made between approval and
   execution does apply to it. To rule that out, pin a revision with `composition_revisions`, a
-  map from type to CompositionRevision name (`kubectl get compositionrevisions`). The evidence
+  map from type to the name of one of its Composition's revisions (`kubectl get
+  compositionrevisions`). The evidence
   records the Composition Crossplane used as `composition`, which differs from the configured
   one if the XRD enforces another, and for composite resources the revision as
   `composition_revision`. A claim's revision is on its composite resource.

@@ -980,12 +980,17 @@ class CrossplaneExecutor(ControllerExecutor):
                 '"ClusterProviderConfig", "name": ...}'
             )
         revisions = cfg.get("composition_revisions") or {}
+        # Crossplane names a revision <composition>-<7 hex digits>, and runs a pinned revision
+        # even if it belongs to another Composition.
         if not isinstance(revisions, dict) or not all(
-            k in compositions and isinstance(v, str) and NAME.match(v) for k, v in revisions.items()
+            k in compositions
+            and isinstance(v, str)
+            and re.fullmatch(re.escape(compositions[k]) + r"-[0-9a-f]{7}", v)
+            for k, v in revisions.items()
         ):
             raise InvalidInputError(
                 "config.composition_revisions must map types in config.compositions to "
-                "CompositionRevision names"
+                "revisions of their Composition, e.g. postgres-aws-1a2b3c4"
             )
         plan["compositions"] = compositions
         plan["composition_revisions"] = revisions

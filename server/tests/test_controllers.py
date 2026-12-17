@@ -1394,11 +1394,11 @@ def test_crossplane_claims_take_the_composition_at_the_top(fake: FakeCluster) ->
 
 @pytest.mark.parametrize("categories", [["composite"], ["claim"]])
 def test_crossplane_pins_a_configured_revision(fake: FakeCluster, categories: list[str]) -> None:
-    revisions = {PG: "postgres-aws-9f8e7d"}
+    revisions = {PG: "postgres-aws-9f8e7d6"}
     xp_run(fake, xp_status("True", "True"), categories, composition_revisions=revisions)
     spec = fake.applied[0]["spec"]
     pin = spec["crossplane"] if categories == ["composite"] else spec
-    assert pin["compositionRevisionRef"] == {"name": "postgres-aws-9f8e7d"}
+    assert pin["compositionRevisionRef"] == {"name": "postgres-aws-9f8e7d6"}
 
 
 def test_crossplane_records_an_enforced_composition(fake: FakeCluster) -> None:
@@ -1493,6 +1493,8 @@ def test_crossplane_plan_allows_refs_in_the_namespace_and_free_form_maps() -> No
         ({"provider_config": {"kind": "Secret", "name": "x"}}, "config.provider_config"),
         ({"composition_revisions": {"other.example.org": "x"}}, "config.composition_revisions"),
         ({"composition_revisions": {PG: 1}}, "config.composition_revisions"),
+        ({"composition_revisions": {PG: "postgres-gcp-1a2b3c4"}}, "config.composition_revisions"),
+        ({"composition_revisions": {PG: "postgres-aws-x-1a2b3c4"}}, "config.composition_revisions"),
     ],
 )
 def test_crossplane_plan_refuses_bad_config(config: dict[str, Any], match: str) -> None:
