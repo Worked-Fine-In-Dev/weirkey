@@ -44,8 +44,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-migrate", action="store_true", help="skip database migrations")
-    commands = parser.add_subparsers(dest="command")
-    commands.add_parser("serve", help="apply migrations, then serve the API (the default)")
+    commands = parser.add_subparsers(dest="command", title="commands (default: serve)")
     commands.add_parser("connectors", help="list connectors and which are enabled")
     args = parser.parse_args(argv)
     if args.command == "connectors":
