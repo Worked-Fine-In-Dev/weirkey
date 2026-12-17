@@ -104,9 +104,22 @@ def test_systems_of_disabled_connectors_are_refused(settings: Settings) -> None:
         assert "terraform connector is not enabled on this server (enabled: kubernetes)" in r.text
         ok = client.post("/v1/systems", json={**body, "name": "k", "kind": "kubernetes"})
         assert ok.status_code == 201
+        tf = {**body, "kind": "terraform", "config": {"runner": "jenkins"}}
+        assert client.post("/v1/systems", json={**tf, "name": "j"}).status_code == 422
         # A kind no connector serves can still be asked for and approved, as before.
         other = client.post("/v1/systems", json={**body, "name": "o", "kind": "other"})
         assert other.status_code == 201
+
+
+def test_systems_of_disabled_terraform_runners_are_refused(settings: Settings) -> None:
+    with serve(settings, "terraform:github-actions") as client:
+        client.headers.update(ADMIN)
+        body = {"kind": "terraform", "environment": "prod"}
+        r = client.post("/v1/systems", json={**body, "name": "j", "config": {"runner": "jenkins"}})
+        assert r.status_code == 422
+        assert r.json()["detail"] == "the Terraform runner jenkins is not enabled on this server"
+        gh = {**body, "name": "g", "config": {"runner": "github-actions"}}
+        assert client.post("/v1/systems", json=gh).status_code == 201
 
 
 def test_terraform_routes_are_off_without_terraform(settings: Settings) -> None:
@@ -153,7 +166,7 @@ def test_disabled_connector_modules_are_not_imported() -> None:
 def test_cli_lists_connectors(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
     monkeypatch.setattr(connectors, "plugins", lambda: {"acme": ACME})
     monkeypatch.setenv("WEIRKEY_CONNECTORS", "kubernetes,terraform:flux")
-    cli.main(["connectors"])
+    cli.main(["connectors"])  # lists, without migrating or serving
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == ["kubernetes", "enabled"]
     assert lines[1].split() == ["terraform", "enabled", "(runners:", "flux)"]
