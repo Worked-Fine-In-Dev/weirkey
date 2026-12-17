@@ -75,13 +75,15 @@ def _conditions(obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {c["type"]: c for c in found if isinstance(c, dict) and "type" in c}
 
 
-def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool:
+def _current(
+    obj: dict[str, Any], cond: dict[str, Any], generation: int, strict: bool = False
+) -> bool:
     """Whether a condition describes this generation of the spec, not an earlier one.
 
-    Controllers that report no observed generation at all are taken at their word.
+    Controllers that report no observed generation at all are taken at their word, unless strict.
     """
     seen = cond.get("observedGeneration", (obj.get("status") or {}).get("observedGeneration"))
-    return not isinstance(seen, int) or seen >= generation
+    return seen >= generation if isinstance(seen, int) else not strict
 
 
 SPEC_DIGEST = "weirkey.dev/spec-sha256"
@@ -123,6 +125,10 @@ class ControllerExecutor:
     ready_conditions: tuple[str, ...] = ("Ready",)
     # Whether every ready condition must be True, not just one of them.
     ready_needs_all = False
+    # Whether a ready condition without an observed generation is taken as stale.
+    ready_needs_generation = False
+    # Kubernetes propagationPolicy of deletes; None leaves the API server's default.
+    delete_propagation: str | None = None
     # Annotation values that make the controller keep the cloud resource when the object goes.
     keeps_on_delete: dict[str, set[str]] = {}
     # Annotation values that make the controller leave the cloud resource as it is on apply.
@@ -427,7 +433,9 @@ class ControllerExecutor:
                     # (Controllers filling in defaults bump the generation but keep it.)
                     return {**result, "superseded_by_generation": newer}
                 if done(
-                    c.get("status") == "True" and _current(current, c, generation) for c in ready
+                    c.get("status") == "True"
+                    and _current(current, c, generation, self.ready_needs_generation)
+                    for c in ready
                 ):
                     result["ready"] = True
                     return result
@@ -445,7 +453,7 @@ class ControllerExecutor:
         meta = current["metadata"]
         kept = self._kept(current)
         # Only the object that was checked is deleted, never a replacement.
-        obj.delete(meta["uid"])
+        obj.delete(meta["uid"], self.delete_propagation)
         # Finalizers keep the object until the controller has deleted the cloud resource.
         while obj.get() is not None:
             if time.monotonic() >= deadline:
@@ -499,8 +507,10 @@ class _Object:
         applied: dict[str, Any] = json.loads(resp.data)
         return applied
 
-    def delete(self, uid: str) -> None:
-        options = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid))
+    def delete(self, uid: str, propagation: str | None = None) -> None:
+        options = client.V1DeleteOptions(
+            preconditions=client.V1Preconditions(uid=uid), propagation_policy=propagation
+        )
         try:
             self._api.delete_namespaced_custom_object(
                 *self._args, body=options, _request_timeout=TIMEOUT
@@ -936,6 +946,9 @@ class CrossplaneExecutor(ControllerExecutor):
     example = "postgresinstances.platform.example.org/orders-db"
     ready_conditions = ("Ready", "Synced")
     ready_needs_all = True
+    ready_needs_generation = True
+    # The object stays until the resources it composed are gone, so a delete isn't done early.
+    delete_propagation = "Foreground"
     skips_apply = {CROSSPLANE_PAUSED: {"true"}}
 
     def plan(self, grant: Grant) -> dict[str, Any]:
@@ -966,7 +979,16 @@ class CrossplaneExecutor(ControllerExecutor):
                 'config.provider_config must be {"kind": "ProviderConfig" or '
                 '"ClusterProviderConfig", "name": ...}'
             )
+        revisions = cfg.get("composition_revisions") or {}
+        if not isinstance(revisions, dict) or not all(
+            k in compositions and isinstance(v, str) and NAME.match(v) for k, v in revisions.items()
+        ):
+            raise InvalidInputError(
+                "config.composition_revisions must map types in config.compositions to "
+                "CompositionRevision names"
+            )
         plan["compositions"] = compositions
+        plan["composition_revisions"] = revisions
         plan["provider_config"] = provider
         spec = plan.get("spec")
         if spec is not None:
@@ -1003,12 +1025,18 @@ class CrossplaneExecutor(ControllerExecutor):
             composition = plan["compositions"].get(ref)
             if composition is None:
                 raise ExecutorError(f"config.compositions names no Composition for {ref}")
-            pin = {"compositionRef": {"name": composition}, "compositionUpdatePolicy": "Manual"}
+            pin: dict[str, Any] = {
+                "compositionRef": {"name": composition},
+                "compositionUpdatePolicy": "Manual",
+            }
+            revision = plan.get("composition_revisions", {}).get(ref)
+            if revision is not None:
+                pin["compositionRevisionRef"] = {"name": revision}
             # v2 composite resources keep these under spec.crossplane; claims at the top.
             if "composite" in obj.categories:
                 spec["crossplane"] = pin
             else:
-                spec.update(pin)
+                spec.update(pin, compositeDeletePolicy="Foreground")
         else:
             raise ExecutorError(f"{ref} isn't a Crossplane managed, composite or claim type")
         manifest["spec"] = spec
@@ -1018,12 +1046,17 @@ class CrossplaneExecutor(ControllerExecutor):
         self, obj: "_Object", applied: dict[str, Any], deadline: float
     ) -> dict[str, Any]:
         result = super()._wait_ready(obj, applied, deadline)
-        if "composite" not in obj.categories:
-            return result  # a claim's revision is on its cluster-scoped composite resource
-        # Crossplane sets the revision once it first reconciles; record the one in use.
+        if "managed" in obj.categories:
+            return result
+        # Record what Crossplane uses: an XRD's enforced Composition replaces the configured one,
+        # and Crossplane picks the revision when it first reconciles. A claim's revision is on
+        # its cluster-scoped composite resource.
         spec = (obj.get() or applied).get("spec") or {}
-        revision = ((spec.get("crossplane") or {}).get("compositionRevisionRef") or {}).get("name")
-        return {**result, "composition_revision": revision}
+        pin = (spec.get("crossplane") or {}) if "composite" in obj.categories else spec
+        used = {"composition": (pin.get("compositionRef") or {}).get("name")}
+        if "composite" in obj.categories:
+            used["composition_revision"] = (pin.get("compositionRevisionRef") or {}).get("name")
+        return {**result, **used}
 
     def _kept(self, current: dict[str, Any]) -> bool:
         meta, spec = current["metadata"], current.get("spec") or {}

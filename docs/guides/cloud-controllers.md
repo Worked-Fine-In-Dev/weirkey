@@ -157,11 +157,15 @@ Each system's `config`:
 groups are your own, so `kinds` is the only list of what requests may create.
 
 - **The Composition is the system's choice.** `compositions` names the Composition of each
-  composite or claim type. Weirkey sets it with `compositionUpdatePolicy: Manual`, so an object
-  stays on the Composition revision Crossplane first gave it, and a later edit of the
-  Composition can't change what was approved. For composite resources, the evidence records
-  that revision as `composition_revision`; a claim's is on its composite resource. A type
-  without a Composition here is refused.
+  composite or claim type, and a type without one is refused. Weirkey sets it with
+  `compositionUpdatePolicy: Manual`, so an object stays on the Composition revision Crossplane
+  first gave it, and a later edit of the Composition doesn't change it. A new object gets the
+  Composition's latest revision when Weirkey creates it, so an edit made between approval and
+  execution does apply to it. To rule that out, pin a revision with `composition_revisions`, a
+  map from type to CompositionRevision name (`kubectl get compositionrevisions`). The evidence
+  records the Composition Crossplane used as `composition`, which differs from the configured
+  one if the XRD enforces another, and for composite resources the revision as
+  `composition_revision`. A claim's revision is on its composite resource.
 - **So are the credentials.** Managed resources get the system's `provider_config` as
   `providerConfigRef`. A managed resource type is refused without one, so a request can't fall
   back to the `default` ClusterProviderConfig. Composite resources and claims get their
@@ -179,12 +183,15 @@ groups are your own, so `kinds` is the only list of what requests may create.
 - **Paused objects** (`crossplane.io/paused: "true"`) are refused: Crossplane wouldn't apply
   their spec or delete them.
 
-A request is done when both `Ready` and `Synced` are `True` for its generation. Crossplane keeps
+A request is done when both `Ready` and `Synced` are `True` and report its generation as
+observed. Crossplane keeps
 retrying errors, so a request that isn't ready by `wait_seconds` (or the end of the approval
 window) completes with `"ready": false`. A delete of a managed resource whose
 `managementPolicies` leave out `Delete`, or whose `deletionPolicy` is `Orphan`, records
-`"cloud_resource_kept": true`. For composite resources and claims, the Composition decides what
-happens to the resources it created, so check its managed resources' policies.
+`"cloud_resource_kept": true`. Weirkey deletes with foreground propagation, and gives claims
+`compositeDeletePolicy: Foreground`, so a delete is done only once the resources an object
+composed are gone. Their own policies decide whether the cloud resources go too, so check the
+managed resources' policies in your Compositions.
 
 ## Cloud resources through GitOps (Argo CD)
 

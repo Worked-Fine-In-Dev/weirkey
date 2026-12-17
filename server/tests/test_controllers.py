@@ -463,6 +463,7 @@ class FakeCluster:
     def delete_namespaced_custom_object(
         self, group: str, version: str, ns: str, plural: str, name: str, **kw: Any
     ) -> Any:
+        self.propagation = kw["body"].propagation_policy
         if kw["body"].preconditions.uid != self.objects[name]["metadata"]["uid"]:
             raise ApiException(status=409, reason="Conflict")
         if self.finalize:
@@ -1363,6 +1364,7 @@ def test_crossplane_composite_pins_the_configured_composition(fake: FakeCluster)
         f"{PG}/orders-db": {
             "generation": 1,
             "ready": True,
+            "composition": "postgres-aws",
             "composition_revision": "postgres-aws-1a2b3c",
         }
     }
@@ -1377,12 +1379,44 @@ def test_crossplane_composite_pins_the_configured_composition(fake: FakeCluster)
 
 def test_crossplane_claims_take_the_composition_at_the_top(fake: FakeCluster) -> None:
     out = xp_run(fake, xp_status("True", "True"), ["claim"])
-    assert out["resources"][f"{PG}/orders-db"] == {"generation": 1, "ready": True}
+    assert out["resources"][f"{PG}/orders-db"] == {
+        "generation": 1,
+        "ready": True,
+        "composition": "postgres-aws",
+    }
     assert fake.applied[0]["spec"] == {
         "size": "small",
         "compositionRef": {"name": "postgres-aws"},
         "compositionUpdatePolicy": "Manual",
+        "compositeDeletePolicy": "Foreground",
     }
+
+
+@pytest.mark.parametrize("categories", [["composite"], ["claim"]])
+def test_crossplane_pins_a_configured_revision(fake: FakeCluster, categories: list[str]) -> None:
+    revisions = {PG: "postgres-aws-9f8e7d"}
+    xp_run(fake, xp_status("True", "True"), categories, composition_revisions=revisions)
+    spec = fake.applied[0]["spec"]
+    pin = spec["crossplane"] if categories == ["composite"] else spec
+    assert pin["compositionRevisionRef"] == {"name": "postgres-aws-9f8e7d"}
+
+
+def test_crossplane_records_an_enforced_composition(fake: FakeCluster) -> None:
+    def enforce(obj: dict[str, Any]) -> None:
+        pin = {**obj["spec"]["crossplane"], "compositionRef": {"name": "enforced"}}
+        obj["spec"] = {**obj["spec"], "crossplane": pin}
+        xp_status("True", "True")(obj)
+
+    out = xp_run(fake, enforce, ["composite"])
+    assert out["resources"][f"{PG}/orders-db"]["composition"] == "enforced"
+
+
+def test_crossplane_conditions_without_a_generation_are_stale(fake: FakeCluster) -> None:
+    def no_generation(obj: dict[str, Any]) -> None:
+        obj["status"] = {"conditions": [{"type": t, "status": "True"} for t in ("Ready", "Synced")]}
+
+    out = xp_run(fake, no_generation, ["claim"], wait_seconds=0)
+    assert out["resources"][f"{PG}/orders-db"]["ready"] is False
 
 
 def test_crossplane_managed_resources_get_the_systems_provider_config(fake: FakeCluster) -> None:
@@ -1457,6 +1491,8 @@ def test_crossplane_plan_allows_refs_in_the_namespace_and_free_form_maps() -> No
         ({"compositions": {PG: "Not A Name"}}, "config.compositions"),
         ({"provider_config": {"name": "x"}}, "config.provider_config"),
         ({"provider_config": {"kind": "Secret", "name": "x"}}, "config.provider_config"),
+        ({"composition_revisions": {"other.example.org": "x"}}, "config.composition_revisions"),
+        ({"composition_revisions": {PG: 1}}, "config.composition_revisions"),
     ],
 )
 def test_crossplane_plan_refuses_bad_config(config: dict[str, Any], match: str) -> None:
@@ -1488,6 +1524,7 @@ def test_crossplane_delete_says_when_the_cloud_resource_is_kept(
     out = xp_run(fake, lambda obj: None, ["managed"], action="crossplane.delete", params={})
     done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
     assert out["resources"] == {f"{PG}/orders-db": done}
+    assert fake.propagation == "Foreground"
 
 
 def test_crossplane_refuses_to_delete_a_paused_object(fake: FakeCluster) -> None:
