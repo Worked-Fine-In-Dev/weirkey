@@ -324,13 +324,15 @@ class ControllerExecutor:
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
         auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
         content, digest = None, None
+        spec: Any = None
         # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
         kept = not apply and current is not None and self._kept(current)
         if apply:
             self._check_apply(ref, current, plan)
             manifest = self._manifest(plan, obj, group, version, kind, current)
             # Marks the live object as applied from this spec, so a stale one isn't taken for it.
-            digest = hashlib.sha256(json.dumps(plan["spec"], sort_keys=True).encode()).hexdigest()
+            spec = manifest["spec"]
+            digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
             manifest["metadata"]["annotations"] = {
                 **(manifest["metadata"]["annotations"] or {}),
                 SPEC_DIGEST: digest,
@@ -363,7 +365,7 @@ class ControllerExecutor:
                 apply
                 and found is not None
                 and _applied(found, digest)
-                and _within(plan["spec"], found.get("spec"))
+                and _within(spec, found.get("spec"))
             ):
                 if not _ours(found):
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
