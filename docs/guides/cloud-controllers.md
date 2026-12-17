@@ -159,8 +159,9 @@ groups are your own, so `kinds` is the only list of what requests may create.
 - **The Composition is the system's choice.** `compositions` names the Composition of each
   composite or claim type. Weirkey sets it with `compositionUpdatePolicy: Manual`, so an object
   stays on the Composition revision Crossplane first gave it, and a later edit of the
-  Composition can't change what was approved. The evidence records that revision as
-  `composition_revision`. A type without a Composition here is refused.
+  Composition can't change what was approved. For composite resources, the evidence records
+  that revision as `composition_revision`; a claim's is on its composite resource. A type
+  without a Composition here is refused.
 - **So are the credentials.** Managed resources get the system's `provider_config` as
   `providerConfigRef`. A managed resource type is refused without one, so a request can't fall
   back to the `default` ClusterProviderConfig. Composite resources and claims get their

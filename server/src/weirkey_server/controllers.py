@@ -1018,13 +1018,11 @@ class CrossplaneExecutor(ControllerExecutor):
         self, obj: "_Object", applied: dict[str, Any], deadline: float
     ) -> dict[str, Any]:
         result = super()._wait_ready(obj, applied, deadline)
-        if "managed" in obj.categories:
-            return result
+        if "composite" not in obj.categories:
+            return result  # a claim's revision is on its cluster-scoped composite resource
         # Crossplane sets the revision once it first reconciles; record the one in use.
         spec = (obj.get() or applied).get("spec") or {}
-        revision = ((spec.get("crossplane") or spec).get("compositionRevisionRef") or {}).get(
-            "name"
-        )
+        revision = ((spec.get("crossplane") or {}).get("compositionRevisionRef") or {}).get("name")
         return {**result, "composition_revision": revision}
 
     def _kept(self, current: dict[str, Any]) -> bool:

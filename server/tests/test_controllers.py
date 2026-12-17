@@ -1376,7 +1376,8 @@ def test_crossplane_composite_pins_the_configured_composition(fake: FakeCluster)
 
 
 def test_crossplane_claims_take_the_composition_at_the_top(fake: FakeCluster) -> None:
-    xp_run(fake, xp_status("True", "True"), ["claim"])
+    out = xp_run(fake, xp_status("True", "True"), ["claim"])
+    assert out["resources"][f"{PG}/orders-db"] == {"generation": 1, "ready": True}
     assert fake.applied[0]["spec"] == {
         "size": "small",
         "compositionRef": {"name": "postgres-aws"},
