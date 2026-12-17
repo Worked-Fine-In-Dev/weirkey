@@ -48,6 +48,9 @@ spec:
             - name: WEIRKEY_OPA_URL
               value: http://127.0.0.1:8181
             {{- end }}
+            {{- if and .Values.connectors (hasKey .Values.config "WEIRKEY_CONNECTORS") }}
+            {{- fail "set connectors or config.WEIRKEY_CONNECTORS, not both" }}
+            {{- end }}
             {{- with .Values.connectors }}
             - name: WEIRKEY_CONNECTORS
               value: {{ join "," . | quote }}
