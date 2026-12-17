@@ -71,8 +71,9 @@ Set only the ones for the connectors you enable.
 
 Disabling a connector doesn't delete its systems or their evidence. Requests on them can still
 be asked for, approved and audited, but carrying one out fails with "no connector for systems
-of kind ... is enabled here" until the connector is enabled again. Requests that were already
-running when you disabled it are left as they are, so revoke or finish them first.
+of kind ... is enabled here" until the connector is enabled again. While a request on one of
+its systems is still executing, the server refuses to start without that connector, because it
+couldn't revoke the request's access on cancellation or expiry.
 
 ## Connectors from other packages
 

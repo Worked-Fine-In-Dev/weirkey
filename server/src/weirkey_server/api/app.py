@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import __version__, connectors
@@ -26,6 +27,7 @@ from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import Executor, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
+from weirkey_server.models import AccessRequest, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
@@ -61,6 +63,27 @@ def default_executors(
     enabled: list[connectors.Connector] | None = None,
 ) -> dict[str, Executor]:
     return connectors.build(settings, session_factory, enabled)
+
+
+def refuse_orphaned_requests(
+    session: Session, executors: dict[str, Executor], known: frozenset[str]
+) -> None:
+    """Stop startup while requests are executing on systems whose connector is now off:
+    without it Weirkey couldn't revoke their credentials on cancellation or expiry."""
+    off = known - set(executors)
+    stmt = (
+        select(AccessRequest.id, System.kind)
+        .join(System, AccessRequest.system_id == System.id)
+        .where(AccessRequest.status == RequestStatus.EXECUTING, System.kind.in_(off))
+    )
+    orphaned = session.execute(stmt).all()
+    if orphaned:
+        kinds = ", ".join(sorted({kind for _, kind in orphaned}))
+        ids = ", ".join(rid for rid, _ in orphaned)
+        raise RuntimeError(
+            f"requests {ids} are executing on systems whose connector is off ({kinds}): "
+            "enable it in WEIRKEY_CONNECTORS until they finish, expire or are cancelled"
+        )
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:
@@ -111,6 +134,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
             ensure_bootstrap_admin(session, settings)
+            refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
         stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:

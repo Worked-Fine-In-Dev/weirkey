@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth
+from weirkey_server.api.app import create_app
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import RUN_GRACE, Credential, Grant, sweep
 from weirkey_server.models import AccessRequest, RequestStatus, utcnow
@@ -209,6 +210,20 @@ def test_no_executor_for_system_kind(client, fake, approved, kind) -> None:  # t
     assert r.status_code == 422
     assert r.json()["detail"] == f"no connector for systems of kind {kind!r} is enabled here"
     assert _status(client, rid) == "approved"
+
+
+def test_startup_refused_while_requests_run_on_a_disabled_connector(  # type: ignore[no-untyped-def]
+    client, fake, approved, settings
+) -> None:
+    rid, dev, _ = approved()
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 201, r.text
+    assert _status(client, rid) == "executing"
+    off = create_app(settings.model_copy(update={"connectors": "terraform"}))
+    with pytest.raises(RuntimeError, match=rf"requests {rid} .*\(kubernetes\)"), TestClient(off):
+        pass
+    with TestClient(create_app(settings.model_copy(update={"connectors": "kubernetes"}))):
+        pass
 
 
 def test_unsupported_action_leaves_request_approved(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
