@@ -118,6 +118,8 @@ def test_systems_of_disabled_terraform_runners_are_refused(settings: Settings) -
         r = client.post("/v1/systems", json={**body, "name": "j", "config": {"runner": "jenkins"}})
         assert r.status_code == 422
         assert r.json()["detail"] == "the Terraform runner jenkins is not enabled on this server"
+        listed = {**body, "name": "l", "config": {"runner": ["jenkins"]}}
+        assert client.post("/v1/systems", json=listed).status_code == 201
         gh = {**body, "name": "g", "config": {"runner": "github-actions"}}
         assert client.post("/v1/systems", json=gh).status_code == 201
 

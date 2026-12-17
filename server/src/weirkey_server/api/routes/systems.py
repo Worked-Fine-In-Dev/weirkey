@@ -27,7 +27,7 @@ def create_system(
         )
     runner = body.config.get("runner") if body.kind == "terraform" else None
     runners = next((c.runners for c in request.app.state.connectors if c.name == "terraform"), ())
-    if runner in RUNNERS and runner not in (runners or ()):
+    if isinstance(runner, str) and runner in RUNNERS and runner not in (runners or ()):
         raise InvalidInputError(f"the Terraform runner {runner} is not enabled on this server")
     if session.scalars(select(System).where(System.name == body.name)).first():
         raise ConflictError(f"system {body.name} already exists")
