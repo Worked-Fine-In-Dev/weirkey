@@ -359,13 +359,14 @@ class ControllerExecutor:
                 revision = None if auto else commit
                 synced = self._argocd.sync(app, resource, revision, not apply, position)
             found = obj.get()
-            # The digest rules out a stale object; the fields rule out ones Argo CD left as
-            # they were (ignoreDifferences with RespectIgnoreDifferences).
+            # The digest, over the spec with what config sets, rules out a stale object; the
+            # approved fields rule out ones Argo CD left as they were (ignoreDifferences with
+            # RespectIgnoreDifferences). A controller may rewrite fields config set.
             if (
                 apply
                 and found is not None
                 and _applied(found, digest)
-                and _within(spec, found.get("spec"))
+                and _within(plan["spec"], found.get("spec"))
             ):
                 if not _ours(found):
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
