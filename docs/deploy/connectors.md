@@ -72,8 +72,9 @@ Set only the ones for the connectors you enable.
 Disabling a connector doesn't delete its systems or their evidence. Requests on them can still
 be asked for, approved and audited, but carrying one out fails with "no connector for systems
 of kind ... is enabled here" until the connector is enabled again. While a request on one of
-its systems holds unexpired credentials, the server refuses to start without that connector,
-because it couldn't revoke them if the request were cancelled.
+its systems holds credentials Weirkey hasn't revoked yet, the server refuses to start without
+that connector, because it couldn't revoke them. Cancel those requests, or wait for them to
+expire with the connector still enabled, before turning it off.
 
 ## Connectors from other packages
 

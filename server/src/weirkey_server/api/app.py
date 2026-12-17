@@ -27,7 +27,7 @@ from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
-from weirkey_server.models import AccessRequest, RequestStatus, System, utcnow
+from weirkey_server.models import AccessRequest, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
@@ -68,15 +68,15 @@ def default_executors(
 def refuse_orphaned_requests(
     session: Session, executors: dict[str, Executor], known: frozenset[str]
 ) -> None:
-    """Stop startup while credentials are live on systems whose connector is now off: without
-    it Weirkey couldn't revoke them when their request is cancelled."""
+    """Stop startup while credentials on systems whose connector is now off aren't revoked yet:
+    without it Weirkey couldn't revoke them on cancellation or expiry. Tokens can outlive their
+    request's expires_at until revoked, so expired requests count too."""
     off = known - set(executors)
     stmt = (
         select(AccessRequest.id, System.kind, AccessRequest.execution)
         .join(System, AccessRequest.system_id == System.id)
         .where(
             AccessRequest.status == RequestStatus.EXECUTING,
-            AccessRequest.expires_at > utcnow(),
             System.kind.in_(off),
         )
     )
@@ -86,8 +86,9 @@ def refuse_orphaned_requests(
         kinds = ", ".join(sorted({kind for _, kind in orphaned}))
         ids = ", ".join(rid for rid, _ in orphaned)
         raise RuntimeError(
-            f"requests {ids} hold live credentials on systems whose connector is off ({kinds}): "
-            "enable it in WEIRKEY_CONNECTORS until they expire or are cancelled"
+            f"requests {ids} hold unrevoked credentials on systems whose connector is off "
+            f"({kinds}): "
+            "enable it in WEIRKEY_CONNECTORS until Weirkey has revoked them"
         )
 
 

@@ -228,7 +228,11 @@ def test_startup_refused_while_requests_run_on_a_disabled_connector(  # type: ig
         req = session.get(AccessRequest, rid)
         req.expires_at = utcnow() - timedelta(seconds=1)
         session.commit()
-    with TestClient(off):  # the credential has expired, so nothing is left to revoke
+    # Past expires_at the token may still work until the sweeper revokes it.
+    with pytest.raises(RuntimeError, match=rid), TestClient(off):
+        pass
+    assert client.post(f"/v1/requests/{rid}/cancel", headers=auth(dev["token"])).status_code == 200
+    with TestClient(off):
         pass
 
 
