@@ -185,7 +185,8 @@ groups are your own, so `kinds` is the only list of what requests may create.
   their spec or delete them.
 
 A request is done when both `Ready` and `Synced` are `True` and report its generation as
-observed. Crossplane keeps
+observed. If your Crossplane version doesn't report observed generations, requests complete
+with `"ready": false`. Crossplane keeps
 retrying errors, so a request that isn't ready by `wait_seconds` (or the end of the approval
 window) completes with `"ready": false`. A delete of a managed resource whose
 `managementPolicies` leave out `Delete`, or whose `deletionPolicy` is `Orphan`, records
