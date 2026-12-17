@@ -188,9 +188,12 @@ observed. Crossplane keeps
 retrying errors, so a request that isn't ready by `wait_seconds` (or the end of the approval
 window) completes with `"ready": false`. A delete of a managed resource whose
 `managementPolicies` leave out `Delete`, or whose `deletionPolicy` is `Orphan`, records
-`"cloud_resource_kept": true`. Weirkey deletes with foreground propagation, and gives claims
-`compositeDeletePolicy: Foreground`, so a delete is done only once the resources an object
-composed are gone. Their own policies decide whether the cloud resources go too, so check the
+`"cloud_resource_kept": true`. A delete is done only once the resources an object composed are
+gone. Weirkey deletes composite resources with foreground propagation, unless their
+Composition's deletion policy is `Foreground` or `Pipeline`, which already wait; it gives claims
+`compositeDeletePolicy: Foreground`. With `gitops`, Argo CD prunes with foreground propagation,
+which skips a `Pipeline` policy's steps unless the application sets
+`PrunePropagationPolicy=background`. Their own policies decide whether the cloud resources go too, so check the
 managed resources' policies in your Compositions.
 
 ## Cloud resources through GitOps (Argo CD)

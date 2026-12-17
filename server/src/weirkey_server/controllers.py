@@ -127,8 +127,6 @@ class ControllerExecutor:
     ready_needs_all = False
     # Whether a ready condition without an observed generation is taken as stale.
     ready_needs_generation = False
-    # Kubernetes propagationPolicy of deletes; None leaves the API server's default.
-    delete_propagation: str | None = None
     # Annotation values that make the controller keep the cloud resource when the object goes.
     keeps_on_delete: dict[str, set[str]] = {}
     # Annotation values that make the controller leave the cloud resource as it is on apply.
@@ -445,6 +443,10 @@ class ControllerExecutor:
             self._sleep(POLL_SECONDS)
             current = obj.get()
 
+    def _propagation(self, obj: "_Object", current: dict[str, Any]) -> str | None:
+        """The Kubernetes propagationPolicy of a delete; None leaves the API server's default."""
+        return None
+
     def _delete(
         self, obj: "_Object", current: dict[str, Any] | None, deadline: float
     ) -> dict[str, Any]:
@@ -453,7 +455,7 @@ class ControllerExecutor:
         meta = current["metadata"]
         kept = self._kept(current)
         # Only the object that was checked is deleted, never a replacement.
-        obj.delete(meta["uid"], self.delete_propagation)
+        obj.delete(meta["uid"], self._propagation(obj, current))
         # Finalizers keep the object until the controller has deleted the cloud resource.
         while obj.get() is not None:
             if time.monotonic() >= deadline:
@@ -947,8 +949,6 @@ class CrossplaneExecutor(ControllerExecutor):
     ready_conditions = ("Ready", "Synced")
     ready_needs_all = True
     ready_needs_generation = True
-    # The object stays until the resources it composed are gone, so a delete isn't done early.
-    delete_propagation = "Foreground"
     skips_apply = {CROSSPLANE_PAUSED: {"true"}}
 
     def plan(self, grant: Grant) -> dict[str, Any]:
@@ -1057,6 +1057,15 @@ class CrossplaneExecutor(ControllerExecutor):
         if "composite" in obj.categories:
             used["composition_revision"] = (pin.get("compositionRevisionRef") or {}).get("name")
         return {**result, **used}
+
+    def _propagation(self, obj: "_Object", current: dict[str, Any]) -> str | None:
+        # Keeps a composite resource until what it composed is gone, so a delete isn't done
+        # early. Not with a Foreground or Pipeline policy from its Composition: those already
+        # wait, and an explicit propagation would make Crossplane skip the pipeline's steps.
+        recorded = ((current.get("status") or {}).get("crossplane") or {}).get("deletionPolicy")
+        if "composite" in obj.categories and recorded not in ("Foreground", "Pipeline"):
+            return "Foreground"
+        return None
 
     def _kept(self, current: dict[str, Any]) -> bool:
         meta, spec = current["metadata"], current.get("spec") or {}

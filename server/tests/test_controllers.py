@@ -1524,7 +1524,20 @@ def test_crossplane_delete_says_when_the_cloud_resource_is_kept(
     out = xp_run(fake, lambda obj: None, ["managed"], action="crossplane.delete", params={})
     done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
     assert out["resources"] == {f"{PG}/orders-db": done}
-    assert fake.propagation == "Foreground"
+    assert fake.propagation is None
+
+
+@pytest.mark.parametrize(
+    ("policy", "propagation"),
+    [(None, "Foreground"), ("Background", "Foreground"), ("Foreground", None), ("Pipeline", None)],
+)
+def test_crossplane_composite_deletes_wait_without_overriding_the_policy(
+    fake: FakeCluster, policy: str | None, propagation: str | None
+) -> None:
+    status = {"crossplane": {"deletionPolicy": policy}} if policy else {}
+    fake.objects["orders-db"] = {"metadata": {**MINE, "uid": "u1"}, "status": status}
+    xp_run(fake, lambda obj: None, ["composite"], action="crossplane.delete", params={})
+    assert fake.propagation == propagation
 
 
 def test_crossplane_refuses_to_delete_a_paused_object(fake: FakeCluster) -> None:
