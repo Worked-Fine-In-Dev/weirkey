@@ -13,7 +13,7 @@
 | `GET /v1/actors/me/tokens`            | any            | List your tokens: expiry, last use   |
 | `POST /v1/actors/me/tokens`           | any            | Replace your tokens (e.g. after a leak or before expiry) |
 | `POST /v1/systems`, `GET /v1/systems` | admin / any    | Register / list target systems       |
-| `GET /v1/connectors`                  | any            | List the [enabled connectors](../deploy/connectors.md) |
+| `GET /v1/connectors`                  | admin          | List the [enabled connectors](../deploy/connectors.md) |
 | `POST /v1/requests`                   | any            | Submit text and/or a scoped request  |
 | `GET /v1/requests[/{id}]`             | any*           | List / fetch requests                |
 | `POST /v1/requests/{id}/scope`        | requester      | Set scope on a text-only request     |

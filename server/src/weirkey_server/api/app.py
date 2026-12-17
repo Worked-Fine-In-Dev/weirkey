@@ -127,7 +127,7 @@ def create_app(
     settings = settings or get_settings()
     enabled = connectors.select(settings.connectors)
     if settings.connectors is None:
-        logger.info(
+        logger.warning(
             "WEIRKEY_CONNECTORS is not set: every built-in connector is enabled; "
             "list only the ones you use"
         )

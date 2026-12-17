@@ -93,6 +93,10 @@ def test_connectors_endpoint_lists_enabled_connectors(settings: Settings) -> Non
             {"name": "terraform", "runners": ["github-actions"], "package": None, "version": None},
         ]
         assert client.get("/v1/connectors").status_code == 401
+        member = {"kind": "human", "name": "dev", "is_approver": False}
+        r = client.post("/v1/actors", json=member, headers=ADMIN)
+        assert r.status_code == 201, r.text
+        assert client.get("/v1/connectors", headers=auth(r.json()["token"])).status_code == 403
 
 
 def test_systems_of_disabled_connectors_are_refused(settings: Settings) -> None:
@@ -174,3 +178,13 @@ def test_cli_lists_connectors(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> N
     assert lines[1].split() == ["terraform", "enabled", "(runners:", "flux)"]
     assert lines[2].split() == ["ack", "off"]
     assert lines[-1].split() == ["acme", "off", "[plugin]"]
+
+
+def test_unset_connectors_logs_a_warning(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    make_app(settings, None)
+    assert any(
+        r.levelname == "WARNING" and "WEIRKEY_CONNECTORS is not set" in r.getMessage()
+        for r in caplog.records
+    )

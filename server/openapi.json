@@ -2310,7 +2310,7 @@
     },
     "/v1/connectors": {
       "get": {
-        "description": "The connectors this server has enabled: the system kinds it can carry out requests for.",
+        "description": "The connectors this server has enabled: the system kinds it can carry out requests for.\n\nAdmins only: it names the plugin packages and versions installed.",
         "operationId": "list_connectors_v1_connectors_get",
         "responses": {
           "200": {
