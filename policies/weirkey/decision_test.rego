@@ -134,3 +134,13 @@ test_gcp_delete_needs_approval_outside_prod if {
 	d := weirkey.decision with input as req("gcp.delete", "staging", "human")
 	"deletes need human approval" in d.reasons
 }
+
+test_crossplane_apply_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("crossplane.apply", "staging", "human")
+	d.outcome == "require_approval"
+}
+
+test_crossplane_delete_needs_approval_outside_prod if {
+	d := weirkey.decision with input as req("crossplane.delete", "staging", "human")
+	"deletes need human approval" in d.reasons
+}

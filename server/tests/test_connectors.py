@@ -47,6 +47,7 @@ def test_unset_enables_every_builtin() -> None:
         Connector("ack"),
         Connector("aso"),
         Connector("kcc"),
+        Connector("crossplane"),
     ]
 
 
@@ -63,7 +64,7 @@ def test_select_lists_connectors_and_terraform_runners() -> None:
 @pytest.mark.parametrize(
     ("spec", "error"),
     [
-        ("kubernetes,crossplane", "unknown connector 'crossplane'"),
+        ("kubernetes,pulumi", "unknown connector 'pulumi'"),
         ("terraform:jenkinz", "unknown Terraform runner 'jenkinz'"),
         ("ack:eks", "only terraform takes runners"),
     ],

@@ -41,6 +41,8 @@ const RUN_ACTIONS: ReadonlySet<string> = new Set([
   "azure.delete",
   "gcp.apply",
   "gcp.delete",
+  "crossplane.apply",
+  "crossplane.delete",
 ]);
 
 export function canExecute(req: WeirkeyRequest, me: Actor): boolean {

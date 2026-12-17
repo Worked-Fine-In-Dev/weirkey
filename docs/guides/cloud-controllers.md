@@ -124,9 +124,70 @@ it. A `Ready=False` condition with reason `ManagementConflict` or
 Connector is still retrying, so Weirkey keeps waiting. A delete with deletion policy `abandon`
 records `"cloud_resource_kept": true`.
 
+## Crossplane
+
+Systems of kind `crossplane` create, change and delete resources through
+[Crossplane](https://docs.crossplane.io/), with actions `crossplane.apply` and
+`crossplane.delete`. Crossplane's providers hold the cloud credentials, so one connector covers
+every cloud and service they support. It serves three kinds of namespaced types, which Weirkey
+tells apart by their CRD's category:
+
+- **Composite resources** (Crossplane v2): your platform team's own APIs, such as a
+  `PostgresInstance` with `size: small`. Approvers review that short spec instead of the cloud
+  resources it expands into.
+- **Claims** (Crossplane v1, from XRDs with `scope: LegacyCluster`).
+- **Managed resources** (Crossplane v2), such as `buckets.s3.aws.m.upbound.io`.
+
+```bash
+weirkey request --system platform-staging --action crossplane.apply \
+  --resource postgresinstances.platform.example.org/orders-db \
+  --param 'spec={"size": "small", "region": "eu-west-1"}'
+weirkey execute $REQ    # after approval; waits until Crossplane reports Ready and Synced
+```
+
+Each system's `config`:
+
+```json
+{"namespace": "orders", "kinds": ["postgresinstances.platform.example.org"],
+ "compositions": {"postgresinstances.platform.example.org": "postgres-aws"},
+ "provider_config": {"kind": "ProviderConfig", "name": "staging"}}
+```
+
+`kinds`, `annotations`, `wait_seconds`, ownership and RBAC work as for `ack`. Crossplane's API
+groups are your own, so `kinds` is the only list of what requests may create.
+
+- **The Composition is the system's choice.** `compositions` names the Composition of each
+  composite or claim type. Weirkey sets it with `compositionUpdatePolicy: Manual`, so an object
+  stays on the Composition revision Crossplane first gave it, and a later edit of the
+  Composition can't change what was approved. The evidence records that revision as
+  `composition_revision`. A type without a Composition here is refused.
+- **So are the credentials.** Managed resources get the system's `provider_config` as
+  `providerConfigRef`. A managed resource type is refused without one, so a request can't fall
+  back to the `default` ClusterProviderConfig. Composite resources and claims get their
+  credentials from the Composition, so keep provider configs out of your XRDs' schemas.
+- **Requests set only the resource's own fields.** A spec can't set `crossplane`,
+  `compositionRef`, `compositionSelector`, `compositionRevisionRef`,
+  `compositionRevisionSelector`, `compositionUpdatePolicy`, `compositeDeletePolicy`,
+  `resourceRef`, `resourceRefs`, `claimRef`, `managementPolicies`, `deletionPolicy`,
+  `writeConnectionSecretToRef` or `publishConnectionDetailsTo`. Any field at any depth whose
+  name contains `providerConfig` is refused, as is a `...Ref`, `...Refs` or `...Selector` with
+  another `namespace`. `tags`, `labels` and `annotations` maps are free text and aren't checked.
+- **Annotations come only from the system, and never `crossplane.io/` ones.** A
+  `crossplane.io/external-name` in the system's config would make every object take over the
+  same existing cloud resource, so it's refused.
+- **Paused objects** (`crossplane.io/paused: "true"`) are refused: Crossplane wouldn't apply
+  their spec or delete them.
+
+A request is done when both `Ready` and `Synced` are `True` for its generation. Crossplane keeps
+retrying errors, so a request that isn't ready by `wait_seconds` (or the end of the approval
+window) completes with `"ready": false`. A delete of a managed resource whose
+`managementPolicies` leave out `Delete`, or whose `deletionPolicy` is `Orphan`, records
+`"cloud_resource_kept": true`. For composite resources and claims, the Composition decides what
+happens to the resources it created, so check its managed resources' policies.
+
 ## Cloud resources through GitOps (Argo CD)
 
-If Argo CD manages the cluster, give an `ack`, `aso` or `kcc` system a `gitops` config. Weirkey
+If Argo CD manages the cluster, give an `ack`, `aso`, `kcc` or `crossplane` system a `gitops` config. Weirkey
 then never writes to the cluster: it commits the approved object to the GitOps repository, and
 Argo CD applies it.
 

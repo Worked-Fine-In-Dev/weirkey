@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -15,7 +16,13 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 from weirkey_server import controllers
-from weirkey_server.controllers import AckExecutor, AsoExecutor, KccExecutor, parse_resource
+from weirkey_server.controllers import (
+    AckExecutor,
+    AsoExecutor,
+    CrossplaneExecutor,
+    KccExecutor,
+    parse_resource,
+)
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import Grant
 from weirkey_server.models import utcnow
@@ -396,6 +403,7 @@ class FakeCluster:
         self.finalize = True
         self.versions, self.served = ["v1alpha1"], "v1alpha1"
         self.group, self.plural, self.kind = "s3.services.k8s.aws", "buckets", "Bucket"
+        self.categories: list[str] | None = None
 
     def get_api_versions(self, **_: Any) -> Any:
         versions = [SimpleNamespace(version=v) for v in self.versions]
@@ -407,7 +415,14 @@ class FakeCluster:
         if version != self.served:
             return SimpleNamespace(resources=[])
         return SimpleNamespace(
-            resources=[SimpleNamespace(name=self.plural, kind=self.kind, namespaced=True)]
+            resources=[
+                SimpleNamespace(
+                    name=self.plural,
+                    kind=self.kind,
+                    namespaced=True,
+                    categories=self.categories,
+                )
+            ]
         )
 
     def get_namespaced_custom_object(
@@ -1303,3 +1318,181 @@ def test_kcc_plan_allows_a_domain_scoped_projects_accounts() -> None:
 def test_kcc_plan_refuses_bad_allow_bare_refs(fields: Any) -> None:
     with pytest.raises(InvalidInputError, match="config.allow_bare_refs"):
         kcc_plan({"resourceRef": {"name": "logs"}}, allow_bare_refs=fields)
+
+
+PG = "postgresinstances.platform.example.org"
+XP_CONFIG = {"namespace": "cloud", "kinds": [PG], "compositions": {PG: "postgres-aws"}}
+
+
+def xp_grant(spec: dict[str, Any] | None = None, **kw: Any) -> Grant:
+    return grant(
+        action=kw.pop("action", "crossplane.apply"),
+        resources=[f"{PG}/orders-db"],
+        params=kw.pop("params", {"spec": {"size": "small"} if spec is None else spec}),
+        system_config={**XP_CONFIG, **kw},
+    )
+
+
+def xp_run(fake: FakeCluster, react: Any, categories: list[str], **kw: Any) -> dict[str, Any]:
+    fake.group, fake.plural, fake.kind = "platform.example.org", "postgresinstances", "Postgres"
+    fake.categories, fake.react = categories, react
+    ex = CrossplaneExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = xp_grant(**kw)
+    return ex.run(g, ex.plan(g))
+
+
+def xp_status(ready: str, synced: str, revision: str | None = "postgres-aws-1a2b3c") -> Any:
+    def react(obj: dict[str, Any]) -> None:
+        gen = obj["metadata"]["generation"]
+        obj["status"] = {
+            "conditions": [
+                {"type": "Ready", "status": ready, "observedGeneration": gen},
+                {"type": "Synced", "status": synced, "observedGeneration": gen},
+            ]
+        }
+        if revision and "crossplane" in obj["spec"]:
+            pin = {**obj["spec"]["crossplane"], "compositionRevisionRef": {"name": revision}}
+            obj["spec"] = {**obj["spec"], "crossplane": pin}
+
+    return react
+
+
+def test_crossplane_composite_pins_the_configured_composition(fake: FakeCluster) -> None:
+    out = xp_run(fake, xp_status("True", "True"), ["composite"])
+    assert out["resources"] == {
+        f"{PG}/orders-db": {
+            "generation": 1,
+            "ready": True,
+            "composition_revision": "postgres-aws-1a2b3c",
+        }
+    }
+    assert fake.applied[0]["spec"] == {
+        "size": "small",
+        "crossplane": {
+            "compositionRef": {"name": "postgres-aws"},
+            "compositionUpdatePolicy": "Manual",
+        },
+    }
+
+
+def test_crossplane_claims_take_the_composition_at_the_top(fake: FakeCluster) -> None:
+    xp_run(fake, xp_status("True", "True"), ["claim"])
+    assert fake.applied[0]["spec"] == {
+        "size": "small",
+        "compositionRef": {"name": "postgres-aws"},
+        "compositionUpdatePolicy": "Manual",
+    }
+
+
+def test_crossplane_managed_resources_get_the_systems_provider_config(fake: FakeCluster) -> None:
+    provider = {"kind": "ProviderConfig", "name": "staging"}
+    out = xp_run(fake, xp_status("True", "True"), ["managed"], provider_config=provider)
+    assert fake.applied[0]["spec"] == {"size": "small", "providerConfigRef": provider}
+    assert out["resources"][f"{PG}/orders-db"] == {"generation": 1, "ready": True}
+
+
+def test_crossplane_managed_resources_need_a_provider_config(fake: FakeCluster) -> None:
+    with pytest.raises(ExecutorError, match="set config.provider_config"):
+        xp_run(fake, xp_status("True", "True"), ["managed"])
+    assert fake.applied == []
+
+
+@pytest.mark.parametrize(
+    ("categories", "match"),
+    [(None, "isn't a Crossplane"), (["composite"], "names no Composition")],
+)
+def test_crossplane_refuses_types_it_cant_pin(
+    fake: FakeCluster, categories: list[str] | None, match: str
+) -> None:
+    with pytest.raises(ExecutorError, match=match):
+        xp_run(fake, xp_status("True", "True"), categories, compositions={})  # type: ignore[arg-type]
+    assert fake.applied == []
+
+
+@pytest.mark.parametrize(("ready", "synced"), [("True", "False"), ("False", "True")])
+def test_crossplane_is_ready_only_when_ready_and_synced(
+    fake: FakeCluster, ready: str, synced: str
+) -> None:
+    out = xp_run(fake, xp_status(ready, synced), ["composite"], wait_seconds=0)
+    assert out["resources"][f"{PG}/orders-db"]["ready"] is False
+
+
+@pytest.mark.parametrize(
+    ("spec", "named"),
+    [
+        ({"providerConfigRef": {"name": "prod"}}, "providerConfigRef"),
+        ({"crossplane": {"compositionRef": {"name": "x"}}}, "crossplane"),
+        ({"compositionSelector": {"matchLabels": {}}}, "compositionSelector"),
+        ({"managementPolicies": ["Observe"]}, "managementPolicies"),
+        ({"deletionPolicy": "Orphan"}, "deletionPolicy"),
+        ({"writeConnectionSecretToRef": {"name": "s"}}, "writeConnectionSecretToRef"),
+        ({"parameters": {"providerConfigName": "prod"}}, "parameters.providerConfigName"),
+        ({"forProvider": {"vpcIdRef": {"name": "v", "namespace": "prod"}}}, "vpcIdRef.namespace"),
+        (
+            {"forProvider": {"subnetIdRefs": [{"name": "a", "namespace": "prod"}]}},
+            "subnetIdRefs[0].namespace",
+        ),
+        ({"forProvider": {"vpcIdSelector": {"namespace": "prod"}}}, "vpcIdSelector.namespace"),
+    ],
+)
+def test_crossplane_plan_refuses_fields_the_system_sets(spec: dict[str, Any], named: str) -> None:
+    with pytest.raises(InvalidInputError, match=f"can't set .*{re.escape(named)}"):
+        CrossplaneExecutor(api_client=no_cluster).plan(xp_grant(spec))
+
+
+def test_crossplane_plan_allows_refs_in_the_namespace_and_free_form_maps() -> None:
+    spec = {
+        "forProvider": {"vpcIdRef": {"name": "v", "namespace": "cloud"}, "region": "eu-west-1"},
+        "tags": {"providerConfig": "free text"},
+    }
+    assert CrossplaneExecutor(api_client=no_cluster).plan(xp_grant(spec))["spec"] == spec
+
+
+@pytest.mark.parametrize(
+    ("config", "match"),
+    [
+        ({"annotations": {"crossplane.io/external-name": "theirs"}}, "crossplane.io/external-name"),
+        ({"compositions": {"other.example.org": "x"}}, "config.compositions"),
+        ({"compositions": {PG: "Not A Name"}}, "config.compositions"),
+        ({"provider_config": {"name": "x"}}, "config.provider_config"),
+        ({"provider_config": {"kind": "Secret", "name": "x"}}, "config.provider_config"),
+    ],
+)
+def test_crossplane_plan_refuses_bad_config(config: dict[str, Any], match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        CrossplaneExecutor(api_client=no_cluster).plan(xp_grant(**config))
+
+
+def test_crossplane_wont_apply_to_a_paused_object(fake: FakeCluster) -> None:
+    fake.objects["orders-db"] = {
+        "metadata": {**MINE, "uid": "u1", "annotations": {"crossplane.io/paused": "true"}}
+    }
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        xp_run(fake, lambda obj: None, ["composite"])
+
+
+@pytest.mark.parametrize(
+    ("spec", "kept"),
+    [
+        ({}, False),
+        ({"managementPolicies": ["*"]}, False),
+        ({"managementPolicies": ["Observe", "Create", "Update"]}, True),
+        ({"deletionPolicy": "Orphan"}, True),
+    ],
+)
+def test_crossplane_delete_says_when_the_cloud_resource_is_kept(
+    fake: FakeCluster, spec: dict[str, Any], kept: bool
+) -> None:
+    fake.objects["orders-db"] = {"metadata": {**MINE, "uid": "u1"}, "spec": spec}
+    out = xp_run(fake, lambda obj: None, ["managed"], action="crossplane.delete", params={})
+    done = {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
+    assert out["resources"] == {f"{PG}/orders-db": done}
+
+
+def test_crossplane_refuses_to_delete_a_paused_object(fake: FakeCluster) -> None:
+    fake.objects["orders-db"] = {
+        "metadata": {**MINE, "uid": "u1", "annotations": {"crossplane.io/paused": "true"}}
+    }
+    with pytest.raises(ExecutorError, match="paused"):
+        xp_run(fake, lambda obj: None, ["managed"], action="crossplane.delete", params={})
+    assert "orders-db" in fake.objects
