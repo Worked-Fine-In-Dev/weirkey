@@ -146,6 +146,8 @@ export interface paths {
         /**
          * List Connectors
          * @description The connectors this server has enabled: the system kinds it can carry out requests for.
+         *
+         *     Admins only: it names the plugin packages and versions installed.
          */
         get: operations["list_connectors_v1_connectors_get"];
         put?: never;

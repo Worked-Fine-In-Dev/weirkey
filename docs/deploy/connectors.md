@@ -51,7 +51,8 @@ aso          off
 kcc          off
 ```
 
-A running server lists its enabled connectors at `GET /v1/connectors`, for any signed-in actor.
+A running server lists its enabled connectors at `GET /v1/connectors`, for admins only, because it names the installed plugin packages and
+their versions.
 
 ## Helm
 
