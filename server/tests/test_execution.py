@@ -224,6 +224,12 @@ def test_startup_refused_while_requests_run_on_a_disabled_connector(  # type: ig
         pass
     with TestClient(create_app(settings.model_copy(update={"connectors": "kubernetes"}))):
         pass
+    with client.app.state.session_factory() as session:
+        req = session.get(AccessRequest, rid)
+        req.expires_at = utcnow() - timedelta(seconds=1)
+        session.commit()
+    with TestClient(off):  # the credential has expired, so nothing is left to revoke
+        pass
 
 
 def test_unsupported_action_leaves_request_approved(client, fake, approved) -> None:  # type: ignore[no-untyped-def]

@@ -25,9 +25,9 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
-from weirkey_server.execution import Executor, sweep
+from weirkey_server.execution import Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
-from weirkey_server.models import AccessRequest, RequestStatus, System
+from weirkey_server.models import AccessRequest, RequestStatus, System, utcnow
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
@@ -68,21 +68,26 @@ def default_executors(
 def refuse_orphaned_requests(
     session: Session, executors: dict[str, Executor], known: frozenset[str]
 ) -> None:
-    """Stop startup while requests are executing on systems whose connector is now off:
-    without it Weirkey couldn't revoke their credentials on cancellation or expiry."""
+    """Stop startup while credentials are live on systems whose connector is now off: without
+    it Weirkey couldn't revoke them when their request is cancelled."""
     off = known - set(executors)
     stmt = (
-        select(AccessRequest.id, System.kind)
+        select(AccessRequest.id, System.kind, AccessRequest.execution)
         .join(System, AccessRequest.system_id == System.id)
-        .where(AccessRequest.status == RequestStatus.EXECUTING, System.kind.in_(off))
+        .where(
+            AccessRequest.status == RequestStatus.EXECUTING,
+            AccessRequest.expires_at > utcnow(),
+            System.kind.in_(off),
+        )
     )
-    orphaned = session.execute(stmt).all()
+    orphaned = [(rid, kind) for rid, kind, ex in session.execute(stmt) if not runs_itself(ex or {})]
+    session.rollback()
     if orphaned:
         kinds = ", ".join(sorted({kind for _, kind in orphaned}))
         ids = ", ".join(rid for rid, _ in orphaned)
         raise RuntimeError(
-            f"requests {ids} are executing on systems whose connector is off ({kinds}): "
-            "enable it in WEIRKEY_CONNECTORS until they finish, expire or are cancelled"
+            f"requests {ids} hold live credentials on systems whose connector is off ({kinds}): "
+            "enable it in WEIRKEY_CONNECTORS until they expire or are cancelled"
         )
 
 
@@ -133,8 +138,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
-            ensure_bootstrap_admin(session, settings)
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
+            ensure_bootstrap_admin(session, settings)
         stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:
