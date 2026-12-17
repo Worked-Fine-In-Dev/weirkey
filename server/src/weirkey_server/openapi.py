@@ -8,7 +8,7 @@ from weirkey_server.config import Settings
 
 
 def spec() -> dict[str, Any]:
-    return create_app(Settings(database_url="sqlite://")).openapi()
+    return create_app(Settings(database_url="sqlite://", connectors=None)).openapi()
 
 
 def main() -> None:

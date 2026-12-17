@@ -136,6 +136,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Connectors
+         * @description The connectors this server has enabled: the system kinds it can carry out requests for.
+         */
+        get: operations["list_connectors_v1_connectors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/evidence": {
         parameters: {
             query?: never;
@@ -579,6 +599,26 @@ export interface components {
             state: string;
             /** Targets */
             targets: string[];
+        };
+        /** ConnectorOut */
+        ConnectorOut: {
+            /**
+             * Name
+             * @example kubernetes
+             */
+            name: string;
+            /**
+             * Package
+             * @description The package of a plugin connector
+             */
+            package?: string | null;
+            /**
+             * Runners
+             * @description The Terraform runners enabled; null for other connectors
+             */
+            runners?: string[] | null;
+            /** Version */
+            version?: string | null;
         };
         /** CredentialOut */
         CredentialOut: {
@@ -1305,6 +1345,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthConfigOut"];
+                };
+            };
+        };
+    };
+    list_connectors_v1_connectors_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorOut"][];
                 };
             };
         };

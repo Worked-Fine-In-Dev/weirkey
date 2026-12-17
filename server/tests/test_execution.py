@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth
+from weirkey_server.api.app import create_app
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import RUN_GRACE, Credential, Grant, sweep
 from weirkey_server.models import AccessRequest, RequestStatus, utcnow
@@ -198,15 +199,58 @@ def test_lapsed_approval_cannot_collect(client, fake, approved, session) -> None
     assert fake.issued == []
 
 
-def test_no_executor_for_system_kind(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
-    tf = client.post(
-        "/v1/systems", json={"name": "tf", "kind": "terraform", "environment": "staging"}
-    ).json()
-    rid, dev, _ = approved(system=tf)
+@pytest.mark.parametrize("kind", ["terraform", "other"])
+def test_no_executor_for_system_kind(client, fake, approved, kind) -> None:  # type: ignore[no-untyped-def]
+    # Registered while its connector was enabled, then the connector was turned off.
+    client.app.state.executors[kind] = fake
+    tf = client.post("/v1/systems", json={"name": "tf", "kind": kind, "environment": "staging"})
+    del client.app.state.executors[kind]
+    rid, dev, _ = approved(system=tf.json())
     r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
     assert r.status_code == 422
-    assert "terraform" in r.json()["detail"]
+    assert r.json()["detail"] == f"no connector for systems of kind {kind!r} is enabled here"
     assert _status(client, rid) == "approved"
+
+
+def test_startup_refused_while_requests_run_on_a_disabled_connector(  # type: ignore[no-untyped-def]
+    client, fake, approved, settings
+) -> None:
+    rid, dev, _ = approved()
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 201, r.text
+    assert _status(client, rid) == "executing"
+    off = create_app(settings.model_copy(update={"connectors": "terraform"}))
+    with pytest.raises(RuntimeError, match=rf"requests {rid} .*\(kubernetes\)"), TestClient(off):
+        pass
+    with TestClient(create_app(settings.model_copy(update={"connectors": "kubernetes"}))):
+        pass
+    with client.app.state.session_factory() as session:
+        req = session.get(AccessRequest, rid)
+        req.expires_at = utcnow() - timedelta(seconds=1)
+        session.commit()
+    # Past expires_at the token may still work until the sweeper revokes it.
+    with pytest.raises(RuntimeError, match=rid), TestClient(off):
+        pass
+    assert client.post(f"/v1/requests/{rid}/cancel", headers=auth(dev["token"])).status_code == 200
+    with TestClient(off):
+        pass
+
+
+def test_startup_refused_while_cleanup_is_pending_on_a_disabled_connector(  # type: ignore[no-untyped-def]
+    client, fake, approved, settings, app
+) -> None:
+    rid, dev, _ = approved()
+    fake.fail_issue = fake.fail_revoke = True
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 502
+    assert _status(client, rid) == "failed"
+    off = create_app(settings.model_copy(update={"connectors": "terraform"}))
+    with pytest.raises(RuntimeError, match=rid), TestClient(off):
+        pass
+    fake.fail_revoke = False
+    sweep(app.state.session_factory, app.state.executors)
+    with TestClient(off):
+        pass
 
 
 def test_unsupported_action_leaves_request_approved(client, fake, approved) -> None:  # type: ignore[no-untyped-def]

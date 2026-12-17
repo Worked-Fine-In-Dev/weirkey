@@ -67,6 +67,11 @@ existingSecret: ""
 #   WEIRKEY_OIDC_CLIENT_ID: 0oa1abcd
 config: {}
 
+# Connectors to enable (sets WEIRKEY_CONNECTORS), e.g. [kubernetes, terraform:github-actions, ack].
+# Empty enables every built-in connector. List only the ones you use: the rest aren't loaded.
+# See https://worked-fine-in-dev.github.io/weirkey/deploy/connectors/
+connectors: []
+
 opa:
   # Runs OPA next to the API, listening only on localhost, with the chart's starter policies.
   # Set false and add WEIRKEY_OPA_URL to `config` to use your own OPA.

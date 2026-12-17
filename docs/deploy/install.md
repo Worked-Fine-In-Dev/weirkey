@@ -15,6 +15,9 @@ uvx weirkey-server        # or: pip install weirkey-server && weirkey-server
 
 The CLI, Python SDK and MCP server are a separate, lightweight package: `pip install weirkey`.
 
+Every option enables all built-in connectors unless you set `WEIRKEY_CONNECTORS`; see
+[Choose connectors](connectors.md) to run only the integrations you use.
+
 ## Docker
 
 SQLite lives in the `weirkey-data` volume; set `WEIRKEY_DATABASE_URL` for Postgres.

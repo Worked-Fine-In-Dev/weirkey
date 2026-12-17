@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from weirkey_server import __version__
+from weirkey_server import __version__, connectors
 from weirkey_server.api.routes import (
     actors,
     auth,
@@ -18,38 +19,18 @@ from weirkey_server.api.routes import (
     terraform,
     ui,
 )
+from weirkey_server.api.routes import connectors as connectors_routes
 from weirkey_server.backstage import BackstageAuth
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
-from weirkey_server.controllers import AckExecutor, AsoExecutor, KccExecutor
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
-from weirkey_server.execution import Executor, sweep
-from weirkey_server.gitops import ArgoCd, GitRepo
+from weirkey_server.execution import CLEANUP_PENDING, Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
-from weirkey_server.k8s import KubernetesExecutor
+from weirkey_server.models import AccessRequest, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
-from weirkey_server.terraform import Runner, TerraformExecutor
-from weirkey_server.terraform.argo import Argo
-from weirkey_server.terraform.atlantis import Atlantis
-from weirkey_server.terraform.azure_devops import AzureDevOps
-from weirkey_server.terraform.bitbucket_pipelines import BitbucketPipelines
-from weirkey_server.terraform.buildkite import Buildkite
-from weirkey_server.terraform.circleci import CircleCi
-from weirkey_server.terraform.cloud_build import CloudBuild
-from weirkey_server.terraform.codebuild import CodeBuild
-from weirkey_server.terraform.flux import Flux
-from weirkey_server.terraform.github_actions import GitHubActions
-from weirkey_server.terraform.gitlab_ci import GitLabCi
-from weirkey_server.terraform.harness import Harness
-from weirkey_server.terraform.hcp import HcpTerraform
-from weirkey_server.terraform.jenkins import Jenkins
-from weirkey_server.terraform.pipeline import Runs
-from weirkey_server.terraform.spacelift import Spacelift
-from weirkey_server.terraform.teamcity import TeamCity
-from weirkey_server.terraform.tekton import Tekton
 
 log = logging.getLogger(__name__)
 
@@ -77,102 +58,46 @@ def default_notifier(settings: Settings, client: SlackClient) -> Notifier | None
 
 
 def default_executors(
-    settings: Settings, session_factory: sessionmaker[Session] | None = None
+    settings: Settings,
+    session_factory: sessionmaker[Session] | None = None,
+    enabled: list[connectors.Connector] | None = None,
 ) -> dict[str, Executor]:
-    token = settings.hcp_terraform_token
-    hcp = HcpTerraform(token.get_secret_value() if token else None, settings.hcp_terraform_address)
-    secret = settings.spacelift_api_key_secret
-    spacelift = Spacelift(
-        settings.spacelift_endpoint,
-        settings.spacelift_api_key_id,
-        secret.get_secret_value() if secret else None,
+    return connectors.build(settings, session_factory, enabled)
+
+
+def refuse_orphaned_requests(
+    session: Session, executors: dict[str, Executor], known: frozenset[str]
+) -> None:
+    """Stop startup while credentials on systems whose connector is now off aren't revoked yet:
+    without it Weirkey couldn't revoke them on cancellation or expiry. Tokens can outlive their
+    request's expires_at until revoked, so expired requests count too, as does access a failed
+    or cancelled issue left behind for the sweeper to remove."""
+    off = known - set(executors)
+    stmt = (
+        select(AccessRequest.id, System.kind, AccessRequest.status, AccessRequest.execution)
+        .join(System, AccessRequest.system_id == System.id)
+        .where(
+            AccessRequest.status.in_(
+                [RequestStatus.EXECUTING, RequestStatus.FAILED, RequestStatus.CANCELLED]
+            ),
+            System.kind.in_(off),
+        )
     )
-    runs = Runs(session_factory) if session_factory and settings.runner_token else None
-    atlantis_runs = (
-        Runs(session_factory) if session_factory and settings.atlantis_runner_token else None
-    )
-    atlantis_token = settings.atlantis_token
-    atlantis = Atlantis(
-        settings.atlantis_url,
-        atlantis_token.get_secret_value() if atlantis_token else None,
-        atlantis_runs,
-    )
-    gh_token = settings.github_actions_token
-    github = GitHubActions(
-        gh_token.get_secret_value() if gh_token else None, settings.github_api_url, runs
-    )
-    gl_token = settings.gitlab_token
-    gitlab = GitLabCi(gl_token.get_secret_value() if gl_token else None, settings.gitlab_url, runs)
-    ado_token = settings.azure_devops_token
-    azure_devops = AzureDevOps(
-        ado_token.get_secret_value() if ado_token else None, settings.azure_devops_url, runs
-    )
-    jenkins_token = settings.jenkins_token
-    jenkins = Jenkins(
-        settings.jenkins_url,
-        settings.jenkins_user,
-        jenkins_token.get_secret_value() if jenkins_token else None,
-        runs,
-    )
-    bb_token = settings.bitbucket_token
-    bitbucket = BitbucketPipelines(
-        bb_token.get_secret_value() if bb_token else None,
-        settings.bitbucket_user,
-        settings.bitbucket_api_url,
-        runs,
-    )
-    circle_token = settings.circleci_token
-    circleci = CircleCi(
-        circle_token.get_secret_value() if circle_token else None, settings.circleci_url, runs
-    )
-    bk_token = settings.buildkite_token
-    buildkite = Buildkite(
-        bk_token.get_secret_value() if bk_token else None, settings.buildkite_api_url, runs
-    )
-    harness_token = settings.harness_token
-    harness = Harness(
-        harness_token.get_secret_value() if harness_token else None, settings.harness_url, runs
-    )
-    tc_token = settings.teamcity_token
-    teamcity = TeamCity(
-        tc_token.get_secret_value() if tc_token else None, settings.teamcity_url, runs
-    )
-    runners: list[Runner] = [
-        hcp,
-        spacelift,
-        atlantis,
-        github,
-        gitlab,
-        azure_devops,
-        jenkins,
-        bitbucket,
-        circleci,
-        CodeBuild(runs),
-        CloudBuild(runs),
-        buildkite,
-        teamcity,
-        Tekton(settings.kubeconfig, settings.tekton_dashboard_url, runs),
-        Argo(settings.kubeconfig, settings.argo_url, runs),
-        harness,
-        Flux(settings.kubeconfig),
+    orphaned = [
+        (rid, kind)
+        for rid, kind, status, ex in session.execute(stmt)
+        if (ex or {}).get(CLEANUP_PENDING)
+        or (status is RequestStatus.EXECUTING and not runs_itself(ex or {}))
     ]
-    git_token, argocd_token = settings.gitops_token, settings.argocd_token
-    git = GitRepo(
-        git_token.get_secret_value() if git_token else None,
-        settings.gitops_username,
-        settings.gitops_author_name,
-        settings.gitops_author_email,
-    )
-    argocd = ArgoCd(settings.argocd_url, argocd_token.get_secret_value() if argocd_token else None)
-    return {
-        "kubernetes": KubernetesExecutor(
-            settings.kubeconfig, access_namespace=settings.kubernetes_access_namespace
-        ),
-        "terraform": TerraformExecutor({r.name: r for r in runners}),
-        "ack": AckExecutor(settings.kubeconfig, git=git, argocd=argocd),
-        "aso": AsoExecutor(settings.kubeconfig, git=git, argocd=argocd),
-        "kcc": KccExecutor(settings.kubeconfig, git=git, argocd=argocd),
-    }
+    session.rollback()
+    if orphaned:
+        kinds = ", ".join(sorted({kind for _, kind in orphaned}))
+        ids = ", ".join(rid for rid, _ in orphaned)
+        raise RuntimeError(
+            f"requests {ids} hold unrevoked credentials on systems whose connector is off "
+            f"({kinds}): "
+            "enable it in WEIRKEY_CONNECTORS until Weirkey has revoked them"
+        )
 
 
 def start_sweeper(interval: float, run: Callable[[], None]) -> threading.Event:
@@ -200,6 +125,12 @@ def create_app(
     oidc: OidcAuth | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    enabled = connectors.select(settings.connectors)
+    if settings.connectors is None:
+        logger.info(
+            "WEIRKEY_CONNECTORS is not set: every built-in connector is enabled; "
+            "list only the ones you use"
+        )
     if oidc is None and (settings.oidc_issuer or settings.oidc_client_id):
         if not (settings.oidc_issuer and settings.oidc_client_id):
             raise ValueError("set both WEIRKEY_OIDC_ISSUER and WEIRKEY_OIDC_CLIENT_ID")
@@ -216,6 +147,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
+            refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
             ensure_bootstrap_admin(session, settings)
         stop_oidc = oidc.start() if oidc is not None else None
         stop = None
@@ -242,8 +174,10 @@ def create_app(
         token.get_secret_value() if token else None, settings.slack_api_url
     )
     app.state.notifier = default_notifier(settings, app.state.slack)
+    app.state.connectors = enabled
+    app.state.known_connectors = frozenset([*connectors.BUILTIN, *connectors.plugins()])
     app.state.executors = (
-        default_executors(settings, session_factory) if executors is None else executors
+        default_executors(settings, session_factory, enabled) if executors is None else executors
     )
     if backstage is None and settings.backstage_auth_url:
         backstage = BackstageAuth(settings.backstage_auth_url)
@@ -258,8 +192,10 @@ def create_app(
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    for module in (auth, actors, systems, requests, evidence, slack, terraform):
+    for module in (auth, actors, systems, requests, evidence, slack, connectors_routes):
         app.include_router(module.router)
+    if any(c.name == "terraform" and c.runners for c in enabled):
+        app.include_router(terraform.router)
     if settings.ui_enabled:
         app.include_router(ui.router)
     return app

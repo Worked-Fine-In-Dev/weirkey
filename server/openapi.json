@@ -546,6 +546,60 @@
         "title": "ClaimedRun",
         "type": "object"
       },
+      "ConnectorOut": {
+        "properties": {
+          "name": {
+            "examples": [
+              "kubernetes"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The package of a plugin connector",
+            "title": "Package"
+          },
+          "runners": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Terraform runners enabled; null for other connectors",
+            "title": "Runners"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ConnectorOut",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "expires_at": {
@@ -2251,6 +2305,37 @@
         "summary": "Auth Config",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/v1/connectors": {
+      "get": {
+        "description": "The connectors this server has enabled: the system kinds it can carry out requests for.",
+        "operationId": "list_connectors_v1_connectors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectorOut"
+                  },
+                  "title": "Response List Connectors V1 Connectors Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Connectors",
+        "tags": [
+          "connectors"
         ]
       }
     },
