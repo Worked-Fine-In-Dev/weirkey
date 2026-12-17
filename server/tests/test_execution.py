@@ -236,6 +236,23 @@ def test_startup_refused_while_requests_run_on_a_disabled_connector(  # type: ig
         pass
 
 
+def test_startup_refused_while_cleanup_is_pending_on_a_disabled_connector(  # type: ignore[no-untyped-def]
+    client, fake, approved, settings, app
+) -> None:
+    rid, dev, _ = approved()
+    fake.fail_issue = fake.fail_revoke = True
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 502
+    assert _status(client, rid) == "failed"
+    off = create_app(settings.model_copy(update={"connectors": "terraform"}))
+    with pytest.raises(RuntimeError, match=rid), TestClient(off):
+        pass
+    fake.fail_revoke = False
+    sweep(app.state.session_factory, app.state.executors)
+    with TestClient(off):
+        pass
+
+
 def test_unsupported_action_leaves_request_approved(client, fake, approved) -> None:  # type: ignore[no-untyped-def]
     rid, dev, _ = approved(action="kubernetes.exec")
     r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))

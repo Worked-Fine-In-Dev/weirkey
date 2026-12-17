@@ -25,7 +25,7 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
-from weirkey_server.execution import Executor, runs_itself, sweep
+from weirkey_server.execution import CLEANUP_PENDING, Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.models import AccessRequest, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
@@ -70,17 +70,25 @@ def refuse_orphaned_requests(
 ) -> None:
     """Stop startup while credentials on systems whose connector is now off aren't revoked yet:
     without it Weirkey couldn't revoke them on cancellation or expiry. Tokens can outlive their
-    request's expires_at until revoked, so expired requests count too."""
+    request's expires_at until revoked, so expired requests count too, as does access a failed
+    or cancelled issue left behind for the sweeper to remove."""
     off = known - set(executors)
     stmt = (
-        select(AccessRequest.id, System.kind, AccessRequest.execution)
+        select(AccessRequest.id, System.kind, AccessRequest.status, AccessRequest.execution)
         .join(System, AccessRequest.system_id == System.id)
         .where(
-            AccessRequest.status == RequestStatus.EXECUTING,
+            AccessRequest.status.in_(
+                [RequestStatus.EXECUTING, RequestStatus.FAILED, RequestStatus.CANCELLED]
+            ),
             System.kind.in_(off),
         )
     )
-    orphaned = [(rid, kind) for rid, kind, ex in session.execute(stmt) if not runs_itself(ex or {})]
+    orphaned = [
+        (rid, kind)
+        for rid, kind, status, ex in session.execute(stmt)
+        if (ex or {}).get(CLEANUP_PENDING)
+        or (status is RequestStatus.EXECUTING and not runs_itself(ex or {}))
+    ]
     session.rollback()
     if orphaned:
         kinds = ", ".join(sorted({kind for _, kind in orphaned}))
