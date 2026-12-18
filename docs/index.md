@@ -1,9 +1,13 @@
 # Weirkey
 
-Weirkey is a self-service control layer for AI agents and developers. People and agents ask
-for infrastructure access or changes in plain language. AI turns the ask into a narrow scope,
-deterministic policy decides, a human approves when needed, and every step lands in a
-tamper-evident evidence log.
+**Your coding agent needs to restart a pod or read its logs. It asks, you approve, and its
+access ends on its own.**
+
+Weirkey is the control plane for AI-driven infrastructure operations. Agents and developers
+ask in plain language. Deterministic OPA policy decides, and a second person approves when
+needed. Weirkey then makes the approved change itself, or issues credentials that cover only
+the approved objects and expire with the approval. Every step lands in a tamper-evident
+evidence log.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
@@ -21,6 +25,18 @@ and asking a human to do every change by hand defeats the point. Weirkey sits in
   that cover only the approved objects and expire with the approval.
 - **Evidence by default.** Requests, proposals, decisions, approvals, changes and revocations
   are hash-chained, so tampering shows.
+
+## Start with Kubernetes
+
+The [quickstart](quickstart.md) runs the whole loop on your laptop with
+[kind](https://kind.sigs.k8s.io/): an agent asks to restart a deployment, it can't approve its
+own request, a second person approves, Weirkey restarts it, and the evidence log verifies.
+
+- **Restarts and scaling** are done by Weirkey. The agent never holds cluster credentials.
+- **Logs** come through a credential that reads only the named deployment's pods and stops
+  working when the approval expires or is cancelled.
+
+See the [Kubernetes guide](guides/kubernetes.md) for a real cluster.
 
 ## Works with
 
