@@ -14,7 +14,7 @@ cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evi
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
-curl -sf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz   # the first run downloads it
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
 ```
 
