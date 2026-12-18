@@ -31,6 +31,7 @@ cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evi
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
+until curl -sf localhost:8000/healthz >/dev/null; do sleep 1; done   # the first run downloads it
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
 uvx weirkey ask "restart the payments deployment in staging"
