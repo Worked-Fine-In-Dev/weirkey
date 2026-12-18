@@ -7,6 +7,7 @@ tamper-evident evidence log.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
+[Security model](security.md){ .md-button }
 
 ## Why
 

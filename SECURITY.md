@@ -20,3 +20,14 @@ Weirkey is pre-1.0. Security fixes go into the latest release only.
 In scope: the server, SDKs, CLI, starter policies, container image and Helm chart in this
 repository. Especially: policy or approval bypasses, segregation-of-duties bypasses, credentials
 that outlive or exceed their grant, and evidence log tampering that verification misses.
+
+Out of scope: what the [security model](https://worked-fine-in-dev.github.io/weirkey/security/)
+lists under "What Weirkey does not protect against", such as attacks that need control of the
+server, its database or `WEIRKEY_EVIDENCE_KEY`, or denial of service. Vulnerabilities in a
+dependency belong with that project, unless Weirkey uses it in a way that makes it exploitable.
+
+## How Weirkey handles security
+
+The [security model](https://worked-fine-in-dev.github.io/weirkey/security/) covers what
+Weirkey protects against and what it doesn't, how it handles credentials, what the evidence
+log guarantees, and a checklist for production.

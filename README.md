@@ -10,6 +10,7 @@ evidence log.
 **[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
 **[5-minute quickstart](docs/quickstart.md)** ·
 [How it works](docs/concepts.md) ·
+[Security model](docs/security.md) ·
 [Install](docs/deploy/install.md)
 
 > Status: 0.3. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
