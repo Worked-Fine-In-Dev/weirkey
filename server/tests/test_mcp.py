@@ -109,10 +109,14 @@ def test_credentials_go_to_a_private_file(
     server: MCPServer, creds_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        Client, "credentials", lambda self, rid: {"kubeconfig": "SECRET", "expires_at": "soon"}
+        Client,
+        "credentials",
+        lambda self, rid: {"kubeconfig": "SECRET", "expires_at": "soon", "resources": ["pod/p1"]},
     )
     out = call(server, "get_credentials", request_id="abcdef0123456789")
     assert "SECRET" not in str(out)
+    assert out["resources"] == ["pod/p1"]
+    assert out["usage"].endswith("kubectl logs pod/p1")
     path = Path(out["kubeconfig_path"])
     assert path.parent == creds_dir
     assert path.read_text() == "SECRET"

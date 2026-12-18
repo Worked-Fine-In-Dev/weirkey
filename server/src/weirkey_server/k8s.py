@@ -19,6 +19,7 @@ import logging
 import math
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from kubernetes import client, config
@@ -171,7 +172,8 @@ class KubernetesExecutor:
         try:
             rules = self._resolve_logs(api, plan)
             self._create(api, plan, rules)
-            return self._token(api, grant, plan)
+            pods = tuple(f"pod/{name}" for name in rules[0]["resource_names"])
+            return replace(self._token(api, grant, plan), resources=pods)
         except Exception as exc:
             self._cleanup(api, plan)
             if isinstance(exc, ExecutorError):

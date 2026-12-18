@@ -450,7 +450,11 @@ def credentials(
         Path(tmp).unlink(missing_ok=True)
         raise
     typer.echo(f"wrote {path} (valid until {issued['expires_at']})")
+    if resources := issued.get("resources"):
+        typer.echo(f"can read: {', '.join(resources)}")
     typer.echo(f"export KUBECONFIG={path}")
+    if resources:
+        typer.echo(f"kubectl logs {resources[0]}")
 
 
 @app.command()

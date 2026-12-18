@@ -213,6 +213,8 @@ def test_credentials_writes_a_private_kubeconfig(
     path.chmod(0o644)
     out = run("credentials", req["id"], token=dev).stdout
     assert f"export KUBECONFIG={path.name}" in out
+    assert "can read: pod/payments-1" in out
+    assert "kubectl logs pod/payments-1" in out
     assert path.read_text() == SECRET
     assert path.stat().st_mode & 0o777 == 0o600
     assert "executing" in run("show", req["id"], token=dev).stdout

@@ -49,7 +49,12 @@ class FakeExecutor:
         if self.fail_issue:
             raise ExecutorError("cluster said no")
         self.issued.append(plan)
-        return Credential(kind="kubeconfig", secret=SECRET, expires_at=grant.expires_at)
+        return Credential(
+            kind="kubeconfig",
+            secret=SECRET,
+            expires_at=grant.expires_at,
+            resources=("pod/payments-1",),
+        )
 
     def revoke(self, plan: dict[str, Any]) -> None:
         if plan.get("mode") == "run":
@@ -106,6 +111,7 @@ def test_requester_collects_credentials_once(client, fake, approved) -> None:  #
     body = r.json()
     assert body["kubeconfig"] == SECRET
     assert body["kind"] == "kubeconfig"
+    assert body["resources"] == ["pod/payments-1"]
     assert body["request"]["status"] == "executing"
     assert body["request"]["execution"]["name"] == f"weirkey-{rid}"
     assert body["request"]["execution"]["credential_expires_at"]
@@ -113,6 +119,7 @@ def test_requester_collects_credentials_once(client, fake, approved) -> None:  #
 
     events = _events(client, rid)
     assert [e["event_type"] for e in events][-2:] == ["request.status_changed", "credential.issued"]
+    assert events[-1]["payload"]["resources"] == ["pod/payments-1"]
     assert SECRET not in json.dumps(events)
     assert SECRET not in json.dumps(client.get(f"/v1/requests/{rid}").json())
 
