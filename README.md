@@ -14,6 +14,7 @@ tamper-evident evidence log.
 **[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
 **[5-minute quickstart](docs/quickstart.md)** ·
 [How it works](docs/concepts.md) ·
+[Security model](docs/security.md) ·
 [Install](docs/deploy/install.md)
 
 > Status: 0.3. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
@@ -30,11 +31,14 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 
 ## Try it
 
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl` and `openssl`.
+
 ```bash
 cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
 uvx weirkey ask "restart the payments deployment in staging"

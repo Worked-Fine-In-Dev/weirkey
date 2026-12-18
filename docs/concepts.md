@@ -23,6 +23,8 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 
 ## Guardrails
 
+What these protect against, and what they don't: [Security model](security.md).
+
 - **AI proposes, policy decides.** AI proposals and policy decisions are stored in separate
   tables and separate evidence events.
 - **Segregation of duties.** Only humans an admin made approvers (`is_approver`) or admins can
