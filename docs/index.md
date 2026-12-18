@@ -11,6 +11,16 @@ evidence log.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
+[Star on GitHub](https://github.com/Worked-Fine-In-Dev/weirkey){ .md-button }
+
+![An agent asks to restart a deployment, can't approve its own request, a second person approves, Weirkey restarts it and the evidence log verifies](assets/demo.gif)
+
+## Is Weirkey for you?
+
+You run Kubernetes, you're starting to let coding agents near staging or production, and you
+don't want to hand them a kubeconfig. You want each change asked for, checked by policy,
+approved by a person when it matters, and on the record afterwards. Need interactive shells or
+a secrets store instead? See [How it compares](compare.md).
 
 ## Why
 
@@ -37,6 +47,18 @@ own request, a second person approves, Weirkey restarts it, and the evidence log
 
 See the [Kubernetes guide](guides/kubernetes.md) for a real cluster.
 
+## Connect your agent
+
+With an agent token from `weirkey actors add my-agent --kind agent --owner <your actor id>`,
+add Weirkey to Claude Code:
+
+```bash
+claude mcp add weirkey --env WEIRKEY_TOKEN=<agent token> -- uvx --from 'weirkey[mcp]' weirkey mcp
+```
+
+Cursor, Claude Desktop and other MCP clients: see the [MCP guide](guides/mcp.md). The agent can
+ask and wait for a decision, but it has no way to approve.
+
 ## Works with
 
 | | |
@@ -56,3 +78,10 @@ See the [Kubernetes guide](guides/kubernetes.md) for a real cluster.
 
 Weirkey is open source under Apache-2.0: `pip install weirkey-server`, the
 `ghcr.io/worked-fine-in-dev/weirkey-server` image, or the Helm chart ([Install](deploy/install.md)).
+
+## Get involved
+
+Trying Weirkey? [Tell us what you're using it for](https://github.com/Worked-Fine-In-Dev/weirkey/issues/new?template=trying-weirkey.yml).
+Questions go to [Discussions](https://github.com/Worked-Fine-In-Dev/weirkey/discussions), and
+[good first issues](https://github.com/Worked-Fine-In-Dev/weirkey/labels/good%20first%20issue)
+are a place to start contributing.
