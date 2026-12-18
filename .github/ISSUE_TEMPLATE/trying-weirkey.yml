@@ -1,0 +1,28 @@
+name: I'm trying Weirkey
+description: Tell us what you're using Weirkey for. It shapes what we build next.
+title: "Trying Weirkey for: "
+labels: [user-story]
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: What you want Weirkey to do
+      description: For example, "let Claude Code restart staging deployments with on-call approval".
+    validations:
+      required: true
+  - type: textarea
+    id: stack
+    attributes:
+      label: Your setup
+      description: Kubernetes distribution, agents or CI you use, where approvals happen.
+  - type: textarea
+    id: missing
+    attributes:
+      label: What's missing or confusing
+  - type: dropdown
+    id: contact
+    attributes:
+      label: Can we follow up?
+      options:
+        - "Yes, reply here"
+        - "No, just sharing"

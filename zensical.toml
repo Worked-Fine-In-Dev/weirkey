@@ -10,6 +10,7 @@ nav = [
   { "Home" = "index.md" },
   { "Quickstart" = "quickstart.md" },
   { "How it works" = "concepts.md" },
+  { "How it compares" = "compare.md" },
   { "Security model" = "security.md" },
   { "Guides" = [
     { "AI intake" = "guides/intake.md" },
