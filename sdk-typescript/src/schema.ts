@@ -640,6 +640,14 @@ export interface components {
              */
             kubeconfig: string;
             request: components["schemas"]["RequestOut"];
+            /**
+             * Resources
+             * @description What the credential can reach. A deployment's pods are named when issued.
+             * @example [
+             *       "pod/payments-7d9f8-abcde"
+             *     ]
+             */
+            resources?: string[];
         };
         /**
          * DecisionOutcome

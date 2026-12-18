@@ -25,8 +25,11 @@ Read access gets a short-lived credential instead:
 ```bash
 weirkey credentials $REQ          # writes ./weirkey-<id>.kubeconfig (mode 600), shown once
 export KUBECONFIG=./weirkey-<id>.kubeconfig
-kubectl logs deployment/payments
+kubectl logs pod/payments-7d9f8-abcde   # a pod `weirkey credentials` lists
 ```
+
+The credential can't list pods, so `weirkey credentials` prints the pods it can read (the API
+returns them as `resources`). `kubectl logs deployment/payments` doesn't work with it.
 
 For each such request Weirkey creates a Role and RoleBinding named `weirkey-<request id>` in the
 target namespace and a ServiceAccount of that name in the access namespace (below), then issues

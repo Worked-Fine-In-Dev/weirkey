@@ -201,10 +201,12 @@ class AccessTools:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+        resources = issued.get("resources") or []
         return {
             "kubeconfig_path": str(path),
             "expires_at": issued["expires_at"],
-            "usage": f"KUBECONFIG={path} kubectl ...",
+            "resources": resources,
+            "usage": f"KUBECONFIG={path} kubectl logs {resources[0] if resources else '...'}",
         }
 
     def cancel_request(self, request_id: str) -> dict[str, Any]:

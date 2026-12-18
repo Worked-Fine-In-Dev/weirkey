@@ -47,6 +47,8 @@ class Credential:
     kind: str
     secret: str
     expires_at: datetime
+    # What the credential reaches, like "pod/payments-7d9f8-abcde", so the holder can find it.
+    resources: tuple[str, ...] = ()
 
 
 class Executor(Protocol):
@@ -152,7 +154,11 @@ def issue(
         "credential.issued",
         request_id=req.id,
         actor_id=actor.id,
-        payload={"kind": credential.kind, "expires_at": credential.expires_at.isoformat()},
+        payload={
+            "kind": credential.kind,
+            "expires_at": credential.expires_at.isoformat(),
+            "resources": list(credential.resources),
+        },
     )
     session.commit()
     return req, credential

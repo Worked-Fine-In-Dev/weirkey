@@ -203,6 +203,7 @@ def test_service_account_and_token_live_in_the_access_namespace(
     )
     plan = executor.plan(g)
     cred = executor.issue(g, plan)
+    assert cred.resources == ("pod/p1",)
     where = {method: ns for method, ns, _ in calls}
     assert where == {
         "create_namespaced_service_account": "weirkey-access",
@@ -455,7 +456,14 @@ def test_logs_token_reads_only_the_deployments_pods(cluster, tmp_path: Path) -> 
         ),
     )
     core.create_namespaced_pod(ns, imposter)
-    plan, cfg = issue(executor, grant("kubernetes.pods.logs", params={"namespace": ns}), tmp_path)
+    g = grant("kubernetes.pods.logs", params={"namespace": ns})
+    plan = executor.plan(g)
+    cred = executor.issue(g, plan)
+    cfg = tmp_path / "kubeconfig"
+    cfg.write_text(cred.secret)
+    payments = sorted(p.metadata.name for p in pods if p.metadata.labels["app"] == "payments")
+    assert cred.resources == tuple(f"pod/{name}" for name in payments)
+    assert kubectl(cfg, "logs", cred.resources[0]).returncode == 0
     names = {p.metadata.name: p.metadata.labels["app"] for p in pods}
     names["imposter"] = "imposter"
     for pod, app in names.items():

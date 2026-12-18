@@ -240,6 +240,11 @@ class CredentialOut(BaseModel):
     kind: str = Field(examples=["kubeconfig"])
     expires_at: datetime
     kubeconfig: str = Field(description="Shown once; Weirkey does not store it.")
+    resources: list[str] = Field(
+        default_factory=list,
+        description="What the credential can reach. A deployment's pods are named when issued.",
+        examples=[["pod/payments-7d9f8-abcde"]],
+    )
 
 
 class EvidenceOut(_Out):
