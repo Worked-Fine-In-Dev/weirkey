@@ -11,6 +11,7 @@ evidence log.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
+[Security model](security.md){ .md-button }
 [Star on GitHub](https://github.com/Worked-Fine-In-Dev/weirkey){ .md-button }
 
 ![An agent asks to restart a deployment, can't approve its own request, a second person approves, Weirkey restarts it and the evidence log verifies](assets/demo.gif)

@@ -4,8 +4,8 @@ You'll run Weirkey, let an AI agent ask for a restart in plain language, watch p
 a human, have a second person approve it, and read the evidence. The last step makes the change
 on a local Kubernetes cluster.
 
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `openssl` and `jq`. The
-last step also needs [kind](https://kind.sigs.k8s.io/) and `kubectl`.
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl`, `openssl` and `jq`.
+The last step also needs Docker, [kind](https://kind.sigs.k8s.io/) and `kubectl`.
 
 ## 1. Start the server
 
@@ -14,6 +14,7 @@ cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evi
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
 ```
 
@@ -72,7 +73,7 @@ Dana can't approve what her own agent asked for, and agents can't approve anythi
 
 ```bash
 uvx weirkey evidence --request $REQ
-uvx weirkey verify      # valid: 12 events checked
+uvx weirkey verify      # valid: 13 events checked
 ```
 
 Every step, from the text to the AI proposal, the policy decision and the approval, is a

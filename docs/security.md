@@ -1,0 +1,99 @@
+# Security model
+
+Weirkey decides who may change your infrastructure, so this page says what it protects against,
+what it doesn't, how it handles credentials and what its evidence log proves. Report a
+vulnerability as [SECURITY.md](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/SECURITY.md)
+describes.
+
+## What Weirkey protects against
+
+| Threat | How Weirkey handles it |
+|---|---|
+| An agent holding standing credentials | Agents hold only a Weirkey token. They get infrastructure access per request, scoped to the approved objects, and only until the approval expires. |
+| An agent or person approving their own request | The requester, the human an agent acts for, an agent's owner, and anyone who issued or linked their credentials can't approve it. Agents can't approve anything ([Identities](reference/configuration.md)). |
+| Prompt injection in the request text | Request text is untrusted. It never reaches policy: only the scope it's turned into does, and an LLM's reply is checked against the system list and scope schema ([AI intake](guides/intake.md)). |
+| An approved action growing after approval | Restarts, scaling and cloud resources are changed by Weirkey itself, exactly as approved. A Terraform plan with any change outside the approved addresses or action is discarded before apply ([Terraform](guides/terraform.md)). |
+| Changing resources Weirkey doesn't own | Cloud-controller systems change only Kubernetes objects Weirkey created, so objects managed by GitOps or by hand are refused. |
+| Policy being skipped when OPA is down | If OPA is unreachable or returns something invalid, the request is rejected (fail closed). Without OPA, every request needs a human ([Policy](guides/policy.md)). |
+| Forged Slack approvals | Every Slack callback needs a valid Slack signature less than five minutes old ([Slack](guides/slack.md)). |
+| Quiet edits to the audit trail | The evidence log is hash-chained and keyed, so editing, reordering or removing events shows when it's verified ([below](#what-the-evidence-log-guarantees)). |
+| A leaked Weirkey token lasting forever | API tokens expire (90 days by default, at most 365), are stored only as SHA-256 hashes, and are revoked when their actor is disabled. |
+
+## What Weirkey does not protect against
+
+- **A compromised Weirkey server.** Whoever controls the server process, its database and its
+  configuration can act as Weirkey: issue credentials, call your runners and controllers, and
+  rewrite the database. Run it like any other system with production access.
+- **Admins working together.** Segregation of duties stops one person approving their own
+  work. It doesn't stop two people who agree to approve each other's requests.
+- **Careless approvals.** Approvers see the exact scope and, for cloud resources, the whole
+  spec. Weirkey can't make them read it.
+- **What your tools do after approval.** Once Weirkey confirms a Terraform apply, the runner
+  owns it. ACK, ASO and Config Connector hold the cloud credentials and act on the objects
+  Weirkey writes. Weirkey checks that it created the Kubernetes object, not that nobody else
+  created the cloud resource behind it, so a resource that takes its cloud name from the
+  object can match an existing one.
+- **A stolen token while it's valid.** Weirkey tokens and the Kubernetes credentials it issues
+  are bearer tokens. Whoever holds one can use it until it expires or is revoked.
+- **The bootstrap admin.** It is the root of trust and can act as anyone it set up. Use it only
+  to create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`.
+- **Denial of service.** Rate limiting and request-size limits belong in front of Weirkey, for
+  example at your ingress.
+
+## How credentials are handled
+
+**Credentials Weirkey holds.** Its Kubernetes identity, runner tokens, Argo CD and Git tokens,
+the LLM key, Slack secrets and the evidence key come from environment variables or a Kubernetes
+Secret. Weirkey doesn't write them to its database or evidence log. Give each one only the
+permissions its guide lists. The chart's permission lists are empty by default, and
+`WEIRKEY_CONNECTORS` stops connectors you don't use from loading at all
+([Choose connectors](deploy/connectors.md)).
+
+**Weirkey API tokens.** Each token belongs to one actor. Weirkey shows it once and stores only
+its SHA-256 hash. Tokens expire, `weirkey token rotate` renews them, and disabling an actor
+revokes its tokens and its agents' tokens. Relinking or unlinking a Backstage or OIDC sign-in
+revokes the tokens minted through it.
+
+**Credentials Weirkey issues.** Only Kubernetes read access, such as pod logs, gets a
+credential:
+
+1. On approval, Weirkey creates a Role that names only the approved objects, a RoleBinding, and
+   a ServiceAccount in a namespace kept for that purpose.
+2. It issues a bound token through the TokenRequest API that expires with the approval, and
+   returns it once in a kubeconfig. The kubeconfig is never stored.
+3. When the request is cancelled or expires, a background sweeper deletes all three objects.
+   Access stops at once, and the token stops authenticating shortly after.
+
+**Changes without credentials.** Restarts, scaling, cloud resources and Terraform hand nothing
+to the requester. Weirkey makes the change itself, or asks your runner or controller to, and
+records the outcome.
+
+## What the evidence log guarantees
+
+Every request, AI proposal, policy decision, approval, change, credential issue and revocation
+is an evidence event. Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`, covers the
+event and the previous event's hash. The newest event (the chain head) carries its own HMAC.
+`weirkey verify` (admin) walks the whole chain.
+
+- **Detected:** editing, inserting, reordering or deleting any event, including the newest
+  ones, by anyone without the key.
+- **Not detected:** someone with both the key and the database can rewrite the log. Keep the
+  key outside the database.
+- **Not detected:** a database writer who saved an earlier head row can restore it, cutting
+  off the events after it, or can delete the whole log. To catch that, copy the head's `seq`
+  and hash regularly to storage they can't write.
+- **Without `WEIRKEY_EVIDENCE_KEY`,** events use an unkeyed SHA-256 that anyone can recompute.
+  Set the key in production, and keep it stable: changing it makes earlier events fail
+  verification.
+
+## Production checklist
+
+- Set `WEIRKEY_EVIDENCE_KEY`, keep it out of the database, and copy the chain head somewhere
+  write-protected.
+- Create the first admins with the bootstrap token, then unset it.
+- Set `WEIRKEY_CONNECTORS` to the connectors you use, and grant only the permissions their
+  guides list.
+- Put production systems in their own Weirkey systems, so policy can treat them differently,
+  and run OPA with a policy you've tested (`opa test policies`).
+- Make Kubernetes credentials' access namespace one that holds nothing else.
+- Serve Weirkey over TLS only.
