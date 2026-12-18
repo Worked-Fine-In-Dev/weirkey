@@ -2,21 +2,25 @@
 
 # Weirkey
 
-Self-service control layer for AI agents and developers. People and agents ask for
-infrastructure access or actions in plain language; AI scopes the request, deterministic
-policy decides, a human approves when needed, and every step lands in a tamper-evident
-evidence log.
+**Your coding agent needs to restart a pod or read its logs. It asks, you approve, and its
+access ends on its own.**
+
+Weirkey is the control plane for AI-driven infrastructure operations. Agents and developers
+ask in plain language. Deterministic OPA policy decides, and a second person approves when
+needed. Weirkey then restarts the deployment itself, or issues a Kubernetes credential that
+covers only the approved pods and expires with the approval. Every step lands in a
+tamper-evident evidence log.
 
 **[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
 **[5-minute quickstart](docs/quickstart.md)** ·
 [How it works](docs/concepts.md) ·
 [Install](docs/deploy/install.md)
 
-> Status: 0.3. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
-> sign-in, the web UI, the Kubernetes and Terraform executors, cloud resources (AWS, Azure, Google), the CI
-> gate, the evidence log, the Python and TypeScript SDKs, the MCP server, pipeline and
-> agent-framework integrations, Docker Compose and the Helm chart work today. Upgrading from
-> 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See [Roadmap](#roadmap).
+> Status: 0.3. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
+> Google), the CI gate, Slack, Backstage, OIDC sign-in, the web UI, the Python and TypeScript
+> SDKs, the MCP server and pipeline and agent-framework integrations also work today. Upgrading
+> from 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See the [changelog](CHANGELOG.md)
+> and the [roadmap](#roadmap).
 
 ```
 ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
