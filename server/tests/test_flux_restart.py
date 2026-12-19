@@ -22,6 +22,7 @@ from weirkey_server.models import (
     RequestStatus,
     utcnow,
 )
+from weirkey_server.terraform.flux import _Run
 
 
 class Killed(BaseException):
@@ -196,3 +197,21 @@ def test_withdrawal_is_in_the_evidence_log(
         stmt = select(EvidenceEvent).where(EvidenceEvent.request_id == request_id)
         events = [e for e in s.scalars(stmt) if e.event_type == "terraform.approval_withdrawn"]
     assert [e.payload["plan"] for e in events] == [PLAN]
+
+
+def test_window_ending_while_recording_approves_nothing(
+    app: Any, tofu: FakeTofu, request_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = _Run._remember
+
+    def slow(self: _Run, pending: str) -> None:
+        real(self, pending)
+        later(monkeypatch, 60)
+
+    monkeypatch.setattr(_Run, "_remember", slow)
+    executor = flux_executors(app, tofu, lambda s: None)["terraform"]
+    scope = {"action": "terraform.apply", "resources": ["aws_s3_bucket.logs"]}
+    grant = Grant(request_id, "infra", dict(CONFIG), scope, utcnow() + timedelta(minutes=10))
+    with pytest.raises(ExecutorError, match="window ended before Weirkey finished"):
+        executor.run(grant, executor.plan(grant))
+    assert "approvePlan" not in tofu.spec and records(app) == []
