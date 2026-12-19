@@ -221,3 +221,29 @@ def test_window_ending_while_recording_approves_nothing(
     with pytest.raises(ExecutorError, match="window ended before Weirkey finished"):
         executor.run(grant, executor.plan(grant))
     assert "approvePlan" not in tofu.spec and records(app) == []
+
+
+def test_a_run_approving_the_same_plan_during_recovery_keeps_it(
+    app: Any, tofu: FakeTofu, request_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed_mid_apply(app, tofu, request_id)
+    app.state.executors = flux_executors(app, tofu, lambda s: None)
+    later(monkeypatch, 5)
+    real = tofu.get_namespaced_custom_object
+
+    def get(*args: Any, **kw: Any) -> Any:
+        # A new run records and approves the same plan after recovery listed the rows.
+        with app.state.session_factory() as s:
+            row = FluxApproval(
+                request_id=request_id, namespace="flux-system", terraform="pay", plan=PLAN
+            )
+            row.seen_at = utcnow() + timedelta(minutes=5)
+            s.add(row)
+            s.commit()
+        tofu.get_namespaced_custom_object = real  # type: ignore[method-assign]
+        return real(*args, **kw)
+
+    tofu.get_namespaced_custom_object = get  # type: ignore[method-assign]
+    sweep(app.state.session_factory, app.state.executors)
+    assert tofu.spec["approvePlan"] == PLAN
+    assert [r.seen_at > utcnow() for r in records(app)] == [True]
