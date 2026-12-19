@@ -157,3 +157,10 @@ class TerraformExecutor:
 
     def run(self, grant: Grant, plan: dict[str, Any]) -> dict[str, Any]:
         return self._runner(plan["runner"]).run(grant, plan)
+
+    def recover(self) -> None:
+        """Let runners undo what a run that stopped midway (a pod restart) left behind."""
+        for runner in self._runners.values():
+            recover = getattr(runner, "recover", None)
+            if recover is not None:
+                recover()
