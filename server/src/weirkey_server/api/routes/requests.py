@@ -149,4 +149,5 @@ def issue_credentials(
         kind=credential.kind,
         expires_at=credential.expires_at,
         kubeconfig=credential.secret,
+        resources=list(credential.resources),
     )

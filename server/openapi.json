@@ -621,6 +621,19 @@
           },
           "request": {
             "$ref": "#/components/schemas/RequestOut"
+          },
+          "resources": {
+            "description": "What the credential can reach. A deployment's pods are named when issued.",
+            "examples": [
+              [
+                "pod/payments-7d9f8-abcde"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
           }
         },
         "required": [

@@ -1,12 +1,27 @@
 # Weirkey
 
-Weirkey is a self-service control layer for AI agents and developers. People and agents ask
-for infrastructure access or changes in plain language. AI turns the ask into a narrow scope,
-deterministic policy decides, a human approves when needed, and every step lands in a
-tamper-evident evidence log.
+**Your coding agent needs to restart a pod or read its logs. It asks, you approve, and its
+access ends on its own.**
+
+Weirkey is the control plane for AI-driven infrastructure operations. Agents and developers
+ask in plain language. Deterministic OPA policy decides, and a second person approves when
+needed. Weirkey then makes the approved change itself, or issues credentials that cover only
+the approved objects and expire with the approval. Every step lands in a tamper-evident
+evidence log.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
+[Security model](security.md){ .md-button }
+[Star on GitHub](https://github.com/Worked-Fine-In-Dev/weirkey){ .md-button }
+
+![An agent asks to restart a deployment, can't approve its own request, a second person approves, Weirkey restarts it and the evidence log verifies](assets/demo.gif)
+
+## Is Weirkey for you?
+
+You run Kubernetes, you're starting to let coding agents near staging or production, and you
+don't want to hand them a kubeconfig. You want each change asked for, checked by policy,
+approved by a person when it matters, and on the record afterwards. Need interactive shells or
+a secrets store instead? See [How it compares](compare.md).
 
 ## Why
 
@@ -20,6 +35,30 @@ and asking a human to do every change by hand defeats the point. Weirkey sits in
   that cover only the approved objects and expire with the approval.
 - **Evidence by default.** Requests, proposals, decisions, approvals, changes and revocations
   are hash-chained, so tampering shows.
+
+## Start with Kubernetes
+
+The [quickstart](quickstart.md) runs the whole loop on your laptop with
+[kind](https://kind.sigs.k8s.io/): an agent asks to restart a deployment, it can't approve its
+own request, a second person approves, Weirkey restarts it, and the evidence log verifies.
+
+- **Restarts and scaling** are done by Weirkey. The agent never holds cluster credentials.
+- **Logs** come through a credential that reads only the named deployment's pods and stops
+  working when the approval expires or is cancelled.
+
+See the [Kubernetes guide](guides/kubernetes.md) for a real cluster.
+
+## Connect your agent
+
+With an agent token from `weirkey actors add my-agent --kind agent --owner <your actor id>`,
+add Weirkey to Claude Code:
+
+```bash
+claude mcp add weirkey --env WEIRKEY_TOKEN=<agent token> -- uvx --from 'weirkey[mcp]' weirkey mcp
+```
+
+Cursor, Claude Desktop and other MCP clients: see the [MCP guide](guides/mcp.md). The agent can
+ask and wait for a decision, but it has no way to approve.
 
 ## Works with
 
@@ -40,3 +79,10 @@ and asking a human to do every change by hand defeats the point. Weirkey sits in
 
 Weirkey is open source under Apache-2.0: `pip install weirkey-server`, the
 `ghcr.io/worked-fine-in-dev/weirkey-server` image, or the Helm chart ([Install](deploy/install.md)).
+
+## Get involved
+
+Trying Weirkey? [Tell us what you're using it for](https://github.com/Worked-Fine-In-Dev/weirkey/issues/new?template=trying-weirkey.yml).
+Questions go to [Discussions](https://github.com/Worked-Fine-In-Dev/weirkey/discussions), and
+[good first issues](https://github.com/Worked-Fine-In-Dev/weirkey/labels/good%20first%20issue)
+are a place to start contributing.

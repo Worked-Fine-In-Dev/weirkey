@@ -1,22 +1,47 @@
 <img src="https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/logo.png" alt="Weirkey logo" width="96" height="96">
 
+[![PyPI](https://img.shields.io/pypi/v/weirkey-server?label=weirkey-server)](https://pypi.org/project/weirkey-server/)
+[![CI](https://github.com/Worked-Fine-In-Dev/weirkey/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Worked-Fine-In-Dev/weirkey/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-com.weirkey%2Fweirkey-6f42c1)](https://registry.modelcontextprotocol.io)
+[![GitHub stars](https://img.shields.io/github/stars/Worked-Fine-In-Dev/weirkey?style=social)](https://github.com/Worked-Fine-In-Dev/weirkey/stargazers)
+
 # Weirkey
 
-Self-service control layer for AI agents and developers. People and agents ask for
-infrastructure access or actions in plain language; AI scopes the request, deterministic
-policy decides, a human approves when needed, and every step lands in a tamper-evident
-evidence log.
+**Your coding agent needs to restart a pod or read its logs. It asks, you approve, and its
+access ends on its own.**
+
+Weirkey is the control plane for AI-driven infrastructure operations. Agents and developers
+ask in plain language. Deterministic OPA policy decides, and a second person approves when
+needed. Weirkey then restarts the deployment itself, or issues a Kubernetes credential that
+covers only the approved pods and expires with the approval. Every step lands in a
+tamper-evident evidence log.
 
 **[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
 **[5-minute quickstart](docs/quickstart.md)** ·
 [How it works](docs/concepts.md) ·
+[How it compares](docs/compare.md) ·
+[Security model](docs/security.md) ·
 [Install](docs/deploy/install.md)
 
-> Status: 0.3. The API, OPA policy, AI intake, approvals (API, CLI, Slack, Backstage), OIDC
-> sign-in, the web UI, the Kubernetes and Terraform executors, cloud resources (AWS, Azure, Google), the CI
-> gate, the evidence log, the Python and TypeScript SDKs, the MCP server, pipeline and
-> agent-framework integrations, Docker Compose and the Helm chart work today. Upgrading from
-> 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See [Roadmap](#roadmap).
+<img src="https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/main/docs/assets/demo.gif" alt="An agent asks to restart a deployment, can't approve its own request, a second person approves, Weirkey restarts it and the evidence log verifies" width="720">
+
+If Weirkey looks useful, a ⭐ helps other platform teams find it.
+
+## Is Weirkey for you?
+
+You run Kubernetes, you're starting to let coding agents (Claude Code, Cursor, your own) near
+staging or production, and you don't want to hand them a kubeconfig. You want each change asked
+for, checked by policy, approved by a person when it matters, and on the record afterwards.
+
+Not a fit if you need interactive shells or session recording for people (use an access proxy
+such as Teleport), or a secrets store (use Vault). See [How it compares](docs/compare.md).
+
+> Status: 0.3. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
+> Google), the CI gate, Slack, Backstage, OIDC sign-in, the web UI, the Python and TypeScript
+> SDKs, the MCP server and pipeline and agent-framework integrations also work today. Upgrading
+> from 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See the [changelog](CHANGELOG.md)
+> and the [roadmap](#roadmap).
 
 ```
 ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
@@ -26,11 +51,14 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 
 ## Try it
 
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl` and `openssl`.
+
 ```bash
 cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uvx weirkey-server > weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
 uvx weirkey ask "restart the payments deployment in staging"
@@ -38,6 +66,19 @@ uvx weirkey ask "restart the payments deployment in staging"
 
 The [quickstart](docs/quickstart.md) continues from here: an agent asks, a different human
 approves, the evidence is verified, and the change is made on a local kind cluster.
+
+## Connect your agent
+
+Create an agent token (`weirkey actors add my-agent --kind agent --owner <your actor id>`), then
+for Claude Code:
+
+```bash
+claude mcp add weirkey --env WEIRKEY_TOKEN=<agent token> -- uvx --from 'weirkey[mcp]' weirkey mcp
+```
+
+For Cursor, Claude Desktop or Windsurf, add [examples/mcp/mcp.json](examples/mcp/mcp.json) to the
+client's MCP config. Then ask the agent to "restart the payments deployment in staging". It can
+ask and wait, but it has no way to approve. See the [MCP guide](docs/guides/mcp.md).
 
 ## Guarantees
 
@@ -53,6 +94,7 @@ approves, the evidence is verified, and the change is made on a local kind clust
 | | |
 |---|---|
 | [Quickstart](docs/quickstart.md) | Run it and walk a request end to end in 5 minutes |
+| [How it compares](docs/compare.md) | Kubernetes RBAC, Vault, Teleport, and giving the agent a kubeconfig |
 | [How it works](docs/concepts.md) | Request flow, statuses and guardrails |
 | [AI intake](docs/guides/intake.md) · [Policy](docs/guides/policy.md) | How scopes are proposed and decided |
 | [MCP server](docs/guides/mcp.md) · [Python SDK](docs/guides/sdk-python.md) · [CLI](docs/guides/cli.md) | Connect agents, scripts and people |
@@ -68,18 +110,27 @@ approves, the evidence is verified, and the change is made on a local kind clust
 
 ## Roadmap
 
-1. Core API, data model, evidence log — *done*
-2. OPA policy engine + starter Rego pack — *done*
-3. AI intake: plain language → scoped request, with a no-LLM stub — *done*
-4. Slack approvals and CLI — *done*
-5. Kubernetes executor with short-lived, scoped ServiceAccount tokens — *done*
-6. Python and TypeScript SDKs, MCP server, Helm chart and release pipeline — *done*
-7. CI/CD gate: GitHub Action and `weirkey gate` — *done*
-8. Terraform executor that hands approved, plan-checked runs to your Terraform runner — *done*
-9. Backstage plugin and OIDC sign-in (Okta, Entra ID, Google) — *done*
-10. Cloud resources through ACK, ASO, Config Connector and Argo CD — *done*
-11. Pipeline and agent-framework integrations — *done*
-12. Thin web UI — *done*
+Shipped: the core API and evidence log, OPA policy, AI intake, Slack and CLI approvals, the
+Kubernetes executor, Python and TypeScript SDKs, the MCP server, the Helm chart, the CI gate,
+Terraform runs, Backstage, OIDC sign-in, cloud resources, pipeline and agent-framework
+integrations, and the web UI. See the [changelog](CHANGELOG.md).
+
+Next, driven by what users ask for. 👍 the [roadmap issues](https://github.com/Worked-Fine-In-Dev/weirkey/labels/roadmap)
+you need, or [open one](https://github.com/Worked-Fine-In-Dev/weirkey/issues/new/choose):
+
+- Risk-based approval rules, such as two approvers for production or deletes
+- Rolling back an executed change as a new, approved request
+- More policy packs for regulated teams
+
+## Community
+
+- **Trying Weirkey?** [Tell us what you're using it for](https://github.com/Worked-Fine-In-Dev/weirkey/issues/new?template=trying-weirkey.yml).
+  Early users shape the roadmap.
+- **Questions and ideas:** [GitHub Discussions](https://github.com/Worked-Fine-In-Dev/weirkey/discussions).
+- **Bugs:** [issues](https://github.com/Worked-Fine-In-Dev/weirkey/issues). Security problems go
+  through [SECURITY.md](SECURITY.md).
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) and
+  [good first issues](https://github.com/Worked-Fine-In-Dev/weirkey/labels/good%20first%20issue).
 
 ## License
 

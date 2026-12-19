@@ -1,0 +1,23 @@
+name: Bug
+description: Something doesn't work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got. Leave out tokens and keys.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Weirkey version
+      placeholder: weirkey-server 0.3.0
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: How you run it
+      placeholder: uvx on macOS, Helm chart on EKS, Docker Compose...

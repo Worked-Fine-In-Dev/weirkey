@@ -20,3 +20,20 @@ weirkey actors tokens $ID               # admin; expiry and last use; also: issu
 weirkey token rotate                     # replace your tokens with one only you know (renews expiry)
 weirkey token list                       # your tokens' expiry and last use
 ```
+
+## Shell completion
+
+Enable shell completion for the `weirkey` CLI:
+
+```bash
+weirkey --install-completion
+```
+
+Restart your shell after installation to enable completion.
+
+To display the completion script for manual installation
+or customization, run:
+
+```bash
+weirkey --show-completion
+```
