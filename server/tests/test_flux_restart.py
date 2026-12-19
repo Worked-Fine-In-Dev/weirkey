@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from kubernetes.client.exceptions import ApiException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from tests.test_flux import CONFIG, PLAN, FakeTofu
@@ -263,3 +263,23 @@ def test_a_run_approving_the_same_plan_during_recovery_keeps_it(
     sweep(app.state.session_factory, app.state.executors)
     assert tofu.spec["approvePlan"] == PLAN
     assert [r.seen_at > utcnow() for r in records(app)] == [True]
+
+
+def test_a_withdrawal_is_logged_when_another_worker_drops_the_record(
+    app: Any, tofu: FakeTofu, request_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed_mid_apply(app, tofu, request_id)
+    app.state.executors = flux_executors(app, tofu, lambda s: None)
+    later(monkeypatch, 5)
+    real = tofu.patch_namespaced_custom_object
+
+    def patch(*args: Any, **kw: Any) -> Any:
+        out = real(*args, **kw)
+        with app.state.session_factory() as s:  # a concurrent sweep sees it cleared, drops it
+            s.execute(delete(FluxApproval))
+            s.commit()
+        return out
+
+    tofu.patch_namespaced_custom_object = patch  # type: ignore[method-assign]
+    sweep(app.state.session_factory, app.state.executors)
+    assert "approvePlan" not in tofu.spec and withdrawals(app, request_id) == [PLAN]

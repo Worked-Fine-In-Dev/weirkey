@@ -21,7 +21,7 @@ from typing import Any, cast
 
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import evidence
@@ -158,8 +158,9 @@ class Flux:
                 )
                 continue
             with self._approvals() as s:
-                gone = s.execute(delete(FluxApproval).where(FluxApproval.id == row.id))
-                if cast(CursorResult[Any], gone).rowcount and withdrawn:
+                s.execute(delete(FluxApproval).where(FluxApproval.id == row.id))
+                # Only the one worker whose guarded patch cleared the approval logs it.
+                if withdrawn:
                     evidence.record(
                         s,
                         "terraform.approval_withdrawn",
