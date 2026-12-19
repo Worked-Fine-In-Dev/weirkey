@@ -1,9 +1,10 @@
 """Cloud resources through GitOps: Weirkey commits the approved object, and Argo CD applies it.
 
-A system of kind `ack`, `aso` or `kcc` with `config.gitops` never writes to the cluster. Weirkey
-commits the object's manifest to a Weirkey-owned directory of the GitOps repository (or removes
-it), asks Argo CD to sync only that object, and then reads the cluster until the controller
-reports the outcome, as without GitOps. Its Kubernetes identity needs only get on those types.
+A system of kind `ack`, `aso`, `kcc` or `crossplane` with `config.gitops` never writes to the
+cluster. Weirkey commits the object's manifest to a Weirkey-owned directory of the GitOps
+repository (or removes it), asks Argo CD to sync only that object, and then reads the cluster
+until the controller reports the outcome, as without GitOps. Its Kubernetes identity needs only
+get on those types.
 """
 
 import json

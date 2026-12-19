@@ -33,6 +33,8 @@ const RUN_ACTIONS = new Set([
     "azure.delete",
     "gcp.apply",
     "gcp.delete",
+    "crossplane.apply",
+    "crossplane.delete",
 ]);
 export function canExecute(req, me) {
     return (req.status === "approved" && RUN_ACTIONS.has(req.scope?.action ?? "") && involves(req, me));

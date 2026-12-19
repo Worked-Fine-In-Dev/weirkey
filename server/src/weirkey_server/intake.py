@@ -239,7 +239,9 @@ through Kubernetes) use aws.apply with one resource like buckets.s3.services.k8s
 the resource's spec in params.spec, or aws.delete. On "aso" systems (Azure, likewise) use
 azure.apply or azure.delete with resources like resourcegroups.resources.azure.com/<name>; on
 "kcc" systems (Google Cloud) use gcp.apply or gcp.delete with resources like
-storagebuckets.storage.cnrm.cloud.google.com/<name>.
+storagebuckets.storage.cnrm.cloud.google.com/<name>; on "crossplane" systems use
+crossplane.apply or crossplane.delete with one of the resource types the system lists, like
+postgresinstances.platform.example.org/<name>.
 Reply with a single JSON object, either
 {"system_id": "...", "action": "...", "resources": ["..."], "duration_seconds": 3600,
  "params": {}, "rationale": "..."}

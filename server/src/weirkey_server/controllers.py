@@ -1,4 +1,5 @@
-"""Cloud resources through Kubernetes controllers: ACK (AWS), ASO (Azure) and Config Connector.
+"""Cloud resources through Kubernetes controllers: ACK (AWS), ASO (Azure), Config Connector and
+Crossplane.
 
 The controller holds the cloud credentials and turns custom resources (a `Bucket` in
 `s3.services.k8s.aws`, say) into real cloud resources. Weirkey creates, updates and deletes those
@@ -62,9 +63,9 @@ def parse_resource(
     kind, sep, name = ref.partition("/")
     m = TYPE.match(kind)
     if not sep or not m or not m.group(2).endswith(group_suffix) or not NAME.match(name):
+        suffix = f" with a group ending in {group_suffix}" if group_suffix else ""
         raise InvalidInputError(
-            f"unsupported resource {ref!r}; use <plural>.<group>/<name> with a group ending in "
-            f"{group_suffix}, e.g. {example}"
+            f"unsupported resource {ref!r}; use <plural>.<group>/<name>{suffix}, e.g. {example}"
         )
     return m.group(1), m.group(2), name
 
@@ -74,13 +75,15 @@ def _conditions(obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {c["type"]: c for c in found if isinstance(c, dict) and "type" in c}
 
 
-def _current(obj: dict[str, Any], cond: dict[str, Any], generation: int) -> bool:
+def _current(
+    obj: dict[str, Any], cond: dict[str, Any], generation: int, strict: bool = False
+) -> bool:
     """Whether a condition describes this generation of the spec, not an earlier one.
 
-    Controllers that report no observed generation at all are taken at their word.
+    Controllers that report no observed generation at all are taken at their word, unless strict.
     """
     seen = cond.get("observedGeneration", (obj.get("status") or {}).get("observedGeneration"))
-    return not isinstance(seen, int) or seen >= generation
+    return seen >= generation if isinstance(seen, int) else not strict
 
 
 SPEC_DIGEST = "weirkey.dev/spec-sha256"
@@ -120,6 +123,10 @@ class ControllerExecutor:
     group_suffix: str  # API groups the controller serves end with this
     example: str  # a resource reference, for messages
     ready_conditions: tuple[str, ...] = ("Ready",)
+    # Whether every ready condition must be True, not just one of them.
+    ready_needs_all = False
+    # Whether a ready condition without an observed generation is taken as stale.
+    ready_needs_generation = False
     # Annotation values that make the controller keep the cloud resource when the object goes.
     keeps_on_delete: dict[str, set[str]] = {}
     # Annotation values that make the controller leave the cloud resource as it is on apply.
@@ -232,8 +239,8 @@ class ControllerExecutor:
                 }
             try:
                 plural, group, name = parse_resource(ref, self.group_suffix, self.example)
-                version, kind = self._discover(apis, objects, group, plural)
-                obj = _Object(objects, group, version, ns, plural, name)
+                version, kind, categories = self._discover(apis, objects, group, plural)
+                obj = _Object(objects, group, version, ns, plural, name, categories)
                 current = obj.get()
                 if current is not None and not _ours(current):
                     raise ExecutorError(
@@ -243,7 +250,7 @@ class ControllerExecutor:
                     done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
                 elif plan["action"].endswith(".apply"):
                     self._check_apply(ref, current, plan)
-                    body = self._manifest(plan, group, version, kind, name, current)
+                    body = self._manifest(plan, obj, group, version, kind, current)
                     if current is not None:
                         # Fails if the object changed since it was checked, so a replacement
                         # Weirkey didn't create is never written.
@@ -276,10 +283,10 @@ class ControllerExecutor:
     def _manifest(
         self,
         plan: dict[str, Any],
+        obj: "_Object",
         group: str,
         version: str,
         kind: str,
-        name: str,
         current: dict[str, Any] | None,
     ) -> dict[str, Any]:
         found = ((current or {}).get("metadata") or {}).get("annotations") or {}
@@ -289,7 +296,7 @@ class ControllerExecutor:
             "apiVersion": f"{group}/{version}",
             "kind": kind,
             "metadata": {
-                "name": name,
+                "name": obj.name,
                 "namespace": plan["namespace"],
                 "labels": MANAGED_BY,
                 "annotations": {**plan["annotations"], **kept},
@@ -317,13 +324,15 @@ class ControllerExecutor:
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
         auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
         content, digest = None, None
+        spec: Any = None
         # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
         kept = not apply and current is not None and self._kept(current)
         if apply:
             self._check_apply(ref, current, plan)
-            manifest = self._manifest(plan, group, version, kind, name, current)
+            manifest = self._manifest(plan, obj, group, version, kind, current)
             # Marks the live object as applied from this spec, so a stale one isn't taken for it.
-            digest = hashlib.sha256(json.dumps(plan["spec"], sort_keys=True).encode()).hexdigest()
+            spec = manifest["spec"]
+            digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
             manifest["metadata"]["annotations"] = {
                 **(manifest["metadata"]["annotations"] or {}),
                 SPEC_DIGEST: digest,
@@ -350,8 +359,9 @@ class ControllerExecutor:
                 revision = None if auto else commit
                 synced = self._argocd.sync(app, resource, revision, not apply, position)
             found = obj.get()
-            # The digest rules out a stale object; the fields rule out ones Argo CD left as
-            # they were (ignoreDifferences with RespectIgnoreDifferences).
+            # The digest, over the spec with what config sets, rules out a stale object; the
+            # approved fields rule out ones Argo CD left as they were (ignoreDifferences with
+            # RespectIgnoreDifferences). A controller may rewrite fields config set.
             if (
                 apply
                 and found is not None
@@ -385,7 +395,7 @@ class ControllerExecutor:
 
     def _discover(
         self, apis: client.ApisApi, objects: client.CustomObjectsApi, group: str, plural: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, tuple[str, ...]]:
         groups: Any = apis.get_api_versions(_request_timeout=TIMEOUT)
         found = next((g for g in groups.groups if g.name == group), None)
         if found is None:
@@ -400,7 +410,7 @@ class ControllerExecutor:
             listing: Any = objects.get_api_resources(group, version, _request_timeout=TIMEOUT)
             res = next((r for r in listing.resources if r.name == plural), None)
             if res is not None and res.namespaced:
-                return version, str(res.kind)
+                return version, str(res.kind), tuple(getattr(res, "categories", None) or ())
         raise ExecutorError(f"{group} has no namespaced resource {plural}")
 
     def _wait_ready(
@@ -416,14 +426,17 @@ class ControllerExecutor:
                 if failed and _current(current, failed, generation):
                     reason = failed.get("message") or failed.get("reason") or failed["type"]
                     raise ExecutorError(f"the {self.kind} controller could not apply it: {reason}")
-                ready = [conds[t] for t in self.ready_conditions if t in conds]
+                ready = [conds.get(t, {}) for t in self.ready_conditions]
+                done = all if self.ready_needs_all else any
                 newer = current["metadata"]["generation"]
                 if newer != generation and not _within(applied.get("spec"), current.get("spec")):
                     # Something else changed the approved spec; its outcome isn't this request's.
                     # (Controllers filling in defaults bump the generation but keep it.)
                     return {**result, "superseded_by_generation": newer}
-                if any(
-                    c.get("status") == "True" and _current(current, c, generation) for c in ready
+                if done(
+                    c.get("status") == "True"
+                    and _current(current, c, generation, self.ready_needs_generation)
+                    for c in ready
                 ):
                     result["ready"] = True
                     return result
@@ -433,6 +446,10 @@ class ControllerExecutor:
             self._sleep(POLL_SECONDS)
             current = obj.get()
 
+    def _propagation(self, obj: "_Object", current: dict[str, Any]) -> str | None:
+        """The Kubernetes propagationPolicy of a delete; None leaves the API server's default."""
+        return None
+
     def _delete(
         self, obj: "_Object", current: dict[str, Any] | None, deadline: float
     ) -> dict[str, Any]:
@@ -441,7 +458,7 @@ class ControllerExecutor:
         meta = current["metadata"]
         kept = self._kept(current)
         # Only the object that was checked is deleted, never a replacement.
-        obj.delete(meta["uid"])
+        obj.delete(meta["uid"], self._propagation(obj, current))
         # Finalizers keep the object until the controller has deleted the cloud resource.
         while obj.get() is not None:
             if time.monotonic() >= deadline:
@@ -465,9 +482,10 @@ class _Object:
         ns: str,
         plural: str,
         name: str,
+        categories: tuple[str, ...] = (),
     ) -> None:
         self._api, self._args = api, (group, version, ns, plural, name)
-        self.plural, self.name = plural, name
+        self.plural, self.name, self.categories = plural, name, categories
 
     def get(self) -> dict[str, Any] | None:
         try:
@@ -494,8 +512,10 @@ class _Object:
         applied: dict[str, Any] = json.loads(resp.data)
         return applied
 
-    def delete(self, uid: str) -> None:
-        options = client.V1DeleteOptions(preconditions=client.V1Preconditions(uid=uid))
+    def delete(self, uid: str, propagation: str | None = None) -> None:
+        options = client.V1DeleteOptions(
+            preconditions=client.V1Preconditions(uid=uid), propagation_policy=propagation
+        )
         try:
             self._api.delete_namespaced_custom_object(
                 *self._args, body=options, _request_timeout=TIMEOUT
@@ -887,3 +907,201 @@ def _kcc_ref_escapes(ref: dict[str, Any], field: str, scope: _KccScope) -> bool 
     if field in scope.bare_refs:
         return False
     return "a bare external name; see config.allow_bare_refs"
+
+
+# Fields of a Crossplane spec that pick credentials, the Composition, what gets deleted or
+# where secrets go. Only the system's config sets them, never a request.
+CROSSPLANE_RESERVED = frozenset(
+    {
+        "claimRef",
+        "compositeDeletePolicy",
+        "compositionRef",
+        "compositionRevisionRef",
+        "compositionRevisionSelector",
+        "compositionSelector",
+        "compositionUpdatePolicy",
+        "crossplane",
+        "deletionPolicy",
+        "managementPolicies",
+        "providerConfigRef",
+        "publishConnectionDetailsTo",
+        "resourceRef",
+        "resourceRefs",
+        "writeConnectionSecretToRef",
+    }
+)
+CROSSPLANE_PAUSED = "crossplane.io/paused"
+PROVIDER_CONFIG_KINDS = ("ProviderConfig", "ClusterProviderConfig")
+
+
+class CrossplaneExecutor(ControllerExecutor):
+    """Crossplane: systems of kind `crossplane`, actions `crossplane.apply`/`crossplane.delete`.
+
+    Serves namespaced managed resources, composite resources (Crossplane v2) and claims (v1),
+    told apart by their CRD's category. A request sets only the resource's own fields: the
+    system's config picks the provider config of managed resources and the Composition of
+    composite resources and claims, which then stay on the Composition revision they started
+    with (`compositionUpdatePolicy: Manual`), so a later edit of the Composition can't change
+    what was approved.
+    """
+
+    kind = "crossplane"
+    prefix = "crossplane"
+    group_suffix = ""  # platform teams name their own API groups; config.kinds lists them
+    example = "postgresinstances.platform.example.org/orders-db"
+    ready_conditions = ("Ready", "Synced")
+    ready_needs_all = True
+    ready_needs_generation = True
+    skips_apply = {CROSSPLANE_PAUSED: {"true"}}
+
+    def plan(self, grant: Grant) -> dict[str, Any]:
+        plan = super().plan(grant)
+        cfg = grant.system_config
+        theirs = sorted(a for a in plan["annotations"] if a.startswith("crossplane.io/"))
+        if theirs:
+            # external-name would make every object adopt the same cloud resource.
+            raise InvalidInputError(f"config.annotations can't set {', '.join(theirs)}")
+        compositions = cfg.get("compositions") or {}
+        if not isinstance(compositions, dict) or not all(
+            k in cfg["kinds"] and isinstance(v, str) and NAME.match(v)
+            for k, v in compositions.items()
+        ):
+            raise InvalidInputError(
+                "config.compositions must map types in config.kinds to Composition names, "
+                f'e.g. {{"{self.example.partition("/")[0]}": "postgres-aws"}}'
+            )
+        provider = cfg.get("provider_config")
+        if provider is not None and not (
+            isinstance(provider, dict)
+            and set(provider) == {"kind", "name"}
+            and provider["kind"] in PROVIDER_CONFIG_KINDS
+            and isinstance(provider["name"], str)
+            and NAME.match(provider["name"])
+        ):
+            raise InvalidInputError(
+                'config.provider_config must be {"kind": "ProviderConfig" or '
+                '"ClusterProviderConfig", "name": ...}'
+            )
+        revisions = cfg.get("composition_revisions") or {}
+        # Crossplane names a revision <composition>-<7 hex digits>, and runs a pinned revision
+        # even if it belongs to another Composition.
+        if not isinstance(revisions, dict) or not all(
+            k in compositions
+            and isinstance(v, str)
+            and re.fullmatch(re.escape(compositions[k]) + r"-[0-9a-f]{7}", v)
+            for k, v in revisions.items()
+        ):
+            raise InvalidInputError(
+                "config.composition_revisions must map types in config.compositions to "
+                "revisions of their Composition, e.g. postgres-aws-1a2b3c4"
+            )
+        plan["compositions"] = compositions
+        plan["composition_revisions"] = revisions
+        plan["provider_config"] = provider
+        spec = plan.get("spec")
+        if spec is not None:
+            named = sorted(set(spec) & CROSSPLANE_RESERVED) + _crossplane_escapes(
+                spec, "", plan["namespace"], ref=False
+            )
+            if named:
+                raise InvalidInputError(
+                    f"spec can't set {', '.join(named)}: on {grant.system_name} the system's "
+                    "config picks credentials, Compositions, deletion and connection secrets"
+                )
+        return plan
+
+    def _manifest(
+        self,
+        plan: dict[str, Any],
+        obj: "_Object",
+        group: str,
+        version: str,
+        kind: str,
+        current: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        manifest = super()._manifest(plan, obj, group, version, kind, current)
+        spec = dict(manifest["spec"])
+        ref = f"{obj.plural}.{group}"
+        if "managed" in obj.categories:
+            if plan["provider_config"] is None:
+                raise ExecutorError(
+                    f"{ref} is a Crossplane managed resource; set config.provider_config, "
+                    "so a request can't fall back to the default provider config's credentials"
+                )
+            spec["providerConfigRef"] = plan["provider_config"]
+        elif "composite" in obj.categories or "claim" in obj.categories:
+            composition = plan["compositions"].get(ref)
+            if composition is None:
+                raise ExecutorError(f"config.compositions names no Composition for {ref}")
+            pin: dict[str, Any] = {
+                "compositionRef": {"name": composition},
+                "compositionUpdatePolicy": "Manual",
+            }
+            revision = plan.get("composition_revisions", {}).get(ref)
+            if revision is not None:
+                pin["compositionRevisionRef"] = {"name": revision}
+            # v2 composite resources keep these under spec.crossplane; claims at the top.
+            if "composite" in obj.categories:
+                spec["crossplane"] = pin
+            else:
+                spec.update(pin, compositeDeletePolicy="Foreground")
+        else:
+            raise ExecutorError(f"{ref} isn't a Crossplane managed, composite or claim type")
+        manifest["spec"] = spec
+        return manifest
+
+    def _wait_ready(
+        self, obj: "_Object", applied: dict[str, Any], deadline: float
+    ) -> dict[str, Any]:
+        result = super()._wait_ready(obj, applied, deadline)
+        if "managed" in obj.categories:
+            return result
+        # Record what Crossplane uses: an XRD's enforced Composition replaces the configured one,
+        # and Crossplane picks the revision when it first reconciles. A claim's revision is on
+        # its cluster-scoped composite resource.
+        spec = (obj.get() or applied).get("spec") or {}
+        pin = (spec.get("crossplane") or {}) if "composite" in obj.categories else spec
+        used = {"composition": (pin.get("compositionRef") or {}).get("name")}
+        if "composite" in obj.categories:
+            used["composition_revision"] = (pin.get("compositionRevisionRef") or {}).get("name")
+        return {**result, **used}
+
+    def _propagation(self, obj: "_Object", current: dict[str, Any]) -> str | None:
+        # Keeps a composite resource until what it composed is gone, so a delete isn't done
+        # early. Not with a Foreground or Pipeline policy from its Composition: those already
+        # wait, and an explicit propagation would make Crossplane skip the pipeline's steps.
+        recorded = ((current.get("status") or {}).get("crossplane") or {}).get("deletionPolicy")
+        if "composite" in obj.categories and recorded not in ("Foreground", "Pipeline"):
+            return "Foreground"
+        return None
+
+    def _kept(self, current: dict[str, Any]) -> bool:
+        meta, spec = current["metadata"], current.get("spec") or {}
+        if (meta.get("annotations") or {}).get(CROSSPLANE_PAUSED) == "true":
+            raise ExecutorError(
+                f"{meta.get('name', 'the object')} is paused, so Crossplane won't delete it"
+            )
+        policies = spec.get("managementPolicies")
+        keeps = isinstance(policies, list) and not {"*", "Delete"} & set(policies)
+        return keeps or spec.get("deletionPolicy") == "Orphan"
+
+
+def _crossplane_escapes(node: Any, path: str, ns: str, ref: bool) -> list[str]:
+    """Fields anywhere in a spec that name a provider config, or a reference or selector into
+    another namespace. Free-form maps (tags, labels, annotations) are skipped."""
+    found: list[str] = []
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _crossplane_escapes(v, f"{path}[{i}]", ns, ref)
+    elif isinstance(node, dict):
+        if ref and node.get("namespace", ns) != ns:
+            found.append(f"{path}.namespace")
+        for k, v in node.items():
+            here = f"{path}.{k}" if path else k
+            if k.lower() in FREE_FORM:
+                continue
+            if "providerconfig" in k.lower():
+                found.append(here)
+                continue
+            found += _crossplane_escapes(v, here, ns, k.endswith(("Ref", "Refs", "Selector")))
+    return found

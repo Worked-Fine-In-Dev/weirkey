@@ -1,7 +1,7 @@
 # Choose connectors
 
 A connector is the code that carries out approved requests on one kind of system. Weirkey has
-five built in, each named after the `kind` of the systems it serves:
+six built in, each named after the `kind` of the systems it serves:
 
 | Connector    | Systems it serves |
 |--------------|-------------------|
@@ -10,6 +10,7 @@ five built in, each named after the `kind` of the systems it serves:
 | `ack`        | [AWS resources through ACK](../guides/cloud-controllers.md) |
 | `aso`        | [Azure resources through Azure Service Operator](../guides/cloud-controllers.md) |
 | `kcc`        | [Google Cloud resources through Config Connector](../guides/cloud-controllers.md) |
+| `crossplane` | [Any cloud through Crossplane providers and Compositions](../guides/cloud-controllers.md#crossplane) |
 
 Set `WEIRKEY_CONNECTORS` to the ones you use. The others aren't loaded: their code isn't
 imported, their routes aren't served, and the server refuses to register their systems.
@@ -35,6 +36,7 @@ example to gate a deploy with the [GitHub Action](../guides/github-action.md).
 | Approved Terraform runs from GitHub Actions | `terraform:github-actions`          |
 | Approved Terraform runs on HCP Terraform  | `terraform:hcp-terraform`             |
 | AWS resources through ACK and Argo CD     | `ack`                                 |
+| Platform APIs through Crossplane          | `crossplane`                          |
 | Approvals and evidence only, such as a CI gate | `""` (empty)                     |
 
 ## Check what's enabled
@@ -49,6 +51,7 @@ terraform    enabled (runners: flux)
 ack          off
 aso          off
 kcc          off
+crossplane   off
 ```
 
 A running server lists its enabled connectors at `GET /v1/connectors`, for admins only, because it names the installed plugin packages and
@@ -65,7 +68,7 @@ helm upgrade --install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -
 
 The chart's permissions are already opt-in: `rbac.namespaces` for `kubernetes`,
 `rbac.tektonNamespaces`, `rbac.argoNamespaces` and `rbac.fluxTerraforms` for those Terraform
-runners, and `rbac.cloudResources` and `rbac.gitopsCloudResources` for `ack`, `aso` and `kcc`.
+runners, and `rbac.cloudResources` and `rbac.gitopsCloudResources` for `ack`, `aso`, `kcc` and `crossplane`.
 Set only the ones for the connectors you enable.
 
 ## Existing systems

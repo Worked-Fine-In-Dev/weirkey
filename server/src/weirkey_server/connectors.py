@@ -231,6 +231,7 @@ BUILTIN: dict[str, Callable[[_Context, tuple[str, ...]], Executor]] = {
     "ack": _controller("weirkey_server.controllers", "AckExecutor"),
     "aso": _controller("weirkey_server.controllers", "AsoExecutor"),
     "kcc": _controller("weirkey_server.controllers", "KccExecutor"),
+    "crossplane": _controller("weirkey_server.controllers", "CrossplaneExecutor"),
 }
 
 
