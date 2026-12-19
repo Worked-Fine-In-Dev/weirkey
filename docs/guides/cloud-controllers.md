@@ -135,7 +135,7 @@ tells apart by their CRD's category:
 - **Composite resources** (Crossplane v2): your platform team's own APIs, such as a
   `PostgresInstance` with `size: small`. Approvers review that short spec instead of the cloud
   resources it expands into.
-- **Claims** (Crossplane v1, from XRDs with `scope: LegacyCluster`).
+- **Claims** (Crossplane v1, from `apiextensions.crossplane.io/v1` XRDs with `claimNames`).
 - **Managed resources** (Crossplane v2), such as `buckets.s3.aws.m.upbound.io`.
 
 ```bash
@@ -171,6 +171,13 @@ groups are your own, so `kinds` is the only list of what requests may create.
   `providerConfigRef`. A managed resource type is refused without one, so a request can't fall
   back to the `default` ClusterProviderConfig. Composite resources and claims get their
   credentials from the Composition, so keep provider configs out of your XRDs' schemas.
+- **Give the provider configs an account that holds only what Weirkey creates.** Many
+  providers use the object's name as the cloud resource's name, so in a shared account a create
+  could take over an existing resource and a later delete would remove it.
+- **List only types whose spec stays in its lane.** Types such as provider-kubernetes's
+  `Object`, provider-helm's `Release` or provider-terraform's `Workspace` create whatever their
+  spec says with their provider's credentials, cluster RBAC included, so approving one approves
+  that much.
 - **Requests set only the resource's own fields.** A spec can't set `crossplane`,
   `compositionRef`, `compositionSelector`, `compositionRevisionRef`,
   `compositionRevisionSelector`, `compositionUpdatePolicy`, `compositeDeletePolicy`,
