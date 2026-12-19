@@ -169,7 +169,7 @@ def test_a_newer_approval_is_left_alone(
     later(monkeypatch, 5)
     sweep(app.state.session_factory, app.state.executors)
     assert tofu.spec["approvePlan"] == "plan-main-0000000000"
-    assert records(app) == []
+    assert records(app) == [] and withdrawals(app, request_id) == []
 
 
 def test_unreachable_cluster_is_retried(
@@ -193,10 +193,16 @@ def test_withdrawal_is_in_the_evidence_log(
     app.state.executors = flux_executors(app, tofu, lambda s: None)
     later(monkeypatch, 5)
     sweep(app.state.session_factory, app.state.executors)
+    assert withdrawals(app, request_id) == [PLAN]
+
+
+def withdrawals(app: Any, request_id: str) -> list[str]:
     with app.state.session_factory() as s:
-        stmt = select(EvidenceEvent).where(EvidenceEvent.request_id == request_id)
-        events = [e for e in s.scalars(stmt) if e.event_type == "terraform.approval_withdrawn"]
-    assert [e.payload["plan"] for e in events] == [PLAN]
+        stmt = select(EvidenceEvent).where(
+            EvidenceEvent.request_id == request_id,
+            EvidenceEvent.event_type == "terraform.approval_withdrawn",
+        )
+        return [e.payload["plan"] for e in s.scalars(stmt)]
 
 
 def test_window_ending_while_recording_approves_nothing(

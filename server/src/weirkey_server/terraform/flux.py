@@ -150,8 +150,7 @@ class Flux:
                 continue
             try:
                 # Another run watching the same object holds the approval now; leave it to it.
-                if _target(row) not in live:
-                    self._withdraw_left_over(row)
+                withdrawn = _target(row) not in live and self._withdraw_left_over(row)
             except Exception as exc:
                 log.warning(
                     "couldn't withdraw the approval left on Terraform %s/%s (%s); will retry",
@@ -162,7 +161,7 @@ class Flux:
                 continue
             with self._approvals() as s:
                 gone = s.execute(delete(FluxApproval).where(FluxApproval.id == row.id))
-                if cast(CursorResult[Any], gone).rowcount:
+                if cast(CursorResult[Any], gone).rowcount and withdrawn:
                     evidence.record(
                         s,
                         "terraform.approval_withdrawn",
@@ -176,8 +175,11 @@ class Flux:
                     )
                 s.commit()
 
-    def _withdraw_left_over(self, row: FluxApproval) -> None:
-        """Clear spec.approvePlan if it still holds the left-over plan; raises to retry later."""
+    def _withdraw_left_over(self, row: FluxApproval) -> bool:
+        """Clear spec.approvePlan if it still holds the left-over plan; raises to retry later.
+
+        True if it was cleared.
+        """
         api = self._api(
             {
                 "namespace": row.namespace,
@@ -194,10 +196,10 @@ class Flux:
             )
         except ApiException as exc:
             if exc.status == 404:
-                return  # no object, no approval
+                return False  # no object, no approval
             raise
         if (tf.get("spec") or {}).get("approvePlan") != row.plan:
-            return  # withdrawn already, or a later run's
+            return False  # withdrawn already, or a later run's
         # Fails if the object changed since it was read, so a newer approval isn't cleared.
         rv = tf["metadata"]["resourceVersion"]
         body = {"metadata": {"resourceVersion": rv}, "spec": {"approvePlan": None}}
@@ -208,6 +210,7 @@ class Flux:
             row.namespace,
             row.terraform,
         )
+        return True
 
 
 def _target(row: FluxApproval) -> tuple[str, str, bool, str | None]:
