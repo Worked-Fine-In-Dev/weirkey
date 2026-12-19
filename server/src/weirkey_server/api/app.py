@@ -149,7 +149,11 @@ def create_app(
         with session_factory() as session:
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
             ensure_bootstrap_admin(session, settings)
-        recover(app.state.executors)
+        # In the background: stalled Kubernetes calls mustn't keep health checks from passing.
+        app.state.recovering = threading.Thread(
+            target=recover, args=(app.state.executors,), name="weirkey-recover", daemon=True
+        )
+        app.state.recovering.start()
         stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:

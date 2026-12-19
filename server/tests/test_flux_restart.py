@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+import threading
 from datetime import timedelta
 from typing import Any
 
@@ -73,13 +73,6 @@ def killed_mid_apply(app: Any, tofu: FakeTofu, request_id: str) -> None:
 
 
 @pytest.fixture
-def restarted(app: Any, tofu: FakeTofu) -> Iterator[None]:
-    app.state.executors = flux_executors(app, tofu, lambda s: None)
-    with TestClient(app):
-        yield
-
-
-@pytest.fixture
 def tofu() -> FakeTofu:
     return FakeTofu()
 
@@ -108,7 +101,30 @@ def test_startup_withdraws_an_approval_left_by_a_killed_pod(
     later(monkeypatch, 5)
     app.state.executors = flux_executors(app, tofu, lambda s: None)
     with TestClient(app):
+        app.state.recovering.join(5)
         assert "approvePlan" not in tofu.spec
+
+
+def test_startup_does_not_wait_for_recovery(
+    app: Any, tofu: FakeTofu, request_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed_mid_apply(app, tofu, request_id)
+    later(monkeypatch, 5)
+    app.state.executors = flux_executors(app, tofu, lambda s: None)
+    stalled = threading.Event()
+    real = tofu.get_namespaced_custom_object
+
+    def get(*args: Any, **kw: Any) -> Any:
+        stalled.wait(5)  # an unreachable cluster
+        return real(*args, **kw)
+
+    tofu.get_namespaced_custom_object = get  # type: ignore[method-assign]
+    with TestClient(app) as c:
+        assert c.get("/healthz").status_code == 200
+        assert tofu.spec["approvePlan"] == PLAN
+        stalled.set()
+        app.state.recovering.join(5)
+    assert "approvePlan" not in tofu.spec
 
 
 def records(app: Any) -> list[FluxApproval]:
