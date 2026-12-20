@@ -43,24 +43,7 @@ jobs:
       # Shown on the run page while the publishing jobs wait for approval: an approved run
       # executes this commit's workflows, so review what changed in them since the last release.
       - name: Changes since the last release
-        run: |
-          prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$GITHUB_SHA^" 2>/dev/null) || exit 0
-          {
-            echo "## Changes since $prev"
-            echo
-            echo "$(git rev-list --count "$prev..$GITHUB_SHA") commits:" \
-              "[full diff](https://github.com/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA)"
-            echo
-            echo '### Changed under `.github/` and `actions/`'
-            echo
-            if git diff --quiet "$prev" "$GITHUB_SHA" -- .github actions; then
-              echo "None."
-            else
-              echo '~~~diff'
-              git diff "$prev" "$GITHUB_SHA" -- .github actions | head -c 200000
-              echo '~~~'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/release-changes.sh >> "$GITHUB_STEP_SUMMARY"
 
   # Published (not a draft: anyone with write access can list and publish drafts) as a
   # prerelease before any approval, so only one release can exist for this tag and it is this

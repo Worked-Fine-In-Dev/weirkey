@@ -110,16 +110,20 @@ didn't start fail at the Weirkey step, so change these projects through Weirkey 
 request runs per project at a time. Atlantis marks its API experimental.
 
 **Run keys.** The runner token only says which kind of runner is calling. Each run also has its
-own key, and Weirkey stores only its hash: claiming the run, reporting its plan, starting its
-apply and reporting its outcome all need it. Weirkey makes a pipeline's key when it opens the
-run and sends it with the dispatch (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each
-runner below). Atlantis's API can't carry it, so the first Weirkey step to claim an Atlantis run
-gets its key, and the step keeps it beside the saved plan for the apply. Terraform runs as the
-step's user, so the step removes that file before it starts Terraform and writes it only after
-Terraform exits, once Weirkey has accepted a plan it may apply; the apply step removes it for
-good. If another claim of the run comes without it, the run fails. If Atlantis reports that the
-apply failed while the run says applied, Weirkey reports the request failed instead of applied. A step that holds the runner token therefore can't touch
-another pipeline's run, even knowing its ID or project.
+own key, and Weirkey stores only its hash: reporting its plan, starting its apply and reporting
+its outcome all need it. Weirkey mints the key for the first Weirkey step that claims the run and
+gives it only in the claim's response. A CI pipeline is started with a one-time claim code
+(`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each runner below), which most CI systems
+show to anyone who can see the build: it claims the run once and works for nothing else.
+Atlantis's API can't carry a code, so the first step to claim an Atlantis run gets its key, and
+keeps it beside the saved plan for the apply. Terraform runs as the step's user, so the step
+removes that file before it starts Terraform and writes it only after Terraform exits, once
+Weirkey has accepted a plan it may apply; the apply step removes it for good. If another claim of
+the run comes without the key, such as the claim code sent again, the run fails and nothing is
+applied. If Atlantis reports that the apply failed while the run says applied, Weirkey reports the
+request failed instead of applied. A step that holds the runner token therefore can't touch
+another pipeline's run, even knowing its ID or project. Where the CI system has secret
+parameters, Weirkey sends the claim code as one (TeamCity and Azure DevOps).
 
 **Keeping the runner token from Terraform.** Terraform's providers, modules and `external`
 programs run as the step's user, which can read the environment of the step and of every
@@ -221,8 +225,10 @@ principal's Entra token with the Build (Read & execute) scope that may run that 
 `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
 `organization` is the collection.
 
-Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run`, `weirkey_run_key`
-and `workspace`.
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`, and
+the secret variable `weirkey_run_key`. In the pipeline's Variables, add `weirkey_run_key` with an
+empty value, and check "Keep this value secret" and "Let users override this value when running
+this pipeline"; don't define it in the YAML, which can't be overridden at queue time.
 Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
 Start from
 [`examples/azure-devops/weirkey.azure-pipelines.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/azure-devops/weirkey.azure-pipelines.yml)
@@ -385,7 +391,8 @@ could use them.
 
 `build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
-build parameters `env.WEIRKEY_RUN_ID`, `env.WEIRKEY_RUN_KEY` and `env.WEIRKEY_WORKSPACE`. Its
+build parameters `env.WEIRKEY_RUN_ID`, `env.WEIRKEY_RUN_KEY` (a password parameter) and
+`env.WEIRKEY_WORKSPACE`. Its
 step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/teamcity/`](https://github.com/Worked-Fine-In-Dev/weirkey/tree/main/examples/teamcity): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
