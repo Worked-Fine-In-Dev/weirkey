@@ -17,7 +17,7 @@ import re
 from typing import Any, Protocol
 
 from weirkey_server.errors import ExecutorError, InvalidInputError
-from weirkey_server.execution import Credential, Grant
+from weirkey_server.execution import Credential, Grant, is_name_list
 
 ACTIONS = {"terraform.plan", "terraform.apply", "terraform.destroy"}
 ALLOWED_CHANGES = {
@@ -66,6 +66,8 @@ def workspace_for(grant: Grant) -> str:
     allowed = grant.system_config.get("workspaces")
     if allowed is None:
         allowed = [default]
+    elif not is_name_list(allowed):
+        raise InvalidInputError(f"config.workspaces on {grant.system_name} must be a list of names")
     if ws not in allowed:
         raise InvalidInputError(f"workspace {ws!r} is not allowed on {grant.system_name}")
     return ws

@@ -73,6 +73,12 @@ def runs_itself(plan: dict[str, Any]) -> bool:
     return plan.get("mode") == "run"
 
 
+def is_name_list(value: Any) -> bool:
+    """Whether a system's allowlist (e.g. `namespaces`) is a list of names; `in` on a string
+    would match any part of it."""
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
 def _locked(session: Session, request_id: str) -> AccessRequest | None:
     # populate_existing: the session keeps objects across commits, so reread the row itself.
     return session.get(AccessRequest, request_id, with_for_update=True, populate_existing=True)

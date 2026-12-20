@@ -129,6 +129,41 @@ def test_systems_of_disabled_terraform_runners_are_refused(settings: Settings) -
         assert client.post("/v1/systems", json=gh).status_code == 201
 
 
+def test_systems_with_non_list_allowlists_are_refused(settings: Settings) -> None:
+    with serve(settings, "kubernetes terraform:github-actions") as client:
+        client.headers.update(ADMIN)
+        k8s = {"kind": "kubernetes", "environment": "staging"}
+        tf = {"kind": "terraform", "environment": "staging"}
+        cases = [
+            (k8s, {"namespace": "shop-apps", "namespaces": "shop-apps"}, "namespaces"),
+            (k8s, {"namespaces": ["shop-apps", 1]}, "namespaces"),
+            (tf, {"workspace": "payments-staging", "workspaces": "payments-staging"}, "workspaces"),
+            (tf, {"workspaces": {"payments-staging": True}}, "workspaces"),
+        ]
+        for i, (body, config, key) in enumerate(cases):
+            r = client.post(
+                "/v1/systems", json={**body, "name": f"allowlist-bad{i}", "config": config}
+            )
+            assert r.status_code == 422
+            assert r.json()["detail"].startswith(f"config.{key} must be a list of names")
+        names = {s["name"] for s in client.get("/v1/systems").json()}
+        assert not names & {f"allowlist-bad{i}" for i in range(len(cases))}
+        ok = {"namespace": "shop-apps", "namespaces": ["shop-apps"]}
+        assert (
+            client.post(
+                "/v1/systems", json={**k8s, "name": "allowlist-k8s", "config": ok}
+            ).status_code
+            == 201
+        )
+        ws = {"runner": "github-actions", "workspaces": ["payments-staging"]}
+        assert (
+            client.post(
+                "/v1/systems", json={**tf, "name": "allowlist-tf", "config": ws}
+            ).status_code
+            == 201
+        )
+
+
 def test_terraform_routes_are_off_without_terraform(settings: Settings) -> None:
     with serve(settings, "kubernetes") as client:
         r = client.post("/v1/terraform/runs/claim", json={}, headers={"Authorization": "Bearer x"})
