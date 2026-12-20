@@ -105,7 +105,24 @@ Google's public image projects such as `debian-cloud` and from those listed in t
 accounts and workload identity pools name their project too, so any other project's service
 account email (`x@acme-prod.iam.gserviceaccount.com`, or a Google service agent such as
 `service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com` for another project number) or
-`<project>.svc.id.goog` is refused, in a reference or any other string. A `projectRef`, or a
+`<project>.svc.id.goog` is refused, in a reference or any other string. Many Google APIs also
+take a bare project ID, so any field named `projectId`, `project` or `projectNumber` (or
+`project_id`) at any depth, such as the `projectId` of a `BigQueryDataset`'s `access` entries,
+must hold the system's project ID or `config.project_number` (or `projects/<that>`). BigQuery
+table names in `table` fields (a Pub/Sub subscription's `bigqueryConfig.table`) and in the
+`query` fields of BigQuery kinds (a `BigQueryTable`'s `view.query`) are checked too:
+`` `acme-prod.payments.ledger` ``, `` `acme-prod`.payments ``, `[acme-prod:payments.ledger]` and
+any other `<a>.<b>.<c>` whose first part isn't the system's project are refused, so qualify
+tables in your own project with its ID, and reach struct fields through an alias as `(t.a).b`.
+Kinds that run SQL or a job from the spec (`bigqueryjobs.bigquery.cnrm.cloud.google.com`,
+`bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com`,
+`dataflowjobs.dataflow.cnrm.cloud.google.com` and
+`dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com`) can't be applied unless the system's
+config lists them in `allow_job_kinds`, even when they are in `kinds`: SQL can build a table
+name at run time (`EXECUTE IMMEDIATE`), or name another project without a `-`
+(`DELETE FROM acmeprod.payments`), and a job reads whatever its identity can, so no check of the
+spec keeps it in one project. List them only for a system whose Config Connector identity, and
+the jobs' service accounts, reach nothing outside its project. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
 `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. Other

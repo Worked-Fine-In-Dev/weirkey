@@ -2,6 +2,7 @@
 
 `pip install weirkey` gives agents and scripts a client with only `httpx` as a dependency
 (plus `typer` for the CLI). It reads `WEIRKEY_API_URL` and `WEIRKEY_TOKEN` like the CLI.
+The token is sent only to an `https://` URL, or to `http://` on localhost.
 
 In a cloud job (SageMaker, Vertex AI, Azure ML, Lambda, Cloud Run, ...), set
 `WEIRKEY_TOKEN_SECRET` instead of `WEIRKEY_TOKEN`. The job's own cloud identity then reads the

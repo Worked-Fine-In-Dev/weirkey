@@ -13,7 +13,7 @@ import os
 import time
 from collections.abc import Callable, Generator
 from typing import Any, Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -21,6 +21,7 @@ Request = dict[str, Any]
 """A request as the API returns it: `id`, `status`, `scope`, `decisions`, `approvals`, ..."""
 
 DEFAULT_URL = "http://localhost:8000"
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
@@ -48,6 +49,15 @@ class WeirkeyError(Exception):
         super().__init__(message)
         self.status_code = status_code
         self.detail = detail
+
+
+def is_safe_url(url: str) -> bool:
+    """True for https://, or http:// to this machine: the only URLs a token may be sent to."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK)
 
 
 def scope(
@@ -93,6 +103,11 @@ class Client:
     ):
         if http is None:
             url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+            if not is_safe_url(url):
+                raise WeirkeyError(
+                    f"refusing to send your Weirkey token to {url}: "
+                    "WEIRKEY_API_URL must be https://, or http:// to localhost"
+                )
             token = token or os.environ.get("WEIRKEY_TOKEN")
             if not token and (ref := os.environ.get("WEIRKEY_TOKEN_SECRET")):
                 from weirkey.secrets import read_secret

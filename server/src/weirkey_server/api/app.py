@@ -25,7 +25,7 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
-from weirkey_server.execution import CLEANUP_PENDING, Executor, runs_itself, sweep
+from weirkey_server.execution import CLEANUP_PENDING, Executor, recover, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.models import AccessRequest, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
@@ -149,6 +149,11 @@ def create_app(
         with session_factory() as session:
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
             ensure_bootstrap_admin(session, settings)
+        # In the background: stalled Kubernetes calls mustn't keep health checks from passing.
+        app.state.recovering = threading.Thread(
+            target=recover, args=(app.state.executors,), name="weirkey-recover", daemon=True
+        )
+        app.state.recovering.start()
         stop_oidc = oidc.start() if oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:

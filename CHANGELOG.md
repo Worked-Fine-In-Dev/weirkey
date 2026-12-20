@@ -6,6 +6,9 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- The Python and TypeScript clients, and so the CLI and every integration, send the API token
+  only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
+  `http://` URL to another host now fails before any request.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
@@ -13,6 +16,11 @@ changes, which are listed in an upgrade guide.
 - Scope resources may no longer contain control, format or line-break characters (`\n`, `\r`,
   U+2028, bidi overrides and the like); such requests get a 422. The Slack approval card also
   shows any such character as an escape, so a resource can't add fake lines to the card.
+- **Config Connector** refuses bare project IDs for another project: fields named `projectId`,
+  `project` or `projectNumber` at any depth, and BigQuery table names in `table` fields and in
+  BigQuery kinds' `query` fields. Kinds that run SQL or a job from the spec, such as
+  `bigqueryjobs.bigquery.cnrm.cloud.google.com`, need `config.allow_job_kinds`. See
+  [Cloud resources](docs/guides/cloud-controllers.md).
 - **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
   (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
   any action whose last word is a read word such as `.read` or `.get`. Every action on a system
