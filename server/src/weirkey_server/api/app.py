@@ -227,8 +227,14 @@ def create_app(
     app.state.executors = (
         default_executors(settings, session_factory, enabled) if executors is None else executors
     )
-    if backstage is None and settings.backstage_auth_url:
-        backstage = BackstageAuth(settings.backstage_auth_url)
+    if backstage is None and (settings.backstage_auth_url or settings.backstage_proxy_secret):
+        if not (settings.backstage_auth_url and settings.backstage_proxy_secret):
+            raise ValueError(
+                "set both WEIRKEY_BACKSTAGE_AUTH_URL and WEIRKEY_BACKSTAGE_PROXY_SECRET"
+            )
+        backstage = BackstageAuth(
+            settings.backstage_auth_url, settings.backstage_proxy_secret.get_secret_value()
+        )
     app.state.backstage = backstage
     app.state.oidc = oidc
 

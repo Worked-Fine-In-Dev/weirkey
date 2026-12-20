@@ -360,6 +360,7 @@ jobs:
       WEIRKEY_OPA_URL: http://127.0.0.1:8181
       # The test serves Backstage signing keys here, as Backstage's auth backend would.
       WEIRKEY_BACKSTAGE_AUTH_URL: http://127.0.0.1:7007/api/auth
+      WEIRKEY_BACKSTAGE_PROXY_SECRET: ci-backstage-proxy-secret-0123456789abcdef
     defaults:
       run:
         working-directory: backstage-plugin
@@ -390,6 +391,7 @@ jobs:
         env:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
           WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+          WEIRKEY_TEST_PROXY_SECRET: ${{ env.WEIRKEY_BACKSTAGE_PROXY_SECRET }}
 
   typescript:
     needs: changes
