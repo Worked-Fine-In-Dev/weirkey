@@ -10,6 +10,7 @@ changes, which are listed in an upgrade guide.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
   [Choose connectors](docs/deploy/connectors.md).
+- Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 - **Breaking:** Backstage sign-in needs `WEIRKEY_BACKSTAGE_PROXY_SECRET`. Weirkey accepts a
   Backstage user token only when the `X-Weirkey-Proxy` header carries that secret, which
   Backstage's `/weirkey` proxy endpoint sets in its `headers`. Backstage sends the same token to
