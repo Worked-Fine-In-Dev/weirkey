@@ -394,3 +394,33 @@ def test_separate_plan_and_apply_steps_keep_the_run_key_from_terraform(  # type:
     assert [c for c, _ in seen] == ["terraform plan", "terraform show", "terraform apply"]
     assert not any(exists for _, exists in seen), seen
     assert not key_file.exists()
+
+
+# The newest uv each setup-uv commit bundles a checksum for (its known-checksums.json).
+SETUP_UV_NEWEST_CHECKSUMMED = {"36300bab3f61b84e19f32b6bd26b7897f3c7e951": "0.13.12"}
+
+
+def _semver(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+@pytest.mark.parametrize("path", ["actions/gate/action.yml", "actions/terraform/action.yml"])
+def test_actions_pin_a_checksummed_uv(path: str) -> None:
+    # Their uv runs next to a Weirkey token: never the caller's or the newest uv, only a fixed
+    # one whose checksum ships with the pinned setup-uv, kept at the image's uv.
+    action = yaml.safe_load((ROOT / path).read_text())
+    setup = next(s for s in action["runs"]["steps"] if "astral-sh/setup-uv@" in s.get("uses", ""))
+    sha = setup["uses"].split("@", 1)[1]
+    with_ = setup["with"]
+    assert with_.get("require-checksums") == "true"
+    assert "version-file" not in with_ and "checksum" not in with_
+    version = with_.get("version")
+    assert isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), version
+    dockerfile = (ROOT / "server/Dockerfile").read_text()
+    image_uv = re.search(r"^FROM ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)@", dockerfile, re.M)
+    assert image_uv, "server/Dockerfile names no uv tag"
+    # A new setup-uv commit needs its newest checksummed uv recorded above.
+    assert sha in SETUP_UV_NEWEST_CHECKSUMMED, f"record the newest uv setup-uv {sha} bundles"
+    newest = SETUP_UV_NEWEST_CHECKSUMMED[sha]
+    expected = min(image_uv[1], newest, key=_semver)
+    assert version == expected, f"pin uv {expected}: the image's uv, or the newest checksummed"
