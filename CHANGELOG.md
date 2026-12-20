@@ -13,6 +13,7 @@ changes, which are listed in an upgrade guide.
 - Scope resources may no longer contain control, format or line-break characters (`\n`, `\r`,
   U+2028, bidi overrides and the like); such requests get a 422. The Slack approval card also
   shows any such character as an escape, so a resource can't add fake lines to the card.
+- Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15
 
