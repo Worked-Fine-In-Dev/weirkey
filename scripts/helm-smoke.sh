@@ -48,6 +48,13 @@ helm install weirkey charts/weirkey -n "$ns" --wait --timeout 3m \
   --set "rbac.namespaces={$apps}" --set "rbac.restartableDeployments={payments}"
 created+=("$access")
 
+# Only the api container holds Weirkey's ServiceAccount token; OPA gets none.
+sa=/var/run/secrets/kubernetes.io/serviceaccount
+pod_json=$(kubectl -n "$ns" get pods -l app.kubernetes.io/instance=weirkey -o json)
+mounts() { jq -r --arg c "$1" '.items[0].spec.containers[] | select(.name == $c) | .volumeMounts[]?.mountPath' <<<"$pod_json"; }
+[[ $'\n'$(mounts opa) != *$'\n'$sa* ]] || { echo "the opa container has a ServiceAccount token mount"; exit 1; }
+[[ $'\n'$(mounts api)$'\n' == *$'\n'$sa$'\n'* ]] || { echo "the api container has no ServiceAccount token mount"; exit 1; }
+
 # Weirkey can't mint tokens outside its access namespace, nor patch deployments not named.
 as=system:serviceaccount:$ns:$(kubectl -n "$ns" get deployment/weirkey -o jsonpath='{.spec.template.spec.serviceAccountName}')
 can() { kubectl auth can-i --as="$as" "$@"; }

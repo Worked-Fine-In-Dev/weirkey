@@ -100,6 +100,7 @@ jobs:
               - policies/**
               - charts/**
               - scripts/helm-smoke.sh
+              - docker-compose.yml
               - .dockerignore
             docker:
               - *server
@@ -588,6 +589,8 @@ jobs:
           cluster_name: weirkey
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
+      - name: Chart and compose images are pinned; only the api container gets a token
+        run: uv run pytest -q server/tests/test_chart.py
       - name: Install the chart and walk a request end to end
         run: scripts/helm-smoke.sh weirkey
 

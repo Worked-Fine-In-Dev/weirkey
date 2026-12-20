@@ -34,6 +34,9 @@ changes, which are listed in an upgrade guide.
   dependency to the tested version with hashes. The install docs use
   `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
   image or Helm chart for production. See [Install](docs/deploy/install.md).
+- The Helm chart and `docker-compose.yml` pull images by digest, and only the API container
+  gets the pod's ServiceAccount token, not the OPA sidecar. A custom `image.tag` or `opa.image.tag`
+  is still pulled by tag unless `image.digest` or `opa.image.digest` is set.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
