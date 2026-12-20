@@ -1448,7 +1448,7 @@ def test_kcc_plan_refuses_job_queries_naming_other_projects(sql: str) -> None:
             {
                 "view": {
                     "query": "SELECT * FROM ds.t WHERE x > -1.5 AND t < TIME '12:30:00' "
-                    "AND ts < TIMESTAMP '2024-01-01 12:30:00.123' AND y = 2.5"
+                    "AND ts < TIMESTAMP '2024-01-01 12:30:00.123' AND y = 2.5 AND r = '2.0:1.0'"
                 }
             },
             {},

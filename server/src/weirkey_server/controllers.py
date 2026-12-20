@@ -699,10 +699,10 @@ KCC_TABLE_KEYS = frozenset({"table"})
 KCC_SQL_KEYS = frozenset({"query"})
 # A table name with backticks removed: three or more parts, or two whose first holds `-` or `:`,
 # which only a project can (datasets can't). `example.com:proj` is a domain-scoped project.
-# Project IDs start with a letter (domains needn't); a number counts only as `<n>.<b>.<c>`,
-# so `-1.5` and `12:30:00` aren't names.
+# Project IDs and a domain's last label start with a letter (other labels needn't); a number
+# counts only as `<n>.<b>.<c>`, so `-1.5`, `12:30:00` and `2.0:1.0` aren't names.
 KCC_TABLE_NAME = re.compile(
-    r"(?<![\w.$:-])((?:[\w-]+(?:\.[\w-]+)+:)?(?:[a-z][\w-]*|\d+))([.:])([\w$-]+)(\.[\w$*-]+)?",
+    r"(?<![\w.$:-])((?:(?:[\w-]+\.)+[a-z][\w-]*:)?(?:[a-z][\w-]*|\d+))([.:])([\w$-]+)(\.[\w$*-]+)?",
     re.I,
 )
 # Kinds that run SQL or a job from the spec as Config Connector's identity (or a chosen one), so
