@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import timedelta
@@ -366,3 +367,30 @@ def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypat
     assert replayed == [404, 404]
     assert r.status_code == 502 and "second step" in r.json()["detail"]
     assert "apply" not in fake.terraform_calls()
+
+
+def test_separate_plan_and_apply_steps_keep_the_run_key_from_terraform(  # type: ignore[no-untyped-def]
+    client, fake, ask, monkeypatch
+) -> None:
+    key_file = Path(fake.env["PLANFILE"] + ".weirkey-key")
+    real = subprocess.run
+    seen: list[tuple[str, bool]] = []
+
+    def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((Path(args[0]).name + " " + args[1], key_file.exists()))
+        return real(args, **kwargs)  # noqa: S603
+
+    def plan_then_apply(run_id: str, run_key: str) -> None:
+        fake.command = "plan"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        assert key_file.exists()  # left for the apply step, once Terraform exited
+        fake.command = "apply"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+
+    monkeypatch.setattr(terraform_step.subprocess, "run", run)
+    fake.idle, fake.before_step = True, plan_then_apply
+    r = ask.execute(ask())
+    assert r.json()["status"] == "completed", r.text
+    assert [c for c, _ in seen] == ["terraform plan", "terraform show", "terraform apply"]
+    assert not any(exists for _, exists in seen), seen
+    assert not key_file.exists()

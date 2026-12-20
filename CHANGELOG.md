@@ -56,6 +56,10 @@ changes, which are listed in an upgrade guide.
   unlinks any sign-in it has. The bootstrap admin can no longer approve requests, rotate its
   token, get tokens minted for it or have a sign-in linked; approve as an admin it created, and
   change the variable to rotate its token.
+- `weirkey terraform plan` and `apply` keep the run key off disk while Terraform runs, for
+  Atlantis and for CI jobs that plan and apply in separate steps, so Terraform code can't use it
+  to report a run's outcome. If Atlantis reports a failed apply for a run marked applied, the
+  request fails instead of reporting the change as made.
 
 ## 0.3.0 - 2026-12-15
 
