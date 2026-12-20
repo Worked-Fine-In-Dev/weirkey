@@ -58,7 +58,14 @@ def training() -> dict[str, Any]:
 
 @flow
 def training_with_submit() -> dict[str, Any]:
-    return request_access.submit("scale the GPU pool", system="s1", timeout=5).result()
+    return request_access.submit(
+        "scale the GPU pool",
+        system="s1",
+        action="kubernetes.scale",
+        resources=["deployment/gpu-pool"],
+        params={"replicas": 8},
+        timeout=5,
+    ).result()
 
 
 def test_approved(monkeypatch: pytest.MonkeyPatch) -> None:
