@@ -10,6 +10,7 @@ changes, which are listed in an upgrade guide.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
   [Choose connectors](docs/deploy/connectors.md).
+- Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 - Atlantis: `weirkey terraform plan` and `apply` keep the run key off disk while Terraform runs,
   so Terraform code can't use it to report a run's outcome. If Atlantis reports a failed apply
   for a run marked applied, the request fails instead of reporting the change as made.
