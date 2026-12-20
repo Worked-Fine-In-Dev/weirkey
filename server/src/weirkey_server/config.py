@@ -29,8 +29,9 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
+    backstage_public_key: str | None = None
+    # Replaced by backstage_public_key; set only to explain the upgrade at startup.
     backstage_auth_url: str | None = None
-    backstage_proxy_secret: SecretStr | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
@@ -83,7 +84,6 @@ class Settings(BaseSettings):
         "evidence_key",
         "runner_token",
         "atlantis_runner_token",
-        "backstage_proxy_secret",
     )
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
@@ -91,6 +91,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"must be at least {MIN_SECRET_LENGTH} characters; "
                 "generate one with: openssl rand -hex 32"
+            )
+        return value
+
+    @field_validator("backstage_auth_url")
+    @classmethod
+    def _backstage_auth_url_removed(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "Weirkey no longer accepts forwarded Backstage tokens: install "
+                "backstage-plugin-weirkey-backend and set WEIRKEY_BACKSTAGE_PUBLIC_KEY instead"
             )
         return value
 
