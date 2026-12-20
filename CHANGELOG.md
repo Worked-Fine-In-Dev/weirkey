@@ -15,6 +15,7 @@ changes, which are listed in an upgrade guide.
   BigQuery kinds' `query` fields. Kinds that run SQL or a job from the spec, such as
   `bigqueryjobs.bigquery.cnrm.cloud.google.com`, need `config.allow_job_kinds`. See
   [Cloud resources](docs/guides/cloud-controllers.md).
+- Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15
 

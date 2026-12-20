@@ -183,6 +183,7 @@ interface Context {
   pending: HTMLElement;
   mine: HTMLElement;
   detail: HTMLElement;
+  detailId: string | null;
 }
 
 function show(ctx: Context, err: unknown): void {
@@ -288,14 +289,16 @@ async function reload(ctx: Context): Promise<void> {
       "You haven't asked for anything yet.",
     ),
   );
+  if (ctx.detailId) await showDetail(ctx, ctx.detailId, false);
 }
 
 function row(label: string, value: Child): HTMLElement {
   return h("div", { class: "row" }, h("dt", {}, label), h("dd", {}, value));
 }
 
-async function showDetail(ctx: Context, id: string): Promise<void> {
-  ctx.banner.hidden = true;
+async function showDetail(ctx: Context, id: string, scroll = true): Promise<void> {
+  ctx.detailId = id;
+  if (scroll) ctx.banner.hidden = true;
   let req: WeirkeyRequest;
   let events: Awaited<ReturnType<Api["evidence"]>>;
   try {
@@ -304,6 +307,8 @@ async function showDetail(ctx: Context, id: string): Promise<void> {
     show(ctx, err);
     return;
   }
+  // Another request was opened, or the panel closed, while this one loaded.
+  if (ctx.detailId !== id) return;
   const who = (actorId: string | null) => actorLabel(actorId, ctx.me, ctx.names);
   ctx.detail.replaceChildren(
     h(
@@ -313,7 +318,10 @@ async function showDetail(ctx: Context, id: string): Promise<void> {
         "div",
         { class: "heading" },
         h("h2", {}, "Request"),
-        button("Close", () => ctx.detail.replaceChildren()),
+        button("Close", () => {
+          ctx.detailId = null;
+          ctx.detail.replaceChildren();
+        }),
       ),
       h(
         "dl",
@@ -361,7 +369,7 @@ async function showDetail(ctx: Context, id: string): Promise<void> {
       ),
     ),
   );
-  ctx.detail.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scroll) ctx.detail.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function askForm(ctx: Context): HTMLElement {
@@ -421,6 +429,7 @@ async function showMain(api: Api, me: Actor): Promise<void> {
     pending: h("div"),
     mine: h("div"),
     detail: h("div"),
+    detailId: null,
   };
   const verifyResult = h("span", { class: "muted" });
   const roles = [me.is_admin && "admin", me.is_approver && "approver"].filter(Boolean).join(", ");
