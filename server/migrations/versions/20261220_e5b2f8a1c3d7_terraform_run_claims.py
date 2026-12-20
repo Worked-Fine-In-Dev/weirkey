@@ -1,7 +1,7 @@
 """terraform run claims
 
 Revision ID: e5b2f8a1c3d7
-Revises: d7a3c9e1f05b
+Revises: e2b7f4a91c36
 Create Date: 2026-12-20 12:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e5b2f8a1c3d7"
-down_revision: str | None = "d7a3c9e1f05b"
+down_revision: str | None = "e2b7f4a91c36"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
