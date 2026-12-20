@@ -26,6 +26,7 @@ export interface WeirkeyHandlerOptions {
   /** The Ed25519 private key (PEM) whose public key Weirkey has. */
   privateKey: string | KeyObject;
   fetch?: typeof fetch;
+  /** Unset by default: running a request takes as long as the change does. */
   timeoutMs?: number;
 }
 
@@ -42,7 +43,7 @@ export function createWeirkeyHandler(options: WeirkeyHandlerOptions): Handler {
   }
   const base = new URL(options.baseUrl).href.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs;
 
   return (req, res, next) => {
     const { pathname, search } = new URL(req.url, "http://localhost");
@@ -65,7 +66,7 @@ export function createWeirkeyHandler(options: WeirkeyHandlerOptions): Handler {
           headers,
           body: body || undefined,
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
         });
       } catch {
         return reply(res, 502, "could not reach Weirkey");

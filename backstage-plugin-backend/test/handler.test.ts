@@ -109,6 +109,13 @@ test("each assertion names its own method and path, without the query", async ()
   assert.equal(claimsOf(calls[1]!.init).htu, "/v1/requests/0b6c-11ef/approvals");
 });
 
+test("a long Terraform run isn't cut short", async () => {
+  const { handler, calls } = setup({ responses: [json({ status: "succeeded" })] });
+  await call(handler, "POST", "/v1/requests/r1/execute");
+  assert.equal(calls[0]?.init.signal, undefined);
+  assert.equal(calls[0]?.init.body, undefined);
+});
+
 test("passes on only the calls the frontend plugin makes", async () => {
   const { handler, calls } = setup();
   for (const [method, url] of [
