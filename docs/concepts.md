@@ -33,8 +33,8 @@ What these protect against, and what they don't: [Security model](security.md).
   admin they set up, or an approver whose own credentials trace back to any of those people
   ([Identities](reference/configuration.md)). Agents cannot approve at all. The same holds
   when access is used: collecting credentials or running the change is refused with a token or
-  sign-in that an approver of the request issued or linked, directly or through an admin they
-  set up.
+  sign-in issued or linked by an approver of the request or by anyone who controls an
+  approver's credentials, directly or through an admin they set up.
 - **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
   on that owner's behalf.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only

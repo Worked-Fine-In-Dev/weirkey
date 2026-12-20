@@ -534,3 +534,32 @@ def test_an_approver_cannot_collect_or_run_with_a_token_they_minted_for_the_requ
     payload = next(e for e in _events(client, rid) if e["event_type"] == event)["payload"]
     assert payload["token_issued_by_id"] == a["id"]
     assert payload["token_id"]
+
+
+def test_an_admin_who_issued_the_approvers_token_cannot_collect_with_one_for_the_requester(  # type: ignore[no-untyped-def]
+    client, fake, make_actor, staging
+) -> None:
+    dev, lead = make_actor("dev"), make_actor("lead")
+    m = client.post("/v1/actors", json={"kind": "human", "name": "m", "is_admin": True}).json()
+    scope = {
+        "action": "kubernetes.rollout_restart",
+        "resources": ["deployment/payments"],
+        "duration_seconds": 900,
+    }
+    body = {"system_id": staging["id"], "scope": scope}
+    rid = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()["id"]
+    # M approves as lead, with a token M issued for lead.
+    for_lead = client.post(f"/v1/actors/{lead['id']}/tokens", headers=auth(m["token"])).json()
+    r = client.post(
+        f"/v1/requests/{rid}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(for_lead["token"]),
+    )
+    assert r.json()["status"] == "approved", r.text
+    for_dev = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(m["token"])).json()
+
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(for_dev["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    assert fake.issued == []
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 201, r.text

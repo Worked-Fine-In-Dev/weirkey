@@ -11,7 +11,8 @@ changes, which are listed in an upgrade guide.
   `http://` URL to another host now fails before any request.
 - Collecting credentials (`POST /v1/requests/{id}/credentials`) or running a change
   (`/execute`) returns 403 when the caller's token or sign-in was issued or linked by an approver
-  of the request, directly or through an admin they set up. `credential.issued`,
+  of the request or by anyone who controls an approver's credentials, directly or through an
+  admin they set up. `credential.issued`,
   `action.executed` and cancel revocation events record `token_id` and `token_issued_by_id`.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.

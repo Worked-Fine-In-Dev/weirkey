@@ -111,18 +111,19 @@ def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executo
 def _check_independent_of_approvers(
     session: Session, actor: Actor, token: ApiToken | None, req: AccessRequest
 ) -> None:
-    """Refuse a credential an approver could use: one they issued or linked, directly or
-    through an admin they set up. Otherwise an approver could mint the requester a token and
-    collect or run the access they approved themselves."""
-    approvers = {a.approver_id for a in req.approvals}
+    """Refuse a credential that an approver, or anyone who could act as one, could use.
+    Otherwise whoever approved could mint the requester a token and collect or run the
+    access they approved themselves."""
+    approver_side = lifecycle.controller_closure(session, [a.approver_id for a in req.approvals])
     caller_side = lifecycle.controller_closure(
         session, [lifecycle.credential_controller(actor, token)]
     )
-    if lifecycle._overlap(session, caller_side, approvers):
+    if lifecycle._overlap(session, caller_side, approver_side):
         raise ForbiddenError(
-            "segregation of duties: someone who approved this request issued the token or "
-            "linked the sign-in you are using, directly or through an admin they set up; use "
-            "a credential no approver of this request controls"
+            "segregation of duties: someone who approved this request, or who issued an "
+            "approver's token or linked their sign-in, issued the token or linked the sign-in "
+            "you are using, directly or through an admin they set up; use a credential they "
+            "don't control"
         )
 
 
