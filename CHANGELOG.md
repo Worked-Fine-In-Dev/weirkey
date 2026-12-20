@@ -15,6 +15,11 @@ changes, which are listed in an upgrade guide.
   BigQuery kinds' `query` fields. Kinds that run SQL or a job from the spec, such as
   `bigqueryjobs.bigquery.cnrm.cloud.google.com`, need `config.allow_job_kinds`. See
   [Cloud resources](docs/guides/cloud-controllers.md).
+- **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
+  (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
+  any action whose last word is a read word such as `.read` or `.get`. Every action on a system
+  of a kind no built-in connector serves now needs approval unless the policy lists it. See
+  [Policy](docs/guides/policy.md).
 - Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15
