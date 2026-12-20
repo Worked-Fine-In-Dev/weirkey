@@ -389,7 +389,7 @@ def test_execute_makes_the_change_and_completes(client, fake, approved) -> None:
     assert fake.issued == []
     events = _events(client, rid)
     executed = [e for e in events if e["event_type"] == "action.executed"]
-    assert [e["payload"] for e in executed] == [body["execution"]["result"]]
+    assert [e["payload"]["deployments"] for e in executed] == [{"payments": {"replicas": 3}}]
     assert events[-1]["payload"]["to"] == "completed"
     assert client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"])).status_code == 409
 
@@ -491,3 +491,46 @@ def test_change_finishing_after_window_is_completed(client, fake, approved, app,
     fake.during_run = window_ends
     r = client.post(f"/v1/requests/{rid}/execute", headers=auth(dev["token"]))
     assert r.json()["status"] == "completed", r.text
+
+
+@pytest.mark.parametrize(
+    ("action", "path", "ok"),
+    [
+        ("kubernetes.rollout_restart", "credentials", 201),
+        ("kubernetes.scale", "execute", 200),
+    ],
+)
+def test_an_approver_cannot_collect_or_run_with_a_token_they_minted_for_the_requester(  # type: ignore[no-untyped-def]
+    client, fake, staging, action, path, ok
+) -> None:
+    def admin(name: str) -> dict:  # type: ignore[type-arg]
+        return client.post(  # type: ignore[no-any-return]
+            "/v1/actors", json={"kind": "human", "name": name, "is_admin": True}
+        ).json()
+
+    # Admin A sets dev up (and issues dev's token); admin B approves.
+    a, b = admin("a"), admin("b")
+    dev = client.post(
+        "/v1/actors", json={"kind": "human", "name": "dev"}, headers=auth(a["token"])
+    ).json()
+    scope = {"action": action, "resources": ["deployment/payments"], "duration_seconds": 900}
+    body = {"system_id": staging["id"], "scope": scope}
+    rid = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()["id"]
+    r = client.post(
+        f"/v1/requests/{rid}/approvals", json={"verdict": "approve"}, headers=auth(b["token"])
+    )
+    assert r.json()["status"] == "approved", r.text
+    minted = client.post(f"/v1/actors/{dev['id']}/tokens", headers=auth(b["token"])).json()
+
+    r = client.post(f"/v1/requests/{rid}/{path}", headers=auth(minted["token"]))
+    assert r.status_code == 403, r.text
+    assert "segregation of duties" in r.json()["detail"]
+    assert fake.issued == [] and fake.ran == []
+    assert _status(client, rid) == "approved"
+
+    r = client.post(f"/v1/requests/{rid}/{path}", headers=auth(dev["token"]))
+    assert r.status_code == ok, r.text
+    event = "credential.issued" if path == "credentials" else "action.executed"
+    payload = next(e for e in _events(client, rid) if e["event_type"] == event)["payload"]
+    assert payload["token_issued_by_id"] == a["id"]
+    assert payload["token_id"]
