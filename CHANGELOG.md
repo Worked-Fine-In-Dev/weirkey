@@ -43,6 +43,10 @@ changes, which are listed in an upgrade guide.
   other proxy targets and backend plugins, and without this check any of them could replay it to
   Weirkey. The server refuses to start with only one of `WEIRKEY_BACKSTAGE_AUTH_URL` and
   `WEIRKEY_BACKSTAGE_PROXY_SECRET` set. See the [Backstage plugin](backstage-plugin/README.md).
+- Unsetting `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` revokes every token the bootstrap admin holds and
+  unlinks any sign-in it has. The bootstrap admin can no longer approve requests, rotate its
+  token, get tokens minted for it or have a sign-in linked; approve as an admin it created, and
+  change the variable to rotate its token.
 
 ## 0.3.0 - 2026-12-15
 
