@@ -16,10 +16,10 @@ inputs:
     description: What the pipeline is about to do, in plain language.
     required: true
   system:
-    description: Target system id. Required with `action`.
+    description: Target system id. Required unless `execute` is `true`.
     required: false
   action:
-    description: Scoped action, e.g. `github.deploy`. Without it, Weirkey proposes the scope from `request`.
+    description: Scoped action, e.g. `github.deploy`. Required unless `execute` is `true`; then, without it, Weirkey proposes the scope from `request`.
     required: false
   resources:
     description: Resources the action touches, one per line. Required with `action`.

@@ -425,8 +425,56 @@ def test_gate_cancels_when_interrupted(
     assert req["status"] == "cancelled"
 
 
+def test_gate_without_a_scope_needs_execute(run: Run, people: dict[str, Any], app) -> None:  # type: ignore[no-untyped-def]
+    # The pipeline makes the change itself, so a proposed scope (here a read-only staging one
+    # that policy allows) must not pass a gate meant for a different change.
+    app.state.policy = FixedPolicy("allow")
+    text = "Deploy web show me the logs of the payments pods in staging to production"
+    result = run("gate", text, "--json", token=people["dev"]["token"], ok=False)
+    assert "gate needs --system, --action and --resource" in result.stderr
+    assert _json(run("list", "--json")) == []
+
+
+def test_gate_fails_when_the_approved_scope_differs(
+    run: Run,
+    people: dict[str, Any],
+    app,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    app.state.policy = FixedPolicy("allow")
+    wait = Client.wait
+
+    def other_scope(self: Client, *args: Any, **kwargs: Any) -> Any:
+        req = wait(self, *args, **kwargs)
+        return {**req, "scope": {**req["scope"], "resources": ["repo/docs"]}}
+
+    monkeypatch.setattr(Client, "wait", other_scope)
+    (system,) = _json(run("systems", "list", "--json"))
+    result = run(*_gate_args(system["id"]), token=people["dev"]["token"], ok=False)
+    assert "approved scope differs from the one asked for" in result.stderr
+    (req,) = _json(run("list", "--json"))
+    assert req["status"] == "cancelled"
+
+
+def test_gate_execute_may_let_weirkey_propose_the_scope(  # type: ignore[no-untyped-def]
+    run: Run, people: dict[str, Any], app
+) -> None:
+    from tests.test_execution import FakeExecutor
+
+    app.state.policy = FixedPolicy("allow")
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    req = _json(
+        run(
+            "gate", "scale payments in staging to 3", "--execute", "--json",
+            token=people["dev"]["token"],
+        )
+    )  # fmt: skip
+    assert req["status"] == "completed"
+    assert req["scope"]["action"] == "kubernetes.scale"
+
+
 def test_gate_cancels_an_unscoped_request(run: Run, people: dict[str, Any]) -> None:
-    result = run("gate", "something unclear", token=people["dev"]["token"], ok=False)
+    result = run("gate", "something unclear", "--execute", token=people["dev"]["token"], ok=False)
     assert "could not scope request" in result.stderr
     (req,) = _json(run("list", "--json"))
     assert req["status"] == "cancelled"
