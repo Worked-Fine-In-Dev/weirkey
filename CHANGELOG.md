@@ -13,6 +13,11 @@ changes, which are listed in an upgrade guide.
 - Scope resources may no longer contain control, format or line-break characters (`\n`, `\r`,
   U+2028, bidi overrides and the like); such requests get a 422. The Slack approval card also
   shows any such character as an escape, so a resource can't add fake lines to the card.
+- **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
+  (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
+  any action whose last word is a read word such as `.read` or `.get`. Every action on a system
+  of a kind no built-in connector serves now needs approval unless the policy lists it. See
+  [Policy](docs/guides/policy.md).
 - Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15

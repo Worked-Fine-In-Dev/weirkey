@@ -2,10 +2,15 @@ package weirkey_test
 
 import data.weirkey
 
-req(action, env, kind) := {
+# The built-in system kind whose connector defines actions with this prefix.
+system_kinds := {"kubernetes": "kubernetes", "terraform": "terraform", "aws": "ack", "azure": "aso", "gcp": "kcc", "crossplane": "crossplane"}
+
+req(action, env, kind) := req_on(system_kinds[split(action, ".")[0]], action, env, kind)
+
+req_on(system_kind, action, env, kind) := {
 	"request": {"scope": {"action": action, "resources": ["deployment/payments"], "duration_seconds": 900}},
 	"requester": {"kind": kind},
-	"system": {"env": env},
+	"system": {"env": env, "kind": system_kind},
 }
 
 test_staging_restart_is_allowed if {
@@ -68,7 +73,7 @@ test_missing_system_is_denied if {
 scale(replicas) := {
 	"request": {"scope": {"action": "kubernetes.scale", "resources": ["deployment/payments"], "duration_seconds": 900, "params": {"replicas": replicas}}},
 	"requester": {"kind": "human"},
-	"system": {"env": "staging"},
+	"system": {"env": "staging", "kind": "kubernetes"},
 }
 
 test_small_scale_is_allowed if {
@@ -143,4 +148,42 @@ test_crossplane_apply_needs_approval_outside_prod if {
 test_crossplane_delete_needs_approval_outside_prod if {
 	d := weirkey.decision with input as req("crossplane.delete", "staging", "human")
 	"deletes need human approval" in d.reasons
+}
+
+test_read_words_in_action_names_need_approval_in_prod if {
+	every pair in {["github", "deploy.read"], ["github", "github.deploy.get"], ["kubernetes", "kubernetes.deploy.read"]} {
+		d := weirkey.decision with input as req_on(pair[0], pair[1], "production", "human")
+		d.outcome == "require_approval"
+		"production changes need human approval" in d.reasons
+	}
+}
+
+test_unknown_actions_ending_in_read_words_need_approval if {
+	every verb in {"get", "list", "describe", "logs", "read", "plan"} {
+		every env in {"production", "staging"} {
+			weirkey.decision.outcome == "require_approval" with input as req(concat(".", ["kubernetes", "deploy", verb]), env, "human")
+		}
+	}
+}
+
+test_systems_without_a_connector_need_approval if {
+	every action in {"deploy.read", "github.deploy.get", "kubernetes.pods.logs", "kubernetes.rollout_restart"} {
+		d := weirkey.decision with input as req_on("github", action, "staging", "human")
+		d.outcome == "require_approval"
+		"actions on systems no built-in connector serves need human approval" in d.reasons
+	}
+}
+
+test_system_without_a_kind_needs_approval if {
+	pin := json.remove(req("kubernetes.pods.logs", "staging", "human"), ["system/kind"])
+	weirkey.decision.outcome == "require_approval" with input as pin
+}
+
+test_reads_count_only_on_their_connectors_kind if {
+	weirkey.decision.outcome == "require_approval" with input as req_on("terraform", "kubernetes.pods.logs", "production", "human")
+	weirkey.decision.outcome == "require_approval" with input as req_on("kubernetes", "terraform.plan", "staging", "human")
+}
+
+test_low_risk_writes_count_only_on_kubernetes_systems if {
+	weirkey.decision.outcome == "require_approval" with input as req_on("ack", "kubernetes.rollout_restart", "staging", "human")
 }
