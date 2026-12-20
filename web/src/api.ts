@@ -50,6 +50,7 @@ export interface Actor {
   id: string;
   kind: "human" | "agent";
   name: string;
+  external_id?: string | null;
   is_admin: boolean;
   is_approver: boolean;
 }
