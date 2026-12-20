@@ -1,8 +1,10 @@
 import json
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Any
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -16,6 +18,19 @@ from weirkey_server.models import ActorKind, ApprovalVerdict, DecisionOutcome, R
 
 MAX_SCOPE_RESOURCES = 50
 MAX_SCOPE_PARAMS_BYTES = 4096
+# Control, format (e.g. bidi overrides), surrogate and line/paragraph separator characters.
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def is_hidden(char: str) -> bool:
+    """True for characters that break lines or change how surrounding text displays."""
+    return unicodedata.category(char) in HIDDEN_CATEGORIES
+
+
+def _printable(value: str) -> str:
+    if bad := next((c for c in value if is_hidden(c)), None):
+        raise ValueError(f"must not contain control or line-break characters (found {bad!r})")
+    return value
 
 
 class _Out(BaseModel):
@@ -151,9 +166,9 @@ class Scope(BaseModel):
     action: str = Field(
         pattern=r"^[a-z0-9_]+(\.[a-z0-9_]+)+$", examples=["kubernetes.rollout_restart"]
     )
-    resources: list[Annotated[str, StringConstraints(min_length=1, max_length=253)]] = Field(
-        min_length=1, max_length=MAX_SCOPE_RESOURCES, examples=[["deployment/payments"]]
-    )
+    resources: list[
+        Annotated[str, StringConstraints(min_length=1, max_length=253), AfterValidator(_printable)]
+    ] = Field(min_length=1, max_length=MAX_SCOPE_RESOURCES, examples=[["deployment/payments"]])
     duration_seconds: int = Field(gt=0)
     params: dict[str, Any] = Field(default_factory=dict)
 
