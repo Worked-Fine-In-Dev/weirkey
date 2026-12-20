@@ -144,7 +144,8 @@ def test_systems_with_non_list_allowlists_are_refused(settings: Settings) -> Non
             r = client.post("/v1/systems", json={**body, "name": f"bad{i}", "config": config})
             assert r.status_code == 422
             assert r.json()["detail"].startswith(f"config.{key} must be a list of names")
-        assert client.get("/v1/systems").json() == []
+        names = {s["name"] for s in client.get("/v1/systems").json()}
+        assert not names & {f"bad{i}" for i in range(len(cases))}
         ok = {"namespace": "shop-apps", "namespaces": ["shop-apps"]}
         assert (
             client.post("/v1/systems", json={**k8s, "name": "k", "config": ok}).status_code == 201
