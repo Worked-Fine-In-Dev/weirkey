@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:19-alpine
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: weirkey
       POSTGRES_PASSWORD: weirkey
@@ -14,7 +14,7 @@ services:
       retries: 20
 
   opa:
-    image: openpolicyagent/opa:1.23.2
+    image: openpolicyagent/opa:1.23.2@sha256:f57f4160734681b7214bc24d9f39492de30aef329159fda6fed053b5b0ad8363
     command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
     volumes:
       - ./policies:/policies:ro

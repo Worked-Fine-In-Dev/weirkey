@@ -285,7 +285,11 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GHCR_TOKEN }}
           REGISTRY_USER: ${{ vars.GHCR_USERNAME || github.actor }}
           VERSION: ${{ needs.check.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
+          # The chart's default image.digest becomes the image just pushed.
+          sed -i "0,/^  digest: /s|^  digest: .*|  digest: $DIGEST|" charts/weirkey/values.yaml
+          grep -qx "  digest: $DIGEST" charts/weirkey/values.yaml
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           helm package charts/weirkey --destination dist
           helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts
