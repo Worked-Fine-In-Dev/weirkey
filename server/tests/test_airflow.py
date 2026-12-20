@@ -11,7 +11,7 @@ pytest.importorskip("airflow.sdk")
 from airflow.sdk.exceptions import AirflowFailException, TaskDeferred  # noqa: E402
 from airflow.triggers.base import TriggerEvent  # noqa: E402
 
-from weirkey import Client  # noqa: E402
+from weirkey import Client, WeirkeyError  # noqa: E402
 from weirkey.airflow import (  # noqa: E402
     WeirkeyDecisionTrigger,
     WeirkeyHook,
@@ -285,13 +285,18 @@ class Conn:
     [
         (Conn(host="https://wk.example.com/"), "https://wk.example.com"),
         (Conn(host="wk.example.com"), "https://wk.example.com"),
-        (Conn(host="weirkey", schema="http", port=8000), "http://weirkey:8000"),
+        (Conn(host="localhost", schema="http", port=8000), "http://localhost:8000"),
     ],
 )
 def test_connection_to_client(conn: Conn, url: str) -> None:
     with _client(conn) as client:
         assert str(client._http.base_url).rstrip("/") == url
         assert bearer(client) == "Bearer t"
+
+
+def test_a_plain_http_connection_is_refused() -> None:
+    with pytest.raises(WeirkeyError, match="refusing to send"):
+        _client(Conn(host="weirkey", schema="http", port=8000))
 
 
 @pytest.mark.parametrize(

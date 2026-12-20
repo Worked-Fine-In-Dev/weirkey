@@ -6,6 +6,9 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- The Python and TypeScript clients, and so the CLI and every integration, send the API token
+  only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
+  `http://` URL to another host now fails before any request.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
