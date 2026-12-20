@@ -26,7 +26,14 @@ The page is at `/weirkey`.
 
 ## Configure
 
-**Backstage:** add a proxy endpoint that forwards the signed-in user's Backstage token:
+**Proxy secret:** generate a secret that only Backstage's backend and Weirkey know:
+
+```bash
+openssl rand -hex 32
+```
+
+**Backstage:** add a proxy endpoint that forwards the signed-in user's Backstage token and adds
+the secret in the `X-Weirkey-Proxy` header:
 
 ```yaml
 # app-config.yaml
@@ -35,11 +42,24 @@ proxy:
     /weirkey:
       target: https://weirkey.example.com
       credentials: forward
+      headers:
+        X-Weirkey-Proxy: ${WEIRKEY_PROXY_SECRET}
 ```
 
+Set `WEIRKEY_PROXY_SECRET` in the Backstage backend's environment. Proxy settings stay in the
+backend, so the browser never sees the secret.
+
 **Weirkey:** set `WEIRKEY_BACKSTAGE_AUTH_URL` to your Backstage auth backend, for example
-`https://backstage.example.com/api/auth`. It must equal the `iss` claim of Backstage user tokens,
-and Weirkey fetches Backstage's signing keys from `<that URL>/.well-known/jwks.json`.
+`https://backstage.example.com/api/auth`, and `WEIRKEY_BACKSTAGE_PROXY_SECRET` to the same
+secret (32+ characters). The URL must equal the `iss` claim of Backstage user tokens, and Weirkey
+fetches Backstage's signing keys from `<that URL>/.well-known/jwks.json`. Weirkey starts only
+with both set.
+
+Backstage gives the same user token to every proxy endpoint with `credentials: forward` and to
+backend plugins, so Weirkey accepts a Backstage token only with the secret header. Keep the
+secret out of other proxy endpoints and plugins, and don't use `credentials: forward` on proxy
+endpoints you don't need it for: whoever receives a user's token could use it elsewhere until it
+expires.
 
 **People:** link each person's existing Weirkey actor to their Backstage user entity:
 

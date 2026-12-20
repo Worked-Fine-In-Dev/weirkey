@@ -81,7 +81,9 @@ const seg = encodeURIComponent;
 
 /**
  * Calls Weirkey through the Backstage proxy as the signed-in user. The proxy endpoint must use
- * `credentials: forward`, so Weirkey receives the user's Backstage token and acts as their actor.
+ * `credentials: forward`, so Weirkey receives the user's Backstage token and acts as their actor,
+ * and must set the `X-Weirkey-Proxy` header to Weirkey's proxy secret: Weirkey ignores Backstage
+ * tokens without it, since Backstage forwards the same token to other proxy targets.
  */
 export class WeirkeyClient implements WeirkeyApi {
   readonly #discovery: Pick<DiscoveryApi, "getBaseUrl">;

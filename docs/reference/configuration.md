@@ -21,6 +21,7 @@
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 | `WEIRKEY_BACKSTAGE_AUTH_URL`      | unset (Backstage sign-in off) |
+| `WEIRKEY_BACKSTAGE_PROXY_SECRET`  | unset (Backstage sign-in off; required with the URL, 32+ chars) |
 | `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
