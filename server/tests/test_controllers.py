@@ -1389,6 +1389,11 @@ def bq_query(sql: str) -> dict[str, Any]:
             {"view": {"query": "SELECT * FROM `999.payments.ledger`"}},
             "can't set view.query:",
         ),
+        (
+            BQ_TABLES,
+            {"view": {"query": "SELECT * FROM `9evil.example:p.payments.ledger`"}},
+            "can't set view.query:",
+        ),
         (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod.ds.t"}}, "bigqueryConfig.table:"),
         (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod:ds.t"}}, "bigqueryConfig.table:"),
     ],
