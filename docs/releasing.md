@@ -98,8 +98,9 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 # and regenerate server/openapi.json), merge to main, then:
 git tag vX.Y.Z && git push origin vX.Y.Z
 # then read the check job's "Changes since the last release" summary on the run page (every
-# workflow change since the last tag), approve the run under Actions → release → Review
-# deployments, and once the npm job has
+# file changed under .github/ and actions/ since the last tag, then their diff; if it says the
+# diff is cut, read the rest in its full diff link), approve the run under Actions → release →
+# Review deployments, and once the npm job has
 # staged both packages, approve them with 2FA under Staged Packages on npmjs.com
 # (or npm stage list, then npm stage approve <stage-id>); after the PyPI upload, approve the
 # mcp-registry job under Review deployments too
