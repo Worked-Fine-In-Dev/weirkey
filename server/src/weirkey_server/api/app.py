@@ -27,7 +27,7 @@ from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
 from weirkey_server.execution import CLEANUP_PENDING, Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
-from weirkey_server.models import AccessRequest, RequestStatus, System
+from weirkey_server.models import AccessRequest, EvidenceChainHead, RequestStatus, System
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
@@ -63,6 +63,18 @@ def default_executors(
     enabled: list[connectors.Connector] | None = None,
 ) -> dict[str, Executor]:
     return connectors.build(settings, session_factory, enabled)
+
+
+def refuse_keyless_signed_chain(session: Session, key: bytes | None) -> None:
+    """Stop startup when the chain head is signed but no key is set: a lost key would otherwise
+    switch new events to unkeyed hashes that any database writer can recompute."""
+    mac = session.scalar(select(EvidenceChainHead.mac).where(EvidenceChainHead.id == 1))
+    session.rollback()
+    if key is None and mac is not None:
+        raise RuntimeError(
+            "the evidence log was signed with WEIRKEY_EVIDENCE_KEY, which is not set: "
+            "restore the key it was signed with"
+        )
 
 
 def refuse_orphaned_requests(
@@ -135,18 +147,24 @@ def create_app(
         if not (settings.oidc_issuer and settings.oidc_client_id):
             raise ValueError("set both WEIRKEY_OIDC_ISSUER and WEIRKEY_OIDC_CLIENT_ID")
         oidc = OidcAuth(settings.oidc_issuer, settings.oidc_client_id, settings.oidc_user_claim)
-    engine = make_engine(settings.database_url)
     key = settings.evidence_key.get_secret_value().encode() if settings.evidence_key else None
     if key is None:
+        if not settings.allow_unkeyed_evidence:
+            raise ValueError(
+                "set WEIRKEY_EVIDENCE_KEY (generate one with: openssl rand -hex 32); "
+                "for a local trial only, WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true runs without it"
+            )
         logger.warning(
             "WEIRKEY_EVIDENCE_KEY is not set: anyone who can write the database "
             "can rewrite the evidence log undetected"
         )
+    engine = make_engine(settings.database_url)
     session_factory = make_session_factory(engine, evidence_key=key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
+            refuse_keyless_signed_chain(session, key)
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
             ensure_bootstrap_admin(session, settings)
         stop_oidc = oidc.start() if oidc is not None else None

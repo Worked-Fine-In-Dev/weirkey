@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     bootstrap_admin_name: str = "admin"
     bootstrap_admin_token: SecretStr | None = None
     evidence_key: SecretStr | None = None
+    allow_unkeyed_evidence: bool = False
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
     default_token_ttl_days: int = Field(default=90, ge=1)

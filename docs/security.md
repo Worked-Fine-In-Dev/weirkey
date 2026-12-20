@@ -82,9 +82,10 @@ event and the previous event's hash. The newest event (the chain head) carries i
 - **Not detected:** a database writer who saved an earlier head row can restore it, cutting
   off the events after it, or can delete the whole log. To catch that, copy the head's `seq`
   and hash regularly to storage they can't write.
-- **Without `WEIRKEY_EVIDENCE_KEY`,** events use an unkeyed SHA-256 that anyone can recompute.
-  Set the key in production, and keep it stable: changing it makes earlier events fail
-  verification.
+- **Without `WEIRKEY_EVIDENCE_KEY`,** the server refuses to start. With
+  `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` (local trials only), events use an unkeyed SHA-256 that
+  anyone can recompute. Once the log has been signed, the server won't start without the key.
+  Keep the key stable: changing it makes earlier events fail verification.
 
 ## Production checklist
 
