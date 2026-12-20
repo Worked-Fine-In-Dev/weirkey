@@ -46,6 +46,8 @@ test("approvers decide others' pending requests, never their own or twice", () =
   const voted = req({ approvals: [{ approver_id: "lee", verdict: "approve", comment: null, created_at: "" }] });
   assert.equal(canDecide(voted, lee), false);
   assert.equal(canDecide(req({ status: "approved" }), lee), false);
+  const bootstrap: Actor = { ...lee, id: "root", is_admin: true, external_id: "weirkey:bootstrap-admin" };
+  assert.equal(canDecide(req(), bootstrap), false);
 });
 
 test("requesters cancel open requests and run approved changes", () => {

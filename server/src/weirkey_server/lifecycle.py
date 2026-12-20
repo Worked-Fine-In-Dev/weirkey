@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID
+from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID, is_bootstrap_admin
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
@@ -475,6 +475,11 @@ def approve(
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
         raise ForbiddenError("only humans can approve requests")
+    if is_bootstrap_admin(session, approver):
+        # The root of trust can act as every admin it created, so control isn't traced to it.
+        raise ForbiddenError(
+            "the bootstrap admin can't approve requests; approve as an admin you created"
+        )
     requester = session.get(Actor, req.requester_id)
     involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
     if approver.id in involved:

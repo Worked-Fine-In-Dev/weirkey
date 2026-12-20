@@ -11,7 +11,7 @@ imagePullSecrets: []
 # (e.g. by GitOps tools) don't, so run `kubectl rollout restart` after changing them there.
 secrets:
   # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
-  # Remove it once you have created your own admin: unsetting it revokes the token.
+  # Remove it once you have created your own admins: unsetting it revokes every bootstrap admin token.
   WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
   # Required. Keys the evidence hash chain; 32+ characters, keep it stable and out of the database.
   # Save it: the volume survives `helm uninstall`, and a reinstall must reuse the same key.
@@ -21,9 +21,6 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
-  # Backstage sign-in (with WEIRKEY_BACKSTAGE_AUTH_URL in config): the secret Backstage's /weirkey
-  # proxy endpoint sends in the X-Weirkey-Proxy header; 32+ characters (openssl rand -hex 32).
-  WEIRKEY_BACKSTAGE_PROXY_SECRET: ""
   # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
   WEIRKEY_HCP_TERRAFORM_TOKEN: ""
   # A Spacelift API key that can trigger, replan, confirm and discard runs on the configured stacks.
@@ -65,7 +62,10 @@ existingSecret: ""
 # Other settings as environment variables (see the README's Configuration table), e.g.
 #   WEIRKEY_SLACK_APPROVAL_CHANNEL: C0123ABCD
 #   WEIRKEY_LLM_URL: https://api.openai.com/v1
-#   WEIRKEY_BACKSTAGE_AUTH_URL: https://backstage.example.com/api/auth
+#   WEIRKEY_BACKSTAGE_PUBLIC_KEY: |
+#     -----BEGIN PUBLIC KEY-----
+#     ...the Backstage backend plugin's Ed25519 public key...
+#     -----END PUBLIC KEY-----
 #   WEIRKEY_OIDC_ISSUER: https://acme.okta.com/oauth2/default
 #   WEIRKEY_OIDC_CLIENT_ID: 0oa1abcd
 config: {}
