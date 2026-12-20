@@ -175,12 +175,16 @@ async function reload(ctx) {
     ]);
     ctx.pending.replaceChildren(list(pending.filter((r) => canDecide(r, ctx.me)).map((r) => pendingItem(ctx, r)), "Nothing needs your approval."));
     ctx.mine.replaceChildren(list(mine.map((r) => mineItem(ctx, r)), "You haven't asked for anything yet."));
+    if (ctx.detailId)
+        await showDetail(ctx, ctx.detailId, false);
 }
 function row(label, value) {
     return h("div", { class: "row" }, h("dt", {}, label), h("dd", {}, value));
 }
-async function showDetail(ctx, id) {
-    ctx.banner.hidden = true;
+async function showDetail(ctx, id, scroll = true) {
+    ctx.detailId = id;
+    if (scroll)
+        ctx.banner.hidden = true;
     let req;
     let events;
     try {
@@ -190,9 +194,16 @@ async function showDetail(ctx, id) {
         show(ctx, err);
         return;
     }
+    // Another request was opened, or the panel closed, while this one loaded.
+    if (ctx.detailId !== id)
+        return;
     const who = (actorId) => actorLabel(actorId, ctx.me, ctx.names);
-    ctx.detail.replaceChildren(h("section", { class: "card" }, h("div", { class: "heading" }, h("h2", {}, "Request"), button("Close", () => ctx.detail.replaceChildren())), h("dl", {}, row("ID", h("code", {}, req.id)), row("Status", statusLabel(req.status)), row("Asked", req.raw_text ?? "—"), row("Why", req.justification ?? "—"), row("System", systemName(ctx, req.system_id)), row("Scope", describeScope(req)), row("Asked by", who(req.requester_id)), req.on_behalf_of_id && row("On behalf of", who(req.on_behalf_of_id)), row("Access expires", when(req.expires_at))), h("h3", {}, "Policy"), list(req.decisions.map((d) => h("li", {}, `${d.outcome}: ${d.reasons.join("; ") || "no reasons given"}`)), "No policy decision yet."), h("h3", {}, "Approvals"), list(req.approvals.map((a) => h("li", {}, `${who(a.approver_id)}: ${a.verdict}${a.comment ? ` — “${a.comment}”` : ""} · ${when(a.created_at)}`)), "No approvals yet."), req.execution && h("h3", {}, "Execution"), req.execution && h("pre", {}, JSON.stringify(req.execution, null, 2)), h("h3", {}, "Evidence"), list(events.map((e) => h("li", {}, `#${e.seq} ${e.event_type}${unscopedReason(e)} · ${who(e.actor_id)} · ${when(e.created_at)}`)), "No evidence recorded.")));
-    ctx.detail.scrollIntoView({ behavior: "smooth", block: "start" });
+    ctx.detail.replaceChildren(h("section", { class: "card" }, h("div", { class: "heading" }, h("h2", {}, "Request"), button("Close", () => {
+        ctx.detailId = null;
+        ctx.detail.replaceChildren();
+    })), h("dl", {}, row("ID", h("code", {}, req.id)), row("Status", statusLabel(req.status)), row("Asked", req.raw_text ?? "—"), row("Why", req.justification ?? "—"), row("System", systemName(ctx, req.system_id)), row("Scope", describeScope(req)), row("Asked by", who(req.requester_id)), req.on_behalf_of_id && row("On behalf of", who(req.on_behalf_of_id)), row("Access expires", when(req.expires_at))), h("h3", {}, "Policy"), list(req.decisions.map((d) => h("li", {}, `${d.outcome}: ${d.reasons.join("; ") || "no reasons given"}`)), "No policy decision yet."), h("h3", {}, "Approvals"), list(req.approvals.map((a) => h("li", {}, `${who(a.approver_id)}: ${a.verdict}${a.comment ? ` — “${a.comment}”` : ""} · ${when(a.created_at)}`)), "No approvals yet."), req.execution && h("h3", {}, "Execution"), req.execution && h("pre", {}, JSON.stringify(req.execution, null, 2)), h("h3", {}, "Evidence"), list(events.map((e) => h("li", {}, `#${e.seq} ${e.event_type}${unscopedReason(e)} · ${who(e.actor_id)} · ${when(e.created_at)}`)), "No evidence recorded.")));
+    if (scroll)
+        ctx.detail.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function askForm(ctx) {
     const text = h("textarea", {
@@ -236,6 +247,7 @@ async function showMain(api, me) {
         pending: h("div"),
         mine: h("div"),
         detail: h("div"),
+        detailId: null,
     };
     const verifyResult = h("span", { class: "muted" });
     const roles = [me.is_admin && "admin", me.is_approver && "approver"].filter(Boolean).join(", ");
