@@ -9,6 +9,7 @@ updates:
     cooldown: {default-days: 7}
     groups:
       github-actions: {patterns: ["*"]}
+  # Also updates build-constraints.txt, the hashed build backend pins, from build-constraints.in.
   - package-ecosystem: uv
     directory: /
     schedule: {interval: weekly}
@@ -16,7 +17,7 @@ updates:
     groups:
       python: {patterns: ["*"]}
   - package-ecosystem: docker
-    directory: /server
+    directories: [/server, /.github/build-images]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups:

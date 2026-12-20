@@ -116,11 +116,14 @@ gives it only in the claim's response. A CI pipeline is started with a one-time 
 (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each runner below), which most CI systems
 show to anyone who can see the build: it claims the run once and works for nothing else.
 Atlantis's API can't carry a code, so the first step to claim an Atlantis run gets its key, and
-keeps it beside the saved plan for the apply. If another claim of the run comes without the
-key, such as the claim code sent again, the run fails and nothing is applied. A step that holds
-the runner token therefore can't touch another pipeline's run, even knowing its ID or project.
-Where the CI system has secret parameters, Weirkey sends the claim code as one (TeamCity and
-Azure DevOps).
+keeps it beside the saved plan for the apply. Terraform runs as the step's user, so the step
+removes that file before it starts Terraform and writes it only after Terraform exits, once
+Weirkey has accepted a plan it may apply; the apply step removes it for good. If another claim of
+the run comes without the key, such as the claim code sent again, the run fails and nothing is
+applied. If Atlantis reports that the apply failed while the run says applied, Weirkey reports the
+request failed instead of applied. A step that holds the runner token therefore can't touch
+another pipeline's run, even knowing its ID or project. Where the CI system has secret
+parameters, Weirkey sends the claim code as one (TeamCity and Azure DevOps).
 
 **Keeping the runner token from Terraform.** Terraform's providers, modules and `external`
 programs run as the step's user, which can read the environment of the step and of every
