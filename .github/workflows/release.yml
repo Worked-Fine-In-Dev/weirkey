@@ -287,9 +287,9 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          # The chart's default image.digest becomes the image just pushed.
-          sed -i "0,/^  digest: /s|^  digest: .*|  digest: $DIGEST|" charts/weirkey/values.yaml
-          grep -qx "  digest: $DIGEST" charts/weirkey/values.yaml
+          # The chart pulls the image just pushed by its digest.
+          sed -i "s|^  weirkey.dev/image-digest: .*|  weirkey.dev/image-digest: $DIGEST|" charts/weirkey/Chart.yaml
+          grep -qx "  weirkey.dev/image-digest: $DIGEST" charts/weirkey/Chart.yaml
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           helm package charts/weirkey --destination dist
           helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts

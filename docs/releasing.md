@@ -137,8 +137,9 @@ done
 
 Deploy the image by digest (`weirkey-server@sha256:...`), not by tag, so a tag that is moved
 later can't change what runs.
-The published chart already does: the release sets its `image.digest` to the image it pushed.
-After a release, set `image.digest` in `charts/weirkey/values.yaml` on `main` to that digest too.
+The published chart already does: the release sets its `weirkey.dev/image-digest` annotation to
+the image it pushed. After a release, set that annotation in `charts/weirkey/Chart.yaml` on `main`
+to the same digest.
 
 The MCP Registry listing `com.weirkey/weirkey` can only be published with `MCP_PRIVATE_KEY`, so it
 needs the same approval as the other artifacts.

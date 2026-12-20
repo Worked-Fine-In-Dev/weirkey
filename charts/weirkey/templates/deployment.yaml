@@ -38,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: {{ include "weirkey.image" (dict "repository" .Values.image.repository "tag" (.Values.image.tag | default .Chart.AppVersion) "digest" .Values.image.digest) | quote }}
+          image: {{ include "weirkey.image" (dict "repository" .Values.image.repository "tag" (.Values.image.tag | default .Chart.AppVersion) "digest" (.Values.image.digest | default (ternary (index .Chart.Annotations "weirkey.dev/image-digest") "" (not .Values.image.tag)))) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
@@ -91,7 +91,9 @@ spec:
           {{- end }}
         {{- if .Values.opa.enabled }}
         - name: opa
-          image: {{ include "weirkey.image" .Values.opa.image | quote }}
+          {{- $opa := index .Chart.Annotations "weirkey.dev/opa-image" | splitList "@" }}
+          {{- $opaRef := printf "%s:%s" .Values.opa.image.repository .Values.opa.image.tag }}
+          image: {{ include "weirkey.image" (dict "repository" .Values.opa.image.repository "tag" .Values.opa.image.tag "digest" (.Values.opa.image.digest | default (ternary (last $opa) "" (eq $opaRef (first $opa))))) | quote }}
           # Localhost only: OPA's API is unauthenticated and can replace policies.
           # ConfigMap volumes hold each file three times under ..data dirs; load only the top level.
           args: [run, --server, --watch, --addr=127.0.0.1:8181, --skip-version-check, --ignore=.*, /policies]

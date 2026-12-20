@@ -42,7 +42,7 @@ kubectl -n "$apps" create deployment payments --image=registry.k8s.io/pause:3.10
 kubectl -n "$apps" create deployment ledger --image=registry.k8s.io/pause:3.10.2
 
 helm install weirkey charts/weirkey -n "$ns" --wait --timeout 3m \
-  --set image.repository=weirkey-server --set image.tag=smoke --set image.digest= \
+  --set image.repository=weirkey-server --set image.tag=smoke \
   --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN="$token" \
   --set secrets.WEIRKEY_EVIDENCE_KEY="$(openssl rand -hex 32)" \
   --set "rbac.namespaces={$apps}" --set "rbac.restartableDeployments={payments}"

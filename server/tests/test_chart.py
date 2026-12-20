@@ -77,9 +77,15 @@ def test_api_keeps_its_service_account_token() -> None:
     ]
 
 
-def test_digest_can_be_cleared_for_a_local_image() -> None:
-    pod = render("image.repository=weirkey-server", "image.tag=smoke", "image.digest=")
-    assert containers(pod)["api"]["image"] == "weirkey-server:smoke"
+def test_api_digest_follows_the_tag() -> None:
+    def api(*sets: str) -> str:
+        return str(containers(render(*sets))["api"]["image"])
+
+    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    digest = chart["annotations"]["weirkey.dev/image-digest"]
+    assert api("image.repository=mirror/weirkey") == f"mirror/weirkey@{digest}"
+    assert api("image.repository=weirkey-server", "image.tag=smoke") == "weirkey-server:smoke"
+    assert api("image.tag=0.9.9", f"image.digest=sha256:{'0' * 64}").endswith(f"@sha256:{'0' * 64}")
 
 
 def test_compose_images_are_pinned_and_match_the_chart() -> None:
@@ -87,5 +93,15 @@ def test_compose_images_are_pinned_and_match_the_chart() -> None:
     images = {name: s["image"] for name, s in compose["services"].items() if "image" in s}
     for name, image in images.items():
         assert PINNED.match(image), f"docker-compose {name} image {image} has no digest"
+    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
     values = yaml.safe_load((CHART / "values.yaml").read_text())["opa"]["image"]
-    assert images["opa"] == f"{values['repository']}:{values['tag']}@{values['digest']}"
+    assert images["opa"] == chart["annotations"]["weirkey.dev/opa-image"]
+    assert images["opa"].split("@")[0] == f"{values['repository']}:{values['tag']}"
+
+
+def test_opa_digest_follows_the_tag() -> None:
+    def opa(*sets: str) -> str:
+        return str(containers(render(*sets))["opa"]["image"])
+
+    assert opa("opa.image.tag=1.99.0") == "openpolicyagent/opa:1.99.0"
+    assert opa(f"opa.image.digest=sha256:{'0' * 64}") == f"openpolicyagent/opa@sha256:{'0' * 64}"
