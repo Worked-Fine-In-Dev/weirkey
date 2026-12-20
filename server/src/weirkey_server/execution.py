@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from weirkey_server import evidence, lifecycle
 from weirkey_server.errors import ConflictError, ExecutorError, ForbiddenError, InvalidInputError
-from weirkey_server.models import AccessRequest, Actor, RequestStatus, utcnow
+from weirkey_server.models import AccessRequest, Actor, ApiToken, RequestStatus, utcnow
 
 S = RequestStatus
 log = logging.getLogger(__name__)
@@ -114,12 +114,44 @@ def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executo
     return executor
 
 
+def _check_independent_of_approvers(
+    session: Session, actor: Actor, token: ApiToken | None, req: AccessRequest
+) -> None:
+    """Refuse a credential that an approver, or anyone who could act as one, could use.
+    Otherwise whoever approved could mint the requester a token and collect or run the
+    access they approved themselves."""
+    approver_side = lifecycle.controller_closure(session, [a.approver_id for a in req.approvals])
+    caller_side = lifecycle.controller_closure(
+        session, [lifecycle.credential_controller(actor, token)]
+    )
+    if lifecycle._overlap(session, caller_side, approver_side):
+        raise ForbiddenError(
+            "segregation of duties: someone who approved this request, or who issued an "
+            "approver's token or linked their sign-in, issued the token or linked the sign-in "
+            "you are using, directly or through an admin they set up; use a credential they "
+            "don't control"
+        )
+
+
+def _token_payload(token: ApiToken | None) -> dict[str, str | None]:
+    return {
+        "token_id": token.id if token else None,
+        "token_issued_by_id": token.issued_by_id if token else None,
+    }
+
+
 def issue(
-    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+    session: Session,
+    actor: Actor,
+    request_id: str,
+    executors: dict[str, Executor],
+    token: ApiToken | None = None,
 ) -> tuple[AccessRequest, Credential]:
+    """``token`` is the caller's API token; None when signed in without one."""
     req = lifecycle.load_for_update(session, actor, request_id)
     if actor.id not in (req.requester_id, req.on_behalf_of_id):
         raise ForbiddenError("only the requester can collect credentials")
+    _check_independent_of_approvers(session, actor, token, req)
     if req.status is not S.APPROVED:
         raise ConflictError(f"request is {req.status}, not approved")
     executor = _executor_for(req, executors)
@@ -164,6 +196,7 @@ def issue(
             "kind": credential.kind,
             "expires_at": credential.expires_at.isoformat(),
             "resources": list(credential.resources),
+            **_token_payload(token),
         },
     )
     session.commit()
@@ -171,12 +204,17 @@ def issue(
 
 
 def run(
-    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+    session: Session,
+    actor: Actor,
+    request_id: str,
+    executors: dict[str, Executor],
+    token: ApiToken | None = None,
 ) -> AccessRequest:
     """Make the approved change, exactly as scoped. The request completes when it is done."""
     req = lifecycle.load_for_update(session, actor, request_id)
     if actor.id not in (req.requester_id, req.on_behalf_of_id):
         raise ForbiddenError("only the requester can run the request")
+    _check_independent_of_approvers(session, actor, token, req)
     if req.status is not S.APPROVED:
         raise ConflictError(f"request is {req.status}, not approved")
     executor = _executor_for(req, executors)
@@ -210,7 +248,11 @@ def run(
     req = _locked(session, request_id) or req
     # Record the change even if the request was cancelled meanwhile: it happened.
     evidence.record(
-        session, "action.executed", request_id=req.id, actor_id=actor.id, payload=result
+        session,
+        "action.executed",
+        request_id=req.id,
+        actor_id=actor.id,
+        payload={**result, **_token_payload(token)},
     )
     req.execution = {**plan, "result": result}
     if req.status is S.EXECUTING:
@@ -262,6 +304,7 @@ def _revoke(
     actor: Actor | None,
     to: RequestStatus,
     reason: str,
+    token: ApiToken | None = None,
 ) -> AccessRequest | None:
     """Revoke outside any transaction, then record it. Returns None if the request moved on."""
     req = session.get(AccessRequest, request_id, populate_existing=True)
@@ -288,16 +331,21 @@ def _revoke(
         if to is S.COMPLETED:
             to = S.FAILED
             reason = "Weirkey stopped before confirming the change; check the deployments"
-    evidence.record(
-        session, event, request_id=req.id, actor_id=actor_id, payload={"reason": reason}
-    )
+    payload: dict[str, Any] = {"reason": reason}
+    if actor is not None:
+        payload.update(_token_payload(token))
+    evidence.record(session, event, request_id=req.id, actor_id=actor_id, payload=payload)
     lifecycle.transition(session, req, to, actor_id, reason=reason)
     session.commit()
     return req
 
 
 def cancel(
-    session: Session, actor: Actor, request_id: str, executors: dict[str, Executor]
+    session: Session,
+    actor: Actor,
+    request_id: str,
+    executors: dict[str, Executor],
+    token: ApiToken | None = None,
 ) -> AccessRequest:
     req = lifecycle.load_for_update(session, actor, request_id)
     if req.status is not S.EXECUTING:
@@ -305,7 +353,7 @@ def cancel(
         session.commit()
         return req
     lifecycle.check_can_cancel(actor, req)
-    done = _revoke(session, request_id, executors, actor, S.CANCELLED, "cancelled")
+    done = _revoke(session, request_id, executors, actor, S.CANCELLED, "cancelled", token)
     if done is None:
         req = session.get(AccessRequest, request_id, populate_existing=True) or req
         raise ConflictError(f"request is {req.status}, not executing")
