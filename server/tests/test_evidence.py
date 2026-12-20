@@ -1,3 +1,4 @@
+from pydantic import SecretStr
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -194,3 +195,91 @@ def test_keyed_genesis_head_is_signed(app) -> None:  # type: ignore[no-untyped-d
         head = s.get(EvidenceChainHead, 1)
         assert head is not None
         assert head.mac == evidence.head_mac(b"k" * 32, 0, evidence.GENESIS_HASH)
+
+
+def test_app_refuses_to_start_without_an_evidence_key(settings) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+
+    from weirkey_server.api.app import create_app
+
+    unkeyed = settings.model_copy(update={"evidence_key": None, "allow_unkeyed_evidence": False})
+    with pytest.raises(ValueError, match="WEIRKEY_EVIDENCE_KEY"):
+        create_app(unkeyed)
+
+
+def test_opt_out_starts_the_app_without_an_evidence_key(settings) -> None:  # type: ignore[no-untyped-def]
+    from fastapi.testclient import TestClient
+
+    from weirkey_server.api.app import create_app
+    from weirkey_server.db import Base
+
+    app = create_app(
+        settings.model_copy(update={"evidence_key": None, "allow_unkeyed_evidence": True})
+    )
+    Base.metadata.create_all(app.state.engine)
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+
+
+def test_app_refuses_to_start_without_the_key_of_a_signed_chain(settings) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from weirkey_server.api.app import create_app
+    from weirkey_server.db import Base
+
+    keyed = create_app(settings.model_copy(update={"evidence_key": SecretStr("k" * 32)}))
+    Base.metadata.drop_all(keyed.state.engine)
+    Base.metadata.create_all(keyed.state.engine)
+    with keyed.state.session_factory() as s:
+        evidence.record(s, "evt")
+        s.commit()
+    keyed.state.engine.dispose()
+
+    lost = create_app(
+        settings.model_copy(update={"evidence_key": None, "allow_unkeyed_evidence": True})
+    )
+    with pytest.raises(RuntimeError, match="WEIRKEY_EVIDENCE_KEY"), TestClient(lost):
+        pass
+    with lost.state.session_factory() as s:
+        assert s.get(EvidenceChainHead, 1).seq == 1  # type: ignore[union-attr]
+    Base.metadata.drop_all(lost.state.engine)
+
+
+def test_app_refuses_a_key_for_an_unkeyed_chain(settings) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from weirkey_server.api.app import create_app
+    from weirkey_server.db import Base
+
+    unkeyed = create_app(settings)
+    Base.metadata.drop_all(unkeyed.state.engine)
+    Base.metadata.create_all(unkeyed.state.engine)
+    with unkeyed.state.session_factory() as s:
+        evidence.record(s, "evt")
+        s.commit()
+    unkeyed.state.engine.dispose()
+
+    keyed = create_app(settings.model_copy(update={"evidence_key": SecretStr("k" * 32)}))
+    with (
+        pytest.raises(RuntimeError, match="written without WEIRKEY_EVIDENCE_KEY"),
+        TestClient(keyed),
+    ):
+        pass
+    with keyed.state.session_factory() as s:
+        assert s.get(EvidenceChainHead, 1).seq == 1  # type: ignore[union-attr]
+    Base.metadata.drop_all(keyed.state.engine)
+
+
+def test_app_starts_with_the_key_of_a_signed_chain(app) -> None:  # type: ignore[no-untyped-def]
+    from fastapi.testclient import TestClient
+
+    from weirkey_server.api.app import create_app
+
+    with _keyed(app)() as s:
+        evidence.record(s, "evt")
+        s.commit()
+    keyed = create_app(app.state.settings.model_copy(update={"evidence_key": SecretStr("k" * 32)}))
+    with TestClient(keyed) as client:
+        assert client.get("/healthz").status_code == 200

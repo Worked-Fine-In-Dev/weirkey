@@ -188,7 +188,8 @@ def test_disabled_connector_modules_are_not_imported() -> None:
         "import sys\n"
         "from weirkey_server.api.app import create_app\n"
         "from weirkey_server.config import Settings\n"
-        "create_app(Settings(database_url='sqlite://', connectors='kubernetes'))\n"
+        "create_app(Settings(database_url='sqlite://', connectors='kubernetes',"
+        " allow_unkeyed_evidence=True))\n"
         "print(' '.join(sorted(sys.modules)))\n"
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("WEIRKEY_")}
