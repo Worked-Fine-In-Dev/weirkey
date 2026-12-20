@@ -287,8 +287,8 @@ class RunClaim(BaseModel):
     run_key: str | None = Field(
         default=None,
         max_length=100,
-        description="The run key Weirkey started the pipeline with, or an Atlantis plan step "
-        "got when it claimed the run.",
+        description="The key Weirkey started the pipeline with, which claims the run once, or "
+        "the run key the claim gave.",
     )
 
 
@@ -337,8 +337,9 @@ class RunOut(_Out):
 
 
 class ClaimedRun(RunOut):
-    """The run this step serves. `run_key` is set only for the Atlantis step that claimed it
-    first: send it with every later call for this run, including the apply phase's claim."""
+    """The run this step serves. `run_key` is set only for the step that claimed it first: send
+    it with every later call for this run, including the apply phase's claim. The key a CI
+    pipeline was started with works no more."""
 
     run_key: str | None = None
 

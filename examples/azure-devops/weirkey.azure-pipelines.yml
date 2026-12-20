@@ -1,15 +1,14 @@
 # The pipeline Weirkey runs for an approved Terraform request. Create it from this file, then set
 # its numeric ID as the system's config.pipeline. Only Weirkey runs it, with both parameters.
+# In the pipeline's Variables (not in this file), add weirkey_run_key with an empty value and
+# check "Keep this value secret" and "Let users override this value when running this
+# pipeline": Weirkey sets it for each run as a secret, which Azure DevOps doesn't show.
 trigger: none
 pr: none
 
 parameters:
   - name: weirkey_run
     displayName: Weirkey run ID, set only by Weirkey
-    type: string
-    default: ""
-  - name: weirkey_run_key
-    displayName: Weirkey run key, set only by Weirkey
     type: string
     default: ""
   - name: workspace
@@ -56,7 +55,7 @@ jobs:
         displayName: weirkey terraform run
         env:
           WEIRKEY_RUN_ID: ${{ parameters.weirkey_run }}
-          WEIRKEY_RUN_KEY: ${{ parameters.weirkey_run_key }}
+          WEIRKEY_RUN_KEY: $(weirkey_run_key)
           WEIRKEY_WORKSPACE: ${{ parameters.workspace }}
           WEIRKEY_RUNNER_TOKEN: $(WEIRKEY_RUNNER_TOKEN)
           WEIRKEY_PIPELINE_URL: $(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)
