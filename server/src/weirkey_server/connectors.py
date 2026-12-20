@@ -175,7 +175,7 @@ def _harness(c: _Context) -> "Runner":
 def _flux(c: _Context) -> "Runner":
     from weirkey_server.terraform.flux import Flux  # noqa: PLC0415
 
-    return Flux(c.settings.kubeconfig)
+    return Flux(c.settings.kubeconfig, approvals=c.session_factory)
 
 
 RUNNERS: dict[str, Callable[[_Context], "Runner"]] = {
