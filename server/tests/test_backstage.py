@@ -216,7 +216,8 @@ def test_admin_cannot_approve_a_request_from_a_backstage_login_they_linked(
     client: TestClient,
     make_actor,  # type: ignore[no-untyped-def]
 ) -> None:
-    link(client, make_actor("dev"), "user:default/dev")
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    link(client, make_actor("dev"), "user:default/dev", by=ops["token"])
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
     ).json()
@@ -227,7 +228,7 @@ def test_admin_cannot_approve_a_request_from_a_backstage_login_they_linked(
     ).json()
     assert req["status"] == "pending_approval"
     approve = f"/v1/requests/{req['id']}/approvals"
-    r = client.post(approve, json={"verdict": "approve"})
+    r = client.post(approve, json={"verdict": "approve"}, headers=auth(ops["token"]))
     assert r.status_code == 403, r.text
     assert "linked the sign-in" in r.json()["detail"]
 

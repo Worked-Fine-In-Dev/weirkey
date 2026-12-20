@@ -3,7 +3,7 @@
 | Variable                          | Default                  |
 |-----------------------------------|--------------------------|
 | `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
-| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later revokes it) |
+| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later retires the bootstrap admin) |
 | `WEIRKEY_EVIDENCE_KEY`            | required (the server won't start without it) |
 | `WEIRKEY_ALLOW_UNKEYED_EVIDENCE`  | `false` (`true` starts without the key, using unkeyed SHA-256; local trials only) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
@@ -87,8 +87,11 @@ creates admin B and B issues Sam's token, A can't approve Sam's requests, and ne
 anyone whose token B, A, or an admin B created issued. An admin's own request needs an
 approver whose token or link an admin outside its chain set up. The bootstrap admin is the
 root of trust: tokens and links it set up directly count, but control isn't traced through
-the admins it created. Since it can act as anyone it set up, use the bootstrap token only to
-create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Links made before
+the admins it created. So it can't approve requests, rotate its token, mint itself tokens or
+have a sign-in linked: its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the
+variable to rotate it). Since it can act as anyone it set up, use the bootstrap token only to
+create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey
+revokes every token the bootstrap admin holds and unlinks any sign-in it has. Links made before
 Weirkey recorded who set them, and requests submitted before then, count as set up by any
 admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
 admin set up every token, nothing can be approved through such a link until an admin the

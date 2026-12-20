@@ -12,12 +12,16 @@ function involves(req: WeirkeyRequest, me: Actor): boolean {
   return req.requester_id === me.id || req.on_behalf_of_id === me.id;
 }
 
+// The root of trust can act as every admin it created, so the server refuses its verdicts.
+const BOOTSTRAP_EXTERNAL_ID = "weirkey:bootstrap-admin";
+
 /** Whether to offer Approve/Deny. The server makes the final call (e.g. for your own agents). */
 export function canDecide(req: WeirkeyRequest, me: Actor): boolean {
   return (
     req.status === "pending_approval" &&
     me.kind === "human" &&
     (me.is_approver || me.is_admin) &&
+    me.external_id !== BOOTSTRAP_EXTERNAL_ID &&
     !involves(req, me) &&
     !req.approvals.some((a) => a.approver_id === me.id)
   );
