@@ -83,7 +83,7 @@ def test_undecided_is_cancelled(as_dev: None, staging: dict[str, Any], client: T
 
 def test_unscoped_text_fails(as_dev: None, client: TestClient) -> None:
     with pytest.raises(RuntimeError, match="weirkey gate failed"):
-        request_access("give me something")
+        request_access("give me something", execute=True)
     (req,) = client.get("/v1/requests").json()
     assert req["status"] == "cancelled"
 
