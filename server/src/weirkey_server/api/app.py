@@ -25,9 +25,16 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
+from weirkey_server.evidence import compute_hash
 from weirkey_server.execution import CLEANUP_PENDING, Executor, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
-from weirkey_server.models import AccessRequest, EvidenceChainHead, RequestStatus, System
+from weirkey_server.models import (
+    AccessRequest,
+    EvidenceChainHead,
+    EvidenceEvent,
+    RequestStatus,
+    System,
+)
 from weirkey_server.oidc import OidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
@@ -65,15 +72,33 @@ def default_executors(
     return connectors.build(settings, session_factory, enabled)
 
 
-def refuse_keyless_signed_chain(session: Session, key: bytes | None) -> None:
-    """Stop startup when the chain head is signed but no key is set: a lost key would otherwise
-    switch new events to unkeyed hashes that any database writer can recompute."""
-    mac = session.scalar(select(EvidenceChainHead.mac).where(EvidenceChainHead.id == 1))
+def refuse_mismatched_evidence_key(session: Session, key: bytes | None) -> None:
+    """Stop startup when the key setting doesn't match how the evidence log was written: a lost
+    key would switch new events to unkeyed hashes any database writer can recompute, and a key
+    added to an unkeyed log would make every earlier event fail verification."""
+    head = session.get(EvidenceChainHead, 1)
+    last = session.get(EvidenceEvent, head.seq) if head is not None and head.seq else None
+    unkeyed = last is not None and last.hash == compute_hash(
+        seq=last.seq,
+        prev_hash=last.prev_hash,
+        event_type=last.event_type,
+        request_id=last.request_id,
+        actor_id=last.actor_id,
+        payload=last.payload,
+        created_at=last.created_at,
+    )
+    signed = head is not None and head.mac is not None
     session.rollback()
-    if key is None and mac is not None:
+    if key is None and signed:
         raise RuntimeError(
             "the evidence log was signed with WEIRKEY_EVIDENCE_KEY, which is not set: "
             "restore the key it was signed with"
+        )
+    if key is not None and not signed and unkeyed:
+        raise RuntimeError(
+            "the evidence log was written without WEIRKEY_EVIDENCE_KEY, so it fails verification "
+            "with one: start keyed evidence on a new database, or unset the key and set "
+            "WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true to keep this log"
         )
 
 
@@ -164,7 +189,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with session_factory() as session:
-            refuse_keyless_signed_chain(session, key)
+            refuse_mismatched_evidence_key(session, key)
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
             ensure_bootstrap_admin(session, settings)
         stop_oidc = oidc.start() if oidc is not None else None

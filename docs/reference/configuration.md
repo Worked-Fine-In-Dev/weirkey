@@ -71,7 +71,9 @@
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY`, `WEIRKEY_RUNNER_TOKEN` and
 `WEIRKEY_ATLANTIS_RUNNER_TOKEN` must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
 makes existing events fail verification. The server also refuses to start without the key once
-the evidence log has been signed with one, even with `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true`.
+the evidence log has been signed with one, even with `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true`, and
+refuses a key when the existing log was written without one: keep such a log with the opt-out,
+or start keyed evidence on a new database.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
 `external_id` on that actor instead of creating another. Whoever created an actor, minted

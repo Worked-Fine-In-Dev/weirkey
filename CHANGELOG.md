@@ -8,7 +8,9 @@ changes, which are listed in an upgrade guide.
 
 - **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
   `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
-  to start without the key once the evidence log has been signed with one.
+  to start without the key once the evidence log has been signed with one, and with a key when
+  the existing log was written without one: keep such a log with the opt-out, or start keyed
+  evidence on a new database.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
