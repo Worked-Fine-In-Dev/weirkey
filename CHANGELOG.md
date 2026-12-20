@@ -25,6 +25,11 @@ changes, which are listed in an upgrade guide.
   first key with their plan, which is refused. Azure DevOps pipelines need a `weirkey_run_key`
   pipeline variable that is secret and settable at queue time; see the
   [Terraform guide](docs/guides/terraform.md).
+- `weirkey gate` (and the GitHub Action and pipeline steps built on it) now needs `--system`,
+  `--action` and `--resource` unless `--execute` is set, and fails if the approved scope differs
+  from the one asked for. Before, a gate without `--action` passed on an approval for whatever
+  scope Weirkey proposed from the text, which could be a different change than the pipeline
+  makes. To upgrade, add the scope to free-text gates, or add `--execute`.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See

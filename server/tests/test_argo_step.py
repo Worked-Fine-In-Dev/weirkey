@@ -102,7 +102,7 @@ def test_undecided_is_cancelled(step, staging: dict[str, Any]) -> None:  # type:
 
 
 def test_unscoped_fails(step, client: TestClient) -> None:  # type: ignore[no-untyped-def]
-    code, out = step(text="give me something")
+    code, out = step(text="give me something", execute="true")
     assert code == GATE_FAILED and out == {
         "request-id": "",
         "status": "",

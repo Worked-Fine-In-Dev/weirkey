@@ -19,8 +19,12 @@ request is cancelled too, so a late approval can't grant access to a pipeline th
     # execute: "true"        # have Weirkey make the change; pass once it has
 ```
 
-Leave out `system`, `action` and `resources` to let Weirkey propose the scope from `request`. The
+Give `system`, `action` and `resources` for the change the workflow makes, so the approval names
+that change; the step fails if the approved scope differs. With `execute: "true"`, Weirkey makes
+the change itself, so you may leave them out and let Weirkey propose the scope from `request`.
+Without `execute`, a scope proposed from text could be a different change that policy allows,
+for example a read in staging, so the step refuses to run without them. The
 default justification links to the workflow run. Outputs are `request-id` and `status`, and the
 decision goes in the job summary. Any other CI system can run the same check with the CLI:
 `weirkey gate "deploy web" --system $SYS --action ... --resource ... --timeout 1800`, which
-exits 0 only when the request is approved.
+exits 0 only when the request is approved for that scope.

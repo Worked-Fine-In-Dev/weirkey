@@ -342,14 +342,24 @@ jobs:
           action: kubernetes.rollout_restart
           resources: deployment/web
           timeout: "3"
+      - name: Free text without execute is refused
+        id: unbound
+        continue-on-error: true
+        uses: $/actions/gate
+        with:
+          api-url: http://127.0.0.1:8000
+          token: ${{ steps.setup.outputs.token }}
+          request: Show me the logs of the web pods in staging
       - name: Each step ended as expected
         env:
           ALLOWED: ${{ steps.allowed.outputs.status }}
           DENIED: ${{ steps.denied.outcome }}/${{ steps.denied.outputs.status }}
           UNDECIDED: ${{ steps.undecided.outcome }}/${{ steps.undecided.outputs.status }}
+          UNBOUND: ${{ steps.unbound.outcome }}/${{ steps.unbound.outputs.status }}
         run: |
-          echo "allowed=$ALLOWED denied=$DENIED undecided=$UNDECIDED"
+          echo "allowed=$ALLOWED denied=$DENIED undecided=$UNDECIDED unbound=$UNBOUND"
           [[ $ALLOWED == approved && $DENIED == failure/denied && $UNDECIDED == failure/cancelled ]]
+          [[ $UNBOUND == failure/ ]]
 
   backstage-plugin:
     needs: changes
