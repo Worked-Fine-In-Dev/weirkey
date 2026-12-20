@@ -3,55 +3,67 @@ from typing import Any
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
-from jwt.algorithms import ECAlgorithm
-from pydantic import SecretStr
 from sqlalchemy import update
 
 from weirkey_server.api.app import create_app
-from weirkey_server.backstage import PROXY_HEADER, BackstageAuth
+from weirkey_server.backstage import AUDIENCE, ISSUER, TOKEN_TYPE, BackstageAuth
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.models import Actor
 
 from .conftest import ADMIN_TOKEN, auth
 
-ISSUER = "https://backstage.example.com/api/auth"
-KEY = ec.generate_private_key(ec.SECP256R1())
-OTHER_KEY = ec.generate_private_key(ec.SECP256R1())
-PROXY_SECRET = "backstage-proxy-secret-0123456789abcdef"  # noqa: S105
+KEY = ed25519.Ed25519PrivateKey.generate()
+OTHER_KEY = ed25519.Ed25519PrivateKey.generate()
+PUBLIC_PEM = KEY.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()
+BACKSTAGE_KEY = ec.generate_private_key(ec.SECP256R1())
 
 
-class StaticJWKS(jwt.PyJWKClient):
-    def __init__(self) -> None:
-        super().__init__(f"{ISSUER}/.well-known/jwks.json")
-
-    def fetch_data(self) -> Any:
-        key = ECAlgorithm.to_jwk(KEY.public_key(), as_dict=True)
-        return {"keys": [key | {"kid": "k1", "alg": "ES256", "use": "sig"}]}
-
-
-def user_token(sub: str = "user:default/jane", key: Any = KEY, **overrides: Any) -> str:
+def assertion(
+    sub: str = "user:default/jane",
+    method: str = "GET",
+    path: str = "/v1/actors/me",
+    key: Any = KEY,
+    **overrides: Any,
+) -> str:
+    """What the Backstage backend plugin signs for one call to Weirkey."""
     now = int(time.time())
-    claims = {"iss": ISSUER, "sub": sub, "aud": "backstage", "iat": now, "exp": now + 3600}
-    typ = overrides.pop("typ", "vnd.backstage.user")
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": sub,
+        "htm": method,
+        "htu": path,
+        "iat": now,
+        "exp": now + 60,
+    }
+    typ = overrides.pop("typ", TOKEN_TYPE)
     claims |= overrides
-    return jwt.encode(claims, key, algorithm="ES256", headers={"kid": "k1", "typ": typ})
+    claims = {k: v for k, v in claims.items() if v is not None}
+    return jwt.encode(claims, key, algorithm="EdDSA", headers={"typ": typ})
 
 
-def proxied(token: str) -> dict[str, str]:
-    """Headers as Weirkey's Backstage proxy endpoint sends them."""
-    return auth(token) | {PROXY_HEADER: PROXY_SECRET}
+def backstage_user_token(sub: str = "user:default/jane") -> str:
+    """A user token as Backstage itself issues and forwards it to proxy targets and plugins."""
+    now = int(time.time())
+    claims = {"iss": "https://backstage.example.com/api/auth", "sub": sub, "aud": "backstage"}
+    claims |= {"iat": now, "exp": now + 3600}
+    headers = {"kid": "k1", "typ": "vnd.backstage.user"}
+    return jwt.encode(claims, BACKSTAGE_KEY, algorithm="ES256", headers=headers)
 
 
-def signed_in(sub: str = "user:default/jane", **overrides: Any) -> dict[str, str]:
-    return proxied(user_token(sub, **overrides))
+def signed_in(
+    sub: str = "user:default/jane", method: str = "GET", path: str = "/v1/actors/me"
+) -> dict[str, str]:
+    return auth(assertion(sub, method, path))
 
 
 @pytest.fixture
 def app(settings: Settings):  # type: ignore[no-untyped-def]
-    app = create_app(settings, backstage=BackstageAuth(ISSUER, PROXY_SECRET, jwks=StaticJWKS()))
+    app = create_app(settings, backstage=BackstageAuth(PUBLIC_PEM))
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
     yield app
@@ -94,9 +106,9 @@ def test_backstage_approvals_keep_separation_of_duties(
 
     approve = f"/v1/requests/{req['id']}/approvals"
     yes = {"verdict": "approve"}
-    r = client.post(approve, json=yes, headers=signed_in("user:default/dev"))
+    r = client.post(approve, json=yes, headers=signed_in("user:default/dev", "POST", approve))
     assert r.status_code == 403, r.text
-    r = client.post(approve, json=yes, headers=signed_in("user:default/lee"))
+    r = client.post(approve, json=yes, headers=signed_in("user:default/lee", "POST", approve))
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "approved"
 
@@ -104,22 +116,46 @@ def test_backstage_approvals_keep_separation_of_duties(
 @pytest.mark.parametrize(
     "token",
     [
-        user_token("user:default/nobody"),
-        user_token(typ="vnd.backstage.limited-user"),
-        user_token(typ="vnd.backstage.plugin"),
-        user_token(iss="https://evil.example/api/auth"),
-        user_token(aud="other"),
-        user_token(exp=int(time.time()) - 60),
-        user_token(key=OTHER_KEY),
-        user_token("component:default/jane"),
+        assertion("user:default/nobody"),
+        backstage_user_token(),
+        assertion(typ="vnd.backstage.user"),
+        assertion(iss="https://backstage.example.com/api/auth"),
+        assertion(aud="backstage"),
+        assertion(exp=int(time.time()) - 60),
+        assertion(exp=int(time.time()) + 3600),
+        assertion(iat=None),
+        assertion(key=OTHER_KEY),
+        assertion(method="POST"),
+        assertion(path="/v1/actors/me/tokens"),
+        assertion(htm=None),
+        assertion(htu=None),
+        assertion("component:default/jane"),
+        jwt.encode({"sub": "user:default/jane"}, "k" * 32, algorithm="HS256"),
         "not-a-jwt",
     ],
-    ids=["unlinked", "limited", "plugin", "issuer", "audience", "expired", "key", "sub", "junk"],
+    ids=[
+        "unlinked",
+        "backstage-token",
+        "type",
+        "issuer",
+        "audience",
+        "expired",
+        "long-lived",
+        "no-iat",
+        "key",
+        "method",
+        "path",
+        "no-method",
+        "no-path",
+        "sub",
+        "hmac",
+        "junk",
+    ],
 )
 def test_other_tokens_are_rejected(client: TestClient, make_actor, token: str) -> None:  # type: ignore[no-untyped-def]
     link(client, make_actor("jane"), "user:default/jane")
     link(client, make_actor("comp"), "component:default/jane")
-    assert client.get("/v1/actors/me", headers=proxied(token)).status_code == 401
+    assert client.get("/v1/actors/me", headers=auth(token)).status_code == 401
 
 
 def test_agents_and_disabled_actors_cannot_sign_in(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
@@ -136,7 +172,8 @@ def test_agents_and_disabled_actors_cannot_sign_in(client: TestClient, make_acto
 
 def test_rotating_a_token_needs_an_api_token(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
     link(client, make_actor("jane"), "user:default/jane")
-    assert client.post("/v1/actors/me/tokens", headers=signed_in()).status_code == 401
+    mint = signed_in(method="POST", path="/v1/actors/me/tokens")
+    assert client.post("/v1/actors/me/tokens", headers=mint).status_code == 401
 
 
 def test_backstage_tokens_are_ignored_when_not_configured(settings: Settings) -> None:
@@ -166,10 +203,11 @@ def test_admin_cannot_approve_through_a_backstage_login_they_linked(
     ).json()
     assert req["status"] == "pending_approval"
     link(client, make_actor("lee"), "user:default/admin")
+    approve = f"/v1/requests/{req['id']}/approvals"
     r = client.post(
-        f"/v1/requests/{req['id']}/approvals",
+        approve,
         json={"verdict": "approve"},
-        headers=signed_in("user:default/admin"),
+        headers=signed_in("user:default/admin", "POST", approve),
     )
     assert r.status_code == 403, r.text
 
@@ -185,7 +223,7 @@ def test_admin_cannot_approve_a_request_from_a_backstage_login_they_linked(
     req = client.post(
         "/v1/requests",
         json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
-        headers=signed_in("user:default/dev"),
+        headers=signed_in("user:default/dev", "POST", "/v1/requests"),
     ).json()
     assert req["status"] == "pending_approval"
     approve = f"/v1/requests/{req['id']}/approvals"
@@ -214,7 +252,7 @@ def test_a_backstage_link_with_an_unknown_linker_fails_closed(
         headers=auth(token),
     ).json()
     approve = f"/v1/requests/{req['id']}/approvals"
-    lee_login = signed_in("user:default/lee")
+    lee_login = signed_in("user:default/lee", "POST", approve)
     assert client.post(approve, json={"verdict": "approve"}, headers=lee_login).status_code == 403
     other = client.post("/v1/actors", json={"kind": "human", "name": "ops2", "is_admin": True})
     link(client, lee, "user:default/lee", by=other.json()["token"])
@@ -223,10 +261,11 @@ def test_a_backstage_link_with_an_unknown_linker_fails_closed(
 
 
 def _sign_in_admin(client: TestClient, ref: str) -> tuple[dict[str, Any], dict[str, str]]:
+    """An admin linked to `ref`, and their sign-in for minting their own token."""
     ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
     assert ops.status_code == 201, ops.text
     link(client, ops.json(), ref)
-    return ops.json(), signed_in(ref)
+    return ops.json(), signed_in(ref, "POST", f"/v1/actors/{ops.json()['id']}/tokens")
 
 
 def test_relinking_revokes_tokens_minted_through_the_old_sign_in(
@@ -263,18 +302,13 @@ def test_unlinking_revokes_tokens_minted_through_the_sign_in(client: TestClient)
     assert client.get("/v1/actors/me", headers=auth(rotated)).status_code == 401
 
 
-@pytest.mark.parametrize(
-    "proxy_header",
-    [None, "", "wrong-secret", PROXY_SECRET[:-1], PROXY_SECRET + "x"],
-    ids=["missing", "empty", "wrong", "prefix", "longer"],
-)
-def test_a_backstage_token_needs_the_proxy_secret(
+def test_a_forwarded_backstage_token_cannot_approve(
     client: TestClient,
     make_actor,  # type: ignore[no-untyped-def]
-    proxy_header: str | None,
 ) -> None:
     # Backstage forwards the same user token to other proxy targets and backend plugins, so a
-    # token replayed by one of them, without Weirkey's proxy secret, must not approve anything.
+    # token replayed by one of them must not approve anything, nor may an assertion the plugin
+    # signed for another call.
     lee = make_actor("lee")
     other = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
     link(client, lee, "user:default/lee", by=other.json()["token"])
@@ -292,47 +326,59 @@ def test_a_backstage_token_needs_the_proxy_secret(
     assert req["status"] == "pending_approval"
 
     approve = f"/v1/requests/{req['id']}/approvals"
-    replayed = auth(user_token("user:default/lee"))
-    if proxy_header is not None:
-        replayed[PROXY_HEADER] = proxy_header
-    r = client.post(approve, json={"verdict": "approve"}, headers=replayed)
-    assert r.status_code == 401, r.text
+    for replayed in (
+        auth(backstage_user_token("user:default/lee")),
+        signed_in("user:default/lee"),
+        signed_in("user:default/lee", "POST", f"/v1/requests/{req['id']}/cancel"),
+    ):
+        r = client.post(approve, json={"verdict": "approve"}, headers=replayed)
+        assert r.status_code == 401, r.text
     assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
 
-    r = client.post(approve, json={"verdict": "approve"}, headers=signed_in("user:default/lee"))
+    lee_login = signed_in("user:default/lee", "POST", approve)
+    r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "approved"
 
 
-def test_api_tokens_work_with_or_without_the_proxy_header(client: TestClient) -> None:
-    assert client.get("/v1/actors/me", headers=proxied(ADMIN_TOKEN)).status_code == 200
-    assert client.get("/v1/actors/me", headers=auth(ADMIN_TOKEN)).status_code == 200
+def test_the_path_is_checked_below_the_root_path(settings: Settings) -> None:
+    app = create_app(settings, backstage=BackstageAuth(PUBLIC_PEM))
+    Base.metadata.create_all(app.state.engine)
+    with TestClient(app, root_path="/weirkey") as c:
+        c.post(
+            "/v1/actors",
+            json={"kind": "human", "name": "jane", "external_id": "backstage:user:default/jane"},
+            headers=auth(ADMIN_TOKEN),
+        )
+        assert c.get("/weirkey/v1/actors/me", headers=signed_in()).status_code == 200
+        mounted = auth(assertion(path="/weirkey/v1/actors/me"))
+        assert c.get("/weirkey/v1/actors/me", headers=mounted).status_code == 401
+    Base.metadata.drop_all(app.state.engine)
+
+
+def test_forwarded_backstage_tokens_are_no_longer_configurable() -> None:
+    with pytest.raises(ValueError, match="WEIRKEY_BACKSTAGE_PUBLIC_KEY"):
+        Settings(backstage_auth_url="https://backstage.example.com/api/auth")
 
 
 @pytest.mark.parametrize(
-    "overrides",
-    [{"backstage_auth_url": ISSUER}, {"backstage_proxy_secret": PROXY_SECRET}],
-    ids=["no-secret", "no-url"],
+    "pem",
+    [
+        "not a key",
+        ec.generate_private_key(ec.SECP256R1())
+        .public_key()
+        .public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo)
+        .decode(),
+    ],
+    ids=["junk", "ec"],
 )
-def test_backstage_sign_in_needs_both_settings(
-    settings: Settings, overrides: dict[str, str]
-) -> None:
-    with pytest.raises(ValueError, match="WEIRKEY_BACKSTAGE_PROXY_SECRET"):
-        create_app(settings.model_copy(update=overrides))
-
-
-def test_the_proxy_secret_must_be_long() -> None:
-    with pytest.raises(ValueError, match="at least 32"):
-        Settings(backstage_proxy_secret="short")  # type: ignore[arg-type]
+def test_the_public_key_must_be_ed25519(settings: Settings, pem: str) -> None:
+    with pytest.raises(ValueError, match="WEIRKEY_BACKSTAGE_PUBLIC_KEY"):
+        create_app(settings.model_copy(update={"backstage_public_key": pem}))
 
 
 def test_configured_from_settings(settings: Settings) -> None:
-    configured = settings.model_copy(
-        update={
-            "backstage_auth_url": ISSUER,
-            "backstage_proxy_secret": SecretStr(PROXY_SECRET),
-        }
-    )
+    configured = settings.model_copy(update={"backstage_public_key": PUBLIC_PEM})
     backstage = create_app(configured).state.backstage
-    assert backstage.from_proxy(PROXY_SECRET)
-    assert not backstage.from_proxy("x" * len(PROXY_SECRET))
+    assert backstage.user_ref(assertion(), "GET", "/v1/actors/me") == "user:default/jane"
+    assert backstage.user_ref(assertion(key=OTHER_KEY), "GET", "/v1/actors/me") is None

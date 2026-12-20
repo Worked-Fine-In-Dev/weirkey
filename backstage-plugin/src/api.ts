@@ -80,24 +80,20 @@ export class WeirkeyError extends Error {
 const seg = encodeURIComponent;
 
 /**
- * Calls Weirkey through the Backstage proxy as the signed-in user. The proxy endpoint must use
- * `credentials: forward`, so Weirkey receives the user's Backstage token and acts as their actor,
- * and must set the `X-Weirkey-Proxy` header to Weirkey's proxy secret: Weirkey ignores Backstage
- * tokens without it, since Backstage forwards the same token to other proxy targets.
+ * Calls Weirkey as the signed-in user through the Weirkey backend plugin
+ * (`backstage-plugin-weirkey-backend`). The backend plugin checks the user's Backstage token and
+ * calls Weirkey with its own signed assertion, so Weirkey never receives the Backstage token.
  */
 export class WeirkeyClient implements WeirkeyApi {
   readonly #discovery: Pick<DiscoveryApi, "getBaseUrl">;
   readonly #fetch: Pick<FetchApi, "fetch">;
-  readonly #proxyPath: string;
 
   constructor(options: {
     discoveryApi: Pick<DiscoveryApi, "getBaseUrl">;
     fetchApi: Pick<FetchApi, "fetch">;
-    proxyPath?: string;
   }) {
     this.#discovery = options.discoveryApi;
     this.#fetch = options.fetchApi;
-    this.#proxyPath = options.proxyPath ?? "/weirkey";
   }
 
   me(): Promise<Actor> {
@@ -140,12 +136,12 @@ export class WeirkeyClient implements WeirkeyApi {
   }
 
   async #call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const base = await this.#discovery.getBaseUrl("proxy");
+    const base = await this.#discovery.getBaseUrl("weirkey");
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let resp: Response;
     try {
-      resp = await this.#fetch.fetch(`${base}${this.#proxyPath}${path}`, {
+      resp = await this.#fetch.fetch(`${base}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -155,7 +151,7 @@ export class WeirkeyClient implements WeirkeyApi {
       throw new WeirkeyError(`could not reach Weirkey: ${(err as Error).message}`);
     }
     if (resp.type === "opaqueredirect" || (resp.status >= 300 && resp.status < 400)) {
-      throw new WeirkeyError("Weirkey redirected the request; check the proxy target", resp.status);
+      throw new WeirkeyError("Weirkey redirected the request; check weirkey.baseUrl", resp.status);
     }
     if (!resp.ok) throw new WeirkeyError(await detail(resp), resp.status);
     return (await resp.json()) as T;

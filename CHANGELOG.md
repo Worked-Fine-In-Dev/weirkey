@@ -37,12 +37,15 @@ changes, which are listed in an upgrade guide.
   of a kind no built-in connector serves now needs approval unless the policy lists it. See
   [Policy](docs/guides/policy.md).
 - Web UI: an open request's details now update when you refresh, act on it, or cancel it.
-- **Breaking:** Backstage sign-in needs `WEIRKEY_BACKSTAGE_PROXY_SECRET`. Weirkey accepts a
-  Backstage user token only when the `X-Weirkey-Proxy` header carries that secret, which
-  Backstage's `/weirkey` proxy endpoint sets in its `headers`. Backstage sends the same token to
-  other proxy targets and backend plugins, and without this check any of them could replay it to
-  Weirkey. The server refuses to start with only one of `WEIRKEY_BACKSTAGE_AUTH_URL` and
-  `WEIRKEY_BACKSTAGE_PROXY_SECRET` set. See the [Backstage plugin](backstage-plugin/README.md).
+- **Breaking:** Backstage sign-in goes through a new backend plugin,
+  `backstage-plugin-weirkey-backend`, which checks the user's Backstage sign-in and calls Weirkey
+  with an assertion it signs for that user and that one call. Weirkey no longer accepts
+  Backstage user tokens: Backstage sends the same token to other proxy targets and backend
+  plugins, and any of them could replay it to approve as the user. Replace
+  `WEIRKEY_BACKSTAGE_AUTH_URL` with `WEIRKEY_BACKSTAGE_PUBLIC_KEY`, set `weirkey.baseUrl` and
+  `weirkey.privateKey` in Backstage, and remove the `/weirkey` proxy endpoint; the server
+  refuses to start with `WEIRKEY_BACKSTAGE_AUTH_URL` set. See the
+  [Backstage plugin](backstage-plugin/README.md).
 
 ## 0.3.0 - 2026-12-15
 

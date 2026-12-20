@@ -1,18 +1,21 @@
 """Sign-in with Backstage: a Backstage user acts as the actor linked to their entity ref.
 
-Backstage's proxy forwards the signed-in user's Backstage token (`credentials: forward`).
-Weirkey checks its signature against the Backstage auth backend's published keys and acts as
-the human actor whose `external_id` is `backstage:<user entity ref>`, as for Slack.
+Weirkey's Backstage backend plugin (`backstage-plugin-weirkey-backend`) checks the user's
+Backstage sign-in, then calls Weirkey with a short-lived assertion it signs with its own
+Ed25519 key. Weirkey verifies it against the plugin's public key and acts as the human actor
+whose `external_id` is `backstage:<user entity ref>`, as for Slack.
 
-Backstage gives that same token to every proxy endpoint that forwards credentials and to its
-backend plugins, so the token alone doesn't show the user meant to call Weirkey. Weirkey accepts
-it only with the secret that Weirkey's own proxy endpoint adds in the `X-Weirkey-Proxy` header.
+Weirkey never accepts the user's own Backstage token: Backstage gives that same token to every
+proxy endpoint that forwards credentials and to its backend plugins, so whoever received it
+could replay it. An assertion names Weirkey as its audience and the one method and path it was
+signed for, and expires within minutes.
 """
 
-import hmac
 import logging
 
 import jwt
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,12 +23,12 @@ from weirkey_server.models import Actor, ActorKind
 
 log = logging.getLogger(__name__)
 
-USER_TOKEN_TYPE = "vnd.backstage.user"  # noqa: S105
-AUDIENCE = "backstage"
-PROXY_HEADER = "X-Weirkey-Proxy"
-ALGORITHMS = frozenset(
-    {"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "EdDSA"}
-)
+TOKEN_TYPE = "vnd.weirkey.backstage"  # noqa: S105
+ISSUER = "backstage-plugin-weirkey-backend"
+AUDIENCE = "weirkey"
+# The plugin signs each assertion for 60 seconds; longer-lived ones are refused.
+MAX_LIFETIME_SECONDS = 300
+CLOCK_SKEW_SECONDS = 30
 
 
 def external_id(user_ref: str) -> str:
@@ -33,43 +36,41 @@ def external_id(user_ref: str) -> str:
     return f"backstage:{user_ref}"
 
 
+def load_public_key(pem: str) -> Ed25519PublicKey:
+    """The backend plugin's Ed25519 public key, from PEM (`openssl pkey -pubout`)."""
+    try:
+        key = load_pem_public_key(pem.strip().encode())
+    except ValueError:
+        raise ValueError("WEIRKEY_BACKSTAGE_PUBLIC_KEY is not a PEM public key") from None
+    if not isinstance(key, Ed25519PublicKey):
+        raise ValueError("WEIRKEY_BACKSTAGE_PUBLIC_KEY must be an Ed25519 public key")
+    return key
+
+
 class BackstageAuth:
-    def __init__(
-        self, auth_url: str, proxy_secret: str, jwks: jwt.PyJWKClient | None = None
-    ) -> None:
-        if not proxy_secret:
-            raise ValueError("a Backstage proxy secret is required")
-        self._proxy_secret = proxy_secret.encode()
-        # Backstage issues user tokens with its auth backend's base URL as the issuer.
-        self.issuer = auth_url.rstrip("/")
-        self._jwks = jwks or jwt.PyJWKClient(
-            f"{self.issuer}/.well-known/jwks.json", lifespan=300, timeout=10
-        )
+    def __init__(self, public_key: Ed25519PublicKey | str) -> None:
+        self._key = load_public_key(public_key) if isinstance(public_key, str) else public_key
 
-    def from_proxy(self, header: str | None) -> bool:
-        """Whether a request came through Weirkey's Backstage proxy endpoint."""
-        return header is not None and hmac.compare_digest(header.encode(), self._proxy_secret)
-
-    def user_ref(self, token: str) -> str | None:
-        """The verified user entity ref (`user:default/jane`), or None for any other token."""
+    def user_ref(self, token: str, method: str, path: str) -> str | None:
+        """The user entity ref (`user:default/jane`) a valid assertion for this call names."""
         try:
-            if jwt.get_unverified_header(token).get("typ") != USER_TOKEN_TYPE:
-                return None
-            key = self._jwks.get_signing_key_from_jwt(token)
-            if key.algorithm_name not in ALGORITHMS:
+            if jwt.get_unverified_header(token).get("typ") != TOKEN_TYPE:
                 return None
             claims = jwt.decode(
                 token,
-                key.key,
-                algorithms=[key.algorithm_name],
+                self._key,
+                algorithms=["EdDSA"],
                 audience=AUDIENCE,
-                issuer=self.issuer,
-                options={"require": ["exp", "iss", "aud", "sub"]},
+                issuer=ISSUER,
+                leeway=CLOCK_SKEW_SECONDS,
+                options={"require": ["exp", "iat", "iss", "aud", "sub", "htm", "htu"]},
             )
-        except jwt.PyJWKClientConnectionError:
-            log.warning("could not fetch Backstage signing keys from %s", self.issuer)
-            return None
         except jwt.PyJWTError:
+            return None
+        lifetime = claims["exp"] - claims["iat"]
+        if not isinstance(lifetime, int) or not 0 < lifetime <= MAX_LIFETIME_SECONDS:
+            return None
+        if claims["htm"] != method or claims["htu"] != path:
             return None
         sub = claims["sub"]
         return sub if isinstance(sub, str) and sub.startswith("user:") else None

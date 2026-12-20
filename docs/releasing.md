@@ -10,14 +10,15 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | Container image mirror (optional) | Docker Hub `$DOCKERHUB_IMAGE:X.Y.Z` and `:latest` |
 | Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
 | TypeScript SDK | npm `weirkey` |
-| Backstage plugin | npm `backstage-plugin-weirkey` |
+| Backstage plugin | npm `backstage-plugin-weirkey` and `backstage-plugin-weirkey-backend` |
 | MCP server listing | MCP Registry `com.weirkey/weirkey` |
 | Release notes | GitHub Releases |
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
 `sdk-python/pyproject.toml`, `server/pyproject.toml`, `version`/`appVersion` and the
 `artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`, and
-`sdk-typescript/package.json` and `backstage-plugin/package.json`, and a reviewer approves the run
+`sdk-typescript/package.json`, `backstage-plugin/package.json` and
+`backstage-plugin-backend/package.json`, and a reviewer approves the run
 in the `release` environment.
 
 ## One-time setup
@@ -50,7 +51,8 @@ in the `release` environment.
    charts*, URL `oci://ghcr.io/worked-fine-in-dev/charts/weirkey`. Optionally add a *Container
    images* repository for `oci://ghcr.io/worked-fine-in-dev/weirkey-server`.
 7. **npm trusted publishing** (no tokens). npm only accepts a trusted publisher on a package
-   that already exists, so publish a first version of `weirkey` and `backstage-plugin-weirkey` by
+   that already exists, so publish a first version of `weirkey`, `backstage-plugin-weirkey` and
+   `backstage-plugin-weirkey-backend` by
    hand. Then on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
    organization `Worked-Fine-In-Dev`, repository `weirkey`, workflow `release.yml`, environment
    `release`. Leave *Allowed actions → npm publish* unchecked, so the workflow can only stage
