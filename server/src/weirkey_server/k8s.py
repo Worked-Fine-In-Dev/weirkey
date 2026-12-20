@@ -26,7 +26,7 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 from weirkey_server.errors import ExecutorError, InvalidInputError
-from weirkey_server.execution import Credential, Grant, runs_itself
+from weirkey_server.execution import Credential, Grant, is_name_list, runs_itself
 from weirkey_server.models import utcnow
 
 LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
@@ -95,6 +95,8 @@ def namespace_for(grant: Grant) -> str:
     allowed = grant.system_config.get("namespaces")
     if allowed is None:
         allowed = [default]
+    elif not is_name_list(allowed):
+        raise InvalidInputError(f"config.namespaces on {grant.system_name} must be a list of names")
     if ns not in allowed:
         raise InvalidInputError(f"namespace {ns!r} is not allowed on {grant.system_name}")
     return ns
