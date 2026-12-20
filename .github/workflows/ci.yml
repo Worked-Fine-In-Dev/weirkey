@@ -54,10 +54,14 @@ jobs:
             lint:
               - *server
               - "**/*.py"
+              - scripts/server-requirements.sh
             test:
               - *server
               - examples/**
               - actions/**
+              - scripts/server-requirements.sh
+              - README.md
+              - docs/**/*.md
             prefect:
               - *sdk
               - examples/prefect/**
@@ -129,6 +133,29 @@ jobs:
           WEIRKEY_DATABASE_URL=sqlite:///$RUNNER_TEMP/wheel.db uv run --isolated --no-project \
             --with dist/weirkey_server-*.whl python -c "from weirkey_server.cli import upgrade; upgrade()"
           uv run --isolated --no-project --with dist/weirkey_server-*.whl weirkey-server --help
+      # Offline from PyPI, so pip can only pick this build of weirkey-server, even when the same
+      # version is already published.
+      - name: Server installs from the hashed requirements file, and only from it
+        run: |
+          scripts/server-requirements.sh dist "$RUNNER_TEMP/server-requirements.txt"
+          python3 -m venv "$RUNNER_TEMP/hashed"
+          pip=$RUNNER_TEMP/hashed/bin/pip
+          uv export --frozen --no-dev --no-emit-workspace --package weirkey-server \
+            --format requirements-txt --quiet -o "$RUNNER_TEMP/dependencies.txt"
+          "$pip" download --quiet --require-hashes --no-deps -d "$RUNNER_TEMP/wheels" \
+            -r "$RUNNER_TEMP/dependencies.txt"
+          offline=(--quiet --require-hashes --no-deps --no-index --find-links dist
+            --find-links "$RUNNER_TEMP/wheels" -r "$RUNNER_TEMP/server-requirements.txt")
+          "$pip" install "${offline[@]}"
+          "$RUNNER_TEMP/hashed/bin/weirkey-server" --help
+          # A wheel whose contents changed after the file was written must be refused.
+          rm dist/weirkey_server-*.tar.gz
+          printf 'changed' >> dist/weirkey_server-*.whl
+          python3 -m venv "$RUNNER_TEMP/changed"
+          if "$RUNNER_TEMP/changed/bin/pip" install "${offline[@]}"; then
+            echo "::error::pip installed a weirkey-server wheel whose hash is not in the requirements file"
+            exit 1
+          fi
 
   test:
     needs: changes
