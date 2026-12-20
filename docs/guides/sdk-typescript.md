@@ -6,7 +6,7 @@
 ```ts
 import { Client } from "weirkey";
 
-const wk = new Client(); // WEIRKEY_API_URL and WEIRKEY_TOKEN
+const wk = new Client(); // WEIRKEY_API_URL (https://, or http:// to localhost) and WEIRKEY_TOKEN
 const req = await wk.request("restart the payments pods in staging", { wait: true });
 if (req.status === "approved") await wk.execute(req.id);
 ```
