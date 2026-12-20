@@ -25,9 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - name: Install the uv pinned in server/Dockerfile
+        run: |
+          scripts/install-uv.sh "$RUNNER_TEMP/uv"
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
       - name: Stamp a dev version
         id: version
         run: |
@@ -37,8 +38,8 @@ jobs:
           grep -m1 '^version' sdk-python/pyproject.toml server/pyproject.toml
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: |
-          uv build --package weirkey --out-dir dist
-          uv build --package weirkey-server --out-dir dist
+          uv build --package weirkey --out-dir dist --build-constraints build-constraints.txt --require-hashes
+          uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist

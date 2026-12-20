@@ -19,7 +19,11 @@ RUN uv sync --frozen --no-dev --package weirkey-server --no-install-workspace
 COPY server/src server/src
 COPY server/migrations server/migrations
 COPY server/alembic.ini server/
-RUN uv sync --frozen --no-dev --package weirkey-server --no-editable
+COPY build-constraints.txt ./
+# Builds the wheel with the hash-pinned build backend, then installs it without its dependencies.
+RUN uv build --package weirkey-server --wheel --out-dir /tmp/dist \
+        --build-constraints build-constraints.txt --require-hashes \
+    && uv pip install --python .venv/bin/python --no-deps /tmp/dist/*.whl
 
 # Runtime image: no uv or pip, OS packages patched at build time.
 FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3

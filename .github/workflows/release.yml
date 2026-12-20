@@ -95,12 +95,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - name: Install the uv pinned in server/Dockerfile
+        run: |
+          scripts/install-uv.sh "$RUNNER_TEMP/uv"
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
+      # The build backend comes only from build-constraints.txt, pinned by hash.
       - run: |
-          uv build --package weirkey --out-dir dist
-          uv build --package weirkey-server --out-dir dist
+          uv build --package weirkey --out-dir dist --build-constraints build-constraints.txt --require-hashes
+          uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist
@@ -216,8 +218,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: QEMU and BuildKit images pinned in .github/build-images/Dockerfile
+        id: build-images
+        run: |
+          for stage in binfmt buildkit; do
+            image=$(awk -v stage="$stage" '$1 == "FROM" && $NF == stage {print $2}' .github/build-images/Dockerfile)
+            [[ $image == *@sha256:* ]] \
+              || { echo "::error::the $stage stage in .github/build-images/Dockerfile needs an @sha256: digest"; exit 1; }
+            echo "$stage=$image" >> "$GITHUB_OUTPUT"
+          done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: ${{ steps.build-images.outputs.binfmt }}
+          cache-image: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.build-images.outputs.buildkit }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
