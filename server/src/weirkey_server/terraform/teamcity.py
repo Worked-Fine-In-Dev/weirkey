@@ -72,7 +72,12 @@ class TeamCity(CiRunner):
             "properties": {
                 "property": [
                     {"name": "env.WEIRKEY_RUN_ID", "value": run_id},
-                    {"name": "env.WEIRKEY_RUN_KEY", "value": run_key},
+                    # A password parameter, which TeamCity hides in the build's UI, API and log.
+                    {
+                        "name": "env.WEIRKEY_RUN_KEY",
+                        "value": run_key,
+                        "type": {"rawValue": "password"},
+                    },
                     {"name": "env.WEIRKEY_WORKSPACE", "value": plan["workspace"]},
                 ]
             },

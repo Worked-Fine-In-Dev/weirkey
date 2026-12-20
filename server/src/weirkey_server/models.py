@@ -214,9 +214,9 @@ class TerraformRun(Base):
     """A run handed to a pipeline (Atlantis, CI) whose Weirkey step reports its plan here.
 
     `lock_key` is held while the run is open, so one pipeline project serves one request at a
-    time; `key_hash` binds it to the one pipeline step that holds its run key, `commit` to the
-    commit its first plan came from, and `apply_token_hash` its outcome to the step that
-    started its apply.
+    time; `key_hash` binds it to the one pipeline step that holds its run key, minted when
+    the step claimed it (`claimed_at`), `commit` to the commit its first plan came from, and
+    `apply_token_hash` its outcome to the step that started its apply.
     """
 
     __tablename__ = "terraform_runs"
@@ -232,6 +232,7 @@ class TerraformRun(Base):
     workspace: Mapped[str | None] = mapped_column(String(200))
     commit: Mapped[str | None] = mapped_column(String(64))
     key_hash: Mapped[str | None] = mapped_column(String(64))
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     apply_token_hash: Mapped[str | None] = mapped_column(String(64))
     changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     detail: Mapped[str | None] = mapped_column(Text)

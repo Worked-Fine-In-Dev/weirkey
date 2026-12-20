@@ -19,6 +19,12 @@ changes, which are listed in an upgrade guide.
   of the request or by anyone who controls an approver's credentials, directly or through an
   admin they set up. `credential.issued`, `action.executed` and cancel revocation events record
   `token_id` and `token_issued_by_id`.
+- **Terraform (breaking):** the key Weirkey starts a CI pipeline with now only claims the run,
+  once. The claim returns the run's own key, and every later call needs it. Upgrade the `weirkey`
+  pinned in your pipelines' `weirkey-requirements.txt` with the server: older steps send the
+  first key with their plan, which is refused. Azure DevOps pipelines need a `weirkey_run_key`
+  pipeline variable that is secret and settable at queue time; see the
+  [Terraform guide](docs/guides/terraform.md).
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See

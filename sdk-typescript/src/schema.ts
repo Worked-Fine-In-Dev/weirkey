@@ -576,8 +576,9 @@ export interface components {
         };
         /**
          * ClaimedRun
-         * @description The run this step serves. `run_key` is set only for the Atlantis step that claimed it
-         *     first: send it with every later call for this run, including the apply phase's claim.
+         * @description The run this step serves. `run_key` is set only for the step that claimed it first: send
+         *     it with every later call for this run, including the apply phase's claim. The key a CI
+         *     pipeline was started with works no more.
          */
         ClaimedRun: {
             /** Action */
@@ -857,7 +858,7 @@ export interface components {
             run_id?: string | null;
             /**
              * Run Key
-             * @description The run key Weirkey started the pipeline with, or an Atlantis plan step got when it claimed the run.
+             * @description The key Weirkey started the pipeline with, which claims the run once, or the run key the claim gave.
              */
             run_key?: string | null;
             /** Runner */
