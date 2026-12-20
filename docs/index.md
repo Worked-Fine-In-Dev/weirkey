@@ -77,8 +77,9 @@ ask and wait for a decision, but it has no way to approve.
 | [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
 | [Pipelines](guides/pipelines.md) · [Agent frameworks](guides/agents.md) | Airflow, Argo, Kubeflow, Dagster, Prefect, Databricks, LangChain, CrewAI and more |
 
-Weirkey is open source under Apache-2.0: `pip install weirkey-server`, the
-`ghcr.io/worked-fine-in-dev/weirkey-server` image, or the Helm chart ([Install](deploy/install.md)).
+Weirkey is open source under Apache-2.0: the `ghcr.io/worked-fine-in-dev/weirkey-server`
+image, the Helm chart, or `weirkey-server` from PyPI with each release's hashed requirements file
+([Install](deploy/install.md)).
 
 ## Get involved
 

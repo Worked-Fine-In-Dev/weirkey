@@ -87,10 +87,20 @@ jobs:
       - run: |
           uv build --package weirkey --out-dir dist --build-constraints build-constraints.txt --require-hashes
           uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
+      # Published with the release, outside dist/ so the PyPI upload doesn't see it:
+      # `pip install --require-hashes -r` installs the server with exactly the uv.lock versions.
+      - name: Hashed requirements file for weirkey-server
+        run: |
+          mkdir -p "$RUNNER_TEMP/requirements"
+          scripts/server-requirements.sh dist "$RUNNER_TEMP/requirements/weirkey-server-requirements.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist
           path: dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-requirements
+          path: ${{ runner.temp }}/requirements/weirkey-server-requirements.txt
 
   # Packs the npm packages here, outside the `release` environment, so their dependencies and
   # build scripts never run next to a token that can publish.
@@ -297,9 +307,15 @@ jobs:
         with:
           name: python-dist
           path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-requirements
+          path: requirements/
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*
+          subject-path: |
+            dist/*
+            requirements/weirkey-server-requirements.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/worked-fine-in-dev/weirkey-server
@@ -353,6 +369,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-requirements
+          path: requirements/
       # Edits the page release-page made; a page anyone recreated since then has another id. The
       # title, notes and prerelease flag are all rewritten, so edits made meanwhile don't survive.
       - env:
@@ -361,6 +381,9 @@ jobs:
         run: |
           [[ $(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id) == "$RELEASE_ID" ]] \
             || { echo "::error::the $GITHUB_REF_NAME release is not the one release-page created"; exit 1; }
+          # Before the page is marked latest, so releases/latest/download/ always has the file.
+          gh release upload "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
           generated=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
           notes="Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \

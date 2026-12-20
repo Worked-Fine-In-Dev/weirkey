@@ -6,13 +6,36 @@ the existing evidence fail verification.
 
 ## From PyPI
 
-Requires Python 3.12 or newer. `weirkey-server` applies migrations, then serves on port 8000,
-with SQLite at `./weirkey.db`:
+Requires Python 3.12 or newer. For production, use the [container image](#docker) or the
+[Helm chart](#helm): both install the exact dependency versions the release was tested with.
+
+To install from PyPI with those same versions, use the hashed requirements file each release
+publishes. It pins `weirkey-server` and every dependency to one version and lists their
+SHA-256 hashes, so pip refuses any file that isn't the one the release was built and tested with:
+
+```bash
+curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/latest/download/weirkey-server-requirements.txt
+python3 -m venv weirkey-server
+weirkey-server/bin/pip install --require-hashes --no-deps -r weirkey-server-requirements.txt
+```
+
+For a fixed version, download `releases/download/vX.Y.Z/weirkey-server-requirements.txt`
+instead (0.4.0 and later). Check that the release workflow made the file:
+
+```bash
+gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
+  --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml
+```
+
+`weirkey-server` applies migrations, then serves on port 8000, with SQLite at `./weirkey.db`:
 
 ```bash
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uvx weirkey-server        # or: pip install weirkey-server && weirkey-server
+weirkey-server/bin/weirkey-server
 ```
+
+A plain `pip install` or `uvx` of `weirkey-server` ignores that file and installs the newest
+release of every dependency on the day you run it, so keep it to throwaway trials.
 
 The CLI, Python SDK and MCP server are a separate, lightweight package: `pip install weirkey`.
 

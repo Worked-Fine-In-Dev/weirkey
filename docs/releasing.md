@@ -7,6 +7,7 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | SDK, CLI and MCP server | PyPI `weirkey` |
 | Control plane | PyPI `weirkey-server` |
 | Container image (amd64, arm64) | `ghcr.io/worked-fine-in-dev/weirkey-server:X.Y.Z` and `:latest` |
+| Hashed requirements file for the PyPI install | `weirkey-server-requirements.txt` on the GitHub release |
 | Container image mirror (optional) | Docker Hub `$DOCKERHUB_IMAGE:X.Y.Z` and `:latest` |
 | Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
 | TypeScript SDK | npm `weirkey` |
@@ -120,12 +121,14 @@ npm can't stage a version twice and can't see staged versions.
 ## Verifying a release
 
 The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. The
-`attest` job also adds GitHub-signed provenance to the wheels and the image.
+`attest` job also adds GitHub-signed provenance to the wheels, the image and
+`weirkey-server-requirements.txt`, the hashed file the PyPI install uses (from 0.4.0).
 Check that it came from `release.yml` on the version's tag: `--repo` alone also accepts an
 attestation from any other workflow or branch in the repository.
 
 ```bash
-for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.3.0 weirkey-0.3.0-py3-none-any.whl; do
+for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.3.0 weirkey-0.3.0-py3-none-any.whl \
+    weirkey-server-requirements.txt; do
   gh attestation verify "$subject" --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
     --source-ref refs/tags/v0.3.0

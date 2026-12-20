@@ -30,6 +30,10 @@ changes, which are listed in an upgrade guide.
   from the one asked for. Before, a gate without `--action` passed on an approval for whatever
   scope Weirkey proposed from the text, which could be a different change than the pipeline
   makes. To upgrade, add the scope to free-text gates, or add `--execute`.
+- Each release publishes `weirkey-server-requirements.txt`, which pins `weirkey-server` and every
+  dependency to the tested version with hashes. The install docs use
+  `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
+  image or Helm chart for production. See [Install](docs/deploy/install.md).
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
