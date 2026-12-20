@@ -174,3 +174,33 @@ def test_ids_cannot_reach_other_endpoints(connect, people, staging) -> None:  # 
         with pytest.raises(WeirkeyError):
             dev.cancel(bad)
     assert dev.get(req["id"])["status"] == "approved"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://weirkey.test",
+        "http://localhost.weirkey.test",
+        "http://localhost@weirkey.test",
+        "ftp://localhost",
+    ],
+)
+def test_the_token_is_never_sent_over_plain_http(url: str) -> None:
+    with pytest.raises(WeirkeyError, match="refusing to send your Weirkey token"):
+        Client(url, "wk_x")
+
+
+def test_an_insecure_url_from_the_environment_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("WEIRKEY_API_URL", "http://weirkey.test")
+    monkeypatch.setenv("WEIRKEY_TOKEN", "wk_x")
+    with pytest.raises(WeirkeyError, match="http://weirkey.test"):
+        Client()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://weirkey.test", "http://127.0.0.1:8000", "http://localhost:8000", "http://[::1]:8000"],
+)
+def test_https_and_loopback_urls_get_the_token(url: str) -> None:
+    with Client(url, "wk_x") as wk:
+        assert wk._http.auth is not None
