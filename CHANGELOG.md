@@ -13,6 +13,11 @@ changes, which are listed in an upgrade guide.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
   [Choose connectors](docs/deploy/connectors.md).
+- **Config Connector** refuses bare project IDs for another project: fields named `projectId`,
+  `project` or `projectNumber` at any depth, and BigQuery table names in `table` fields and in
+  BigQuery kinds' `query` fields. Kinds that run SQL or a job from the spec, such as
+  `bigqueryjobs.bigquery.cnrm.cloud.google.com`, need `config.allow_job_kinds`. See
+  [Cloud resources](docs/guides/cloud-controllers.md).
 - **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
   (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
   any action whose last word is a read word such as `.read` or `.get`. Every action on a system
