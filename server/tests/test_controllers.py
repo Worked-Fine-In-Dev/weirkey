@@ -1384,6 +1384,11 @@ def bq_query(sql: str) -> dict[str, Any]:
             {"view": {"query": "SELECT * FROM `evil.example:p.payments.ledger`"}},
             "can't set view.query:",
         ),
+        (
+            BQ_TABLES,
+            {"view": {"query": "SELECT * FROM `999.payments.ledger`"}},
+            "can't set view.query:",
+        ),
         (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod.ds.t"}}, "bigqueryConfig.table:"),
         (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod:ds.t"}}, "bigqueryConfig.table:"),
     ],
@@ -1433,6 +1438,16 @@ def test_kcc_plan_refuses_job_queries_naming_other_projects(sql: str) -> None:
             {"allow_job_kinds": [BQ_JOBS]},
         ),
         (BQ_TABLES, {"view": {"query": "SELECT * FROM `acme-weirkey`.ds.t"}}, {}),
+        (
+            BQ_TABLES,
+            {
+                "view": {
+                    "query": "SELECT * FROM ds.t WHERE x > -1.5 AND t < TIME '12:30:00' "
+                    "AND ts < TIMESTAMP '2024-01-01 12:30:00.123' AND y = 2.5"
+                }
+            },
+            {},
+        ),
         (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-weirkey:ds.t"}}, {}),
     ],
 )
