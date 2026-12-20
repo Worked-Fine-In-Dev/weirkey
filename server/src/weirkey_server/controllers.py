@@ -690,6 +690,28 @@ KCC_IMAGE = re.compile(r"(?:^|/)projects/([^/\s]+)/global/images/(?:family/)?[^/
 KCC_ACCOUNT = re.compile(r"([a-z0-9][a-z0-9._-]*)@([a-z0-9.-]*)\.gserviceaccount\.com", re.I)
 KCC_ACCOUNT_NUMBER = re.compile(r"(?:service-|bq-|p)?(\d+)(?:-|$)")
 KCC_WORKLOAD_POOL = re.compile(r"([a-z0-9.-]+)\.svc\.id\.goog", re.I)
+# Fields that hold a bare project ID or number, such as BigQuery access entries' `projectId`.
+# Compared with `_` removed and in lower case, so `project_id` counts too.
+KCC_PROJECT_KEYS = frozenset({"project", "projectid", "projectnumber"})
+# Fields that hold BigQuery table names, `<project>.<dataset>.<table>` or `<project>:<dataset>...`:
+# a Pub/Sub subscription's `bigqueryConfig.table`, or SQL in a BigQuery kind's `query`.
+KCC_TABLE_KEYS = frozenset({"table"})
+KCC_SQL_KEYS = frozenset({"query"})
+# A table name with backticks removed: three or more parts, or two whose first holds `-` or `:`,
+# which only a project can (datasets can't). `example.com:proj` is a domain-scoped project.
+KCC_TABLE_NAME = re.compile(
+    r"(?<![\w.$:-])((?:[\w-]+(?:\.[\w-]+)+:)?[\w-]+)([.:])([\w$-]+)(\.[\w$*-]+)?"
+)
+# Kinds that run SQL or a job from the spec as Config Connector's identity (or a chosen one), so
+# they reach whatever that identity can; queries can build table names no check can see.
+KCC_JOB_KINDS = frozenset(
+    {
+        "bigqueryjobs.bigquery.cnrm.cloud.google.com",
+        "bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com",
+        "dataflowjobs.dataflow.cnrm.cloud.google.com",
+        "dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com",
+    }
+)
 # Google-owned service agent domains that name the project only by number.
 KCC_AGENT_DOMAINS = frozenset(
     {
@@ -782,8 +804,28 @@ class KccExecutor(ControllerExecutor):
                 "config.allow_bare_refs must list reference fields other than resourceRef, "
                 'e.g. ["networkRef"]'
             )
+        jobs = grant.system_config.get("allow_job_kinds") or []
+        if not isinstance(jobs, list) or not all(isinstance(k, str) for k in jobs):
+            raise InvalidInputError(
+                "config.allow_job_kinds must list resource types, "
+                'e.g. ["bigqueryjobs.bigquery.cnrm.cloud.google.com"]'
+            )
+        kinds = set()
+        for ref in plan["resources"]:
+            plural, group, _ = parse_resource(ref, self.group_suffix, self.example)
+            kinds.add((plural, group))
+        if "spec" in plan:
+            for plural, group in sorted(kinds):
+                kind = f"{plural}.{group}"
+                if kind in KCC_JOB_KINDS and kind not in jobs:
+                    raise InvalidInputError(
+                        f"{kind} runs the SQL or job in its spec as Config Connector's identity, "
+                        "which may reach other projects; list it in config.allow_job_kinds only "
+                        f"if that identity reaches nothing outside {project}"
+                    )
+        sql = any(group.startswith("bigquery") for _, group in kinds)
         spec = plan.get("spec") or {}
-        scope = _KccScope(projects, images, plan["namespace"], frozenset(bare))
+        scope = _KccScope(projects, images, plan["namespace"], frozenset(bare), sql)
         named = _kcc_escapes(spec, "", scope, ref=None)
         if named:
             raise InvalidInputError(
@@ -814,6 +856,7 @@ class _KccScope(NamedTuple):
     images: frozenset[str]
     ns: str
     bare_refs: frozenset[str]
+    sql: bool = False  # whether `query` fields hold BigQuery SQL
 
 
 def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> list[str]:
@@ -824,7 +867,9 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
     labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
     `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say), or a service account
     or workload identity pool, must name this project, by ID or by `config.project_number`, unless
-    it is an image from a project in `images`.
+    it is an image from a project in `images`. A field named for a project (`projectId`,
+    `project`, `projectNumber`) at any depth must hold this project, and BigQuery table names in
+    `table` fields, or in `query` fields of BigQuery kinds, must be in it.
     """
     found: list[str] = []
     if isinstance(node, str):
@@ -841,9 +886,19 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
             return [path if escape is True else f"{path} ({escape})"]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
-        if k.lower() in FREE_FORM:
+        low = k.lower()
+        if low in FREE_FORM:
             continue
         if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
+            found.append(here)
+        elif low.replace("_", "") in KCC_PROJECT_KEYS:
+            if not _kcc_is_own_project(v, scope.projects):
+                found.append(here)
+        elif (
+            isinstance(v, str)
+            and (low in KCC_TABLE_KEYS or (scope.sql and low in KCC_SQL_KEYS))
+            and _kcc_names_other_table(v, scope.projects)
+        ):
             found.append(here)
         else:
             field = k if k.endswith(("Ref", "Refs")) else None
@@ -877,6 +932,23 @@ def _kcc_names_other_scope(value: str, projects: tuple[str, ...], images: frozen
     # Emails and pool domains write `example.com:proj` as `proj.example.com`.
     own = set(projects) | {".".join(reversed(p.split(":", 1))) for p in projects if ":" in p}
     return any(p not in own for p in _kcc_named_projects(value))
+
+
+def _kcc_is_own_project(value: Any, projects: tuple[str, ...]) -> bool:
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        return False
+    return any(str(value) in (p, f"projects/{p}") for p in projects)
+
+
+def _kcc_names_other_table(value: str, projects: tuple[str, ...]) -> bool:
+    """Whether `value` (a table name or SQL) names a BigQuery table or dataset in another
+    project. Anything that reads as `<a>.<b>.<c>` counts, so a struct field reached through a
+    table alias (`t.a.b`) is refused too; write `(t.a).b`."""
+    for m in KCC_TABLE_NAME.finditer(value.replace("`", "")):
+        first, sep, _, third = m.groups()
+        if (third or sep == ":" or "-" in first or ":" in first) and first not in projects:
+            return True
+    return False
 
 
 def _kcc_ref_escapes(ref: dict[str, Any], field: str, scope: _KccScope) -> bool | str:

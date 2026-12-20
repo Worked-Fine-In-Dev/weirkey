@@ -1321,6 +1321,143 @@ def test_kcc_plan_refuses_bad_allow_bare_refs(fields: Any) -> None:
         kcc_plan({"resourceRef": {"name": "logs"}}, allow_bare_refs=fields)
 
 
+BQ_DATASETS = "bigquerydatasets.bigquery.cnrm.cloud.google.com"
+BQ_JOBS = "bigqueryjobs.bigquery.cnrm.cloud.google.com"
+BQ_TABLES = "bigquerytables.bigquery.cnrm.cloud.google.com"
+PUBSUB_SUBS = "pubsubsubscriptions.pubsub.cnrm.cloud.google.com"
+
+
+def kcc_plan_kind(kind: str, spec: dict[str, Any], **config: Any) -> dict[str, Any]:
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{kind}/x"],
+        params={"spec": spec},
+        system_config={**KCC_CONFIG, "kinds": [kind], **config},
+    )
+    return KccExecutor(api_client=no_cluster).plan(g)
+
+
+def bq_query(sql: str) -> dict[str, Any]:
+    return {"query": {"query": sql, "useLegacySql": False}}
+
+
+@pytest.mark.parametrize(
+    ("kind", "spec", "match"),
+    [
+        (
+            BQ_DATASETS,
+            {"access": [{"view": {"projectId": "other", "datasetId": "d", "tableId": "t"}}]},
+            r"can't set access\[0\].view.projectId:",
+        ),
+        (
+            BQ_DATASETS,
+            {"access": [{"dataset": {"dataset": {"projectId": "acme-prod", "datasetId": "d"}}}]},
+            r"can't set access\[0\].dataset.dataset.projectId:",
+        ),
+        (BQ_DATASETS, {"access": [{"routine": {"projectId": 7}}]}, "projectId:"),
+        (BQ_DATASETS, {"x": {"project": "acme-prod"}}, "can't set x.project:"),
+        (BQ_DATASETS, {"x": {"project_id": "acme-prod"}}, "can't set x.project_id:"),
+        (BQ_DATASETS, {"x": {"projectNumber": "999"}}, "can't set x.projectNumber:"),
+        (BQ_DATASETS, {"x": {"projectId": {"external": "acme-weirkey"}}}, "x.projectId:"),
+        (
+            BQ_JOBS,
+            bq_query("DELETE FROM `acme-prod.payments.ledger` WHERE true"),
+            "allow_job_kinds",
+        ),
+        (
+            BQ_TABLES,
+            {"view": {"query": "SELECT * FROM `acme-prod.payments.ledger`"}},
+            "can't set view.query:",
+        ),
+        (
+            BQ_TABLES,
+            {"materializedView": {"query": "SELECT * FROM `acme-prod`.payments.ledger"}},
+            "can't set materializedView.query:",
+        ),
+        (
+            BQ_TABLES,
+            {"view": {"query": "SELECT * FROM [acme-prod:payments.ledger]"}},
+            "can't set view.query:",
+        ),
+        (
+            BQ_TABLES,
+            {"view": {"query": "SELECT * FROM `evil.example:p.payments.ledger`"}},
+            "can't set view.query:",
+        ),
+        (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod.ds.t"}}, "bigqueryConfig.table:"),
+        (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-prod:ds.t"}}, "bigqueryConfig.table:"),
+    ],
+)
+def test_kcc_plan_refuses_bare_project_ids(kind: str, spec: dict[str, Any], match: str) -> None:
+    with pytest.raises(InvalidInputError, match=match):
+        kcc_plan_kind(kind, spec)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM `other.ds.t` WHERE true",
+        "DELETE FROM other.ds.t WHERE true",
+        "DROP SCHEMA `acme-prod`.payments CASCADE",
+        "INSERT INTO ds.copy SELECT * FROM `acme-weirkey.ds.t` JOIN acme-prod.payments.ledger",
+    ],
+)
+def test_kcc_plan_refuses_job_queries_naming_other_projects(sql: str) -> None:
+    with pytest.raises(InvalidInputError, match="can't set query.query:"):
+        kcc_plan_kind(BQ_JOBS, bq_query(sql), allow_job_kinds=[BQ_JOBS])
+
+
+@pytest.mark.parametrize(
+    ("kind", "spec", "config"),
+    [
+        (
+            BQ_DATASETS,
+            {
+                "access": [
+                    {"view": {"projectId": "acme-weirkey", "datasetId": "d", "tableId": "t"}},
+                    {"routine": {"projectId": "999", "datasetId": "d", "routineId": "r"}},
+                    {"dataset": {"dataset": {"projectId": "projects/acme-weirkey"}}},
+                ],
+                "labels": {"project": "payments"},
+            },
+            {"project_number": "999"},
+        ),
+        (
+            BQ_JOBS,
+            bq_query("DELETE FROM `acme-weirkey.ds.t` WHERE true"),
+            {"allow_job_kinds": [BQ_JOBS]},
+        ),
+        (
+            BQ_JOBS,
+            bq_query("INSERT INTO ds.copy SELECT t.a, 1.5 FROM ds.t AS t JOIN acme-weirkey.d.u"),
+            {"allow_job_kinds": [BQ_JOBS]},
+        ),
+        (BQ_TABLES, {"view": {"query": "SELECT * FROM `acme-weirkey`.ds.t"}}, {}),
+        (PUBSUB_SUBS, {"bigqueryConfig": {"table": "acme-weirkey:ds.t"}}, {}),
+    ],
+)
+def test_kcc_plan_allows_the_systems_own_bare_project(
+    kind: str, spec: dict[str, Any], config: dict[str, Any]
+) -> None:
+    assert kcc_plan_kind(kind, spec, **config)["spec"] == spec
+
+
+@pytest.mark.parametrize("kinds", [BQ_JOBS, [1]])
+def test_kcc_plan_refuses_bad_allow_job_kinds(kinds: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.allow_job_kinds"):
+        kcc_plan_kind(BQ_JOBS, bq_query("SELECT 1"), allow_job_kinds=kinds)
+
+
+def test_kcc_delete_of_a_job_kind_needs_no_opt_in() -> None:
+    g = grant(
+        action="gcp.delete",
+        resources=[f"{BQ_JOBS}/x"],
+        params={},
+        system_config={**KCC_CONFIG, "kinds": [BQ_JOBS]},
+    )
+    assert KccExecutor(api_client=no_cluster).plan(g)["resources"] == [f"{BQ_JOBS}/x"]
+
+
 PG = "postgresinstances.platform.example.org"
 XP_CONFIG = {"namespace": "cloud", "kinds": [PG], "compositions": {PG: "postgres-aws"}}
 
