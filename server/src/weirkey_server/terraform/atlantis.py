@@ -91,6 +91,12 @@ class Atlantis:
         finally:
             final = runs.close(rid)
         state = final["state"]
+        if state == "applied" and said:
+            # The run says applied, but the workflow running Weirkey's step failed.
+            raise ExecutorError(
+                "a Weirkey step reported the apply as done, but Atlantis's apply failed, so "
+                f"Weirkey can't confirm the change: {said}"
+            )
         if state == "applied":
             return {**result, "changes": final["changes"], "applied": True}
         if state == "applying":

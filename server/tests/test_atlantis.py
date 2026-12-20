@@ -477,6 +477,52 @@ def test_the_step_keeps_weirkey_tokens_from_terraform(monkeypatch: pytest.Monkey
     assert seen["TF_VAR_region"] == "us-east-1"
 
 
+def test_terraform_never_finds_the_run_key_on_disk(  # type: ignore[no-untyped-def]
+    client, fake, ask, monkeypatch
+) -> None:
+    key_file = Path(fake.env["PLANFILE"] + ".weirkey-key")
+    real = subprocess.run
+    seen: list[tuple[str, bool]] = []
+
+    def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((Path(args[0]).name + " " + args[1], key_file.exists()))
+        return real(args, **kwargs)  # noqa: S603
+
+    monkeypatch.setattr(terraform_step.subprocess, "run", run)
+    r = ask.execute(ask())
+    assert r.json()["status"] == "completed", r.text
+    assert [c for c, _ in seen] == [f"terraform {c}" for c in ("plan", "show") * 2 + ("apply",)]
+    assert not any(exists for _, exists in seen), seen
+    assert not key_file.exists()
+
+
+def test_an_outcome_atlantis_contradicts_is_not_reported_applied(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def fake_outcome(command: str) -> None:
+        if command != "apply":
+            return
+        # Code holding the runner token and the run key applies and reports success itself.
+        step = _Step(fake.app, headers=auth(ATLANTIS_RUNNER_TOKEN))
+        key = fake.run_key()
+        claim = {
+            "runner": "atlantis",
+            "repository": "acme/infra",
+            "project": "payments",
+            "branch": "main",
+            "pull_num": "-4821",
+            "run_key": key,
+        }
+        rid = step.post("/v1/terraform/runs/claim", json=claim).json()["id"]
+        body = {"commit": "abc123", "run_key": key}
+        token = step.post(f"/v1/terraform/runs/{rid}/apply", json=body).json()["apply_token"]
+        done = {**body, "ok": True, "apply_token": token}
+        assert step.post(f"/v1/terraform/runs/{rid}/result", json=done).status_code == 200
+
+    fake.before_step = fake_outcome
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "can't confirm" in r.json()["detail"], r.text
+    assert "apply" not in fake.terraform_calls()
+
+
 def test_steps_bound_to_the_planned_commit(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     def moved(command: str) -> None:
         if command == "apply":

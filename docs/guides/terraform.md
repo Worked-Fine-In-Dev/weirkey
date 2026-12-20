@@ -114,8 +114,11 @@ own key, and Weirkey stores only its hash: claiming the run, reporting its plan,
 apply and reporting its outcome all need it. Weirkey makes a pipeline's key when it opens the
 run and sends it with the dispatch (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each
 runner below). Atlantis's API can't carry it, so the first Weirkey step to claim an Atlantis run
-gets its key, and the step keeps it beside the saved plan for the apply. If another claim of the
-run comes without it, the run fails. A step that holds the runner token therefore can't touch
+gets its key, and the step keeps it beside the saved plan for the apply. Terraform runs as the
+step's user, so the step removes that file before it starts Terraform and writes it only after
+Terraform exits, once Weirkey has accepted a plan it may apply; the apply step removes it for
+good. If another claim of the run comes without it, the run fails. If Atlantis reports that the
+apply failed while the run says applied, Weirkey reports the request failed instead of applied. A step that holds the runner token therefore can't touch
 another pipeline's run, even knowing its ID or project.
 
 **Keeping the runner token from Terraform.** Terraform's providers, modules and `external`

@@ -8,7 +8,8 @@ runs `plan` and `apply` in its two phases; a CI job runs both at once with `run`
 The runner token comes from file descriptor WEIRKEY_RUNNER_TOKEN_FD, the file
 WEIRKEY_RUNNER_TOKEN_FILE (removed once read) or WEIRKEY_RUNNER_TOKEN. A CI job also gets the
 run's key, WEIRKEY_RUN_KEY, from Weirkey; an Atlantis plan step gets it when it claims the run and
-leaves it beside the planfile for the apply phase. Terraform never gets either.
+leaves it beside the planfile for the apply phase. Terraform never gets either: each step removes
+the key file before it starts Terraform, and the plan step writes it only after Terraform exits.
 """
 
 import contextlib
@@ -220,16 +221,20 @@ def _claim(
     if head_owner and head_name:
         body["head_repository"] = f"{head_owner}/{head_name}"
     claimed = _call(http, "/v1/terraform/runs/claim", body)
-    if claimed.get("run_key"):
-        # A new file, never one the checkout put there (a symlink would send the key elsewhere).
-        _forget_key(planfile)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(_key_file(planfile), flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(claimed["run_key"])
-    else:
-        claimed["run_key"] = saved
+    # Terraform runs as this user, so the key leaves the disk before Terraform starts.
+    _forget_key(planfile)
+    claimed["run_key"] = claimed.get("run_key") or saved
     return claimed
+
+
+def _keep_key(planfile: str, key: str) -> None:
+    """Leave the run key for the apply phase; call it only once Terraform has exited."""
+    # A new file, never one the checkout put there (a symlink would send the key elsewhere).
+    _forget_key(planfile)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(_key_file(planfile), flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key)
 
 
 def _forget_key(planfile: str) -> None:
@@ -342,7 +347,6 @@ def _apply(
 ) -> None:
     rid, key = claimed["id"], claimed["run_key"]
     started = _call(http, f"/v1/terraform/runs/{rid}/apply", {"run_key": key, "commit": commit})
-    _forget_key(planfile)
     code = _terraform(terraform, "apply", "-input=false", planfile).returncode
     result = {
         "run_key": key,
@@ -373,7 +377,9 @@ def plan(
     terraform = _binary(terraform)
     with make_http() as http:
         claimed = _claim(http, run, run_key, project, branch, directory, commit, planfile)
-        _plan(http, claimed, planfile, commit, terraform, url)
+        verdict = _plan(http, claimed, planfile, commit, terraform, url)
+        if not run and verdict["apply"]:
+            _keep_key(planfile, claimed["run_key"])
 
 
 @app.command()
