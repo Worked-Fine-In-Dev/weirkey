@@ -10,6 +10,11 @@ changes, which are listed in an upgrade guide.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
   [Choose connectors](docs/deploy/connectors.md).
+- **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
+  (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
+  any action whose last word is a read word such as `.read` or `.get`. Every action on a system
+  of a kind no built-in connector serves now needs approval unless the policy lists it. See
+  [Policy](docs/guides/policy.md).
 - Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15

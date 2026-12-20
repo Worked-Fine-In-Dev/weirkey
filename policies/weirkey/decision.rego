@@ -2,7 +2,7 @@
 # {"outcome": "allow" | "require_approval" | "deny", "reasons": [...], "version": "..."}.
 package weirkey
 
-version := "starter-1"
+version := "starter-2"
 
 scope := input.request.scope
 
@@ -17,12 +17,23 @@ non_production_envs := {"dev", "development", "test", "testing", "qa", "sandbox"
 
 prod if not lower(trim_space(input.system.env)) in non_production_envs
 
-read_only_verbs := {"get", "list", "describe", "logs", "read", "plan"}
+# The requester names the action, so its words prove nothing: only these exact actions, on a
+# system of the kind whose connector defines them, count as reads. Everything else is a change.
+# List any read action of your own connectors or connectorless system kinds here.
+read_only_actions := {
+	"kubernetes": {"kubernetes.pods.logs"},
+	"terraform": {"terraform.plan"},
+}
 
-read_only if verb in read_only_verbs
+read_only if action in read_only_actions[input.system.kind]
 
-# Non-read actions that may run without approval outside production.
-low_risk_actions := {"kubernetes.rollout_restart", "kubernetes.scale"}
+# Non-read actions that may run without approval outside production, by system kind.
+low_risk_actions := {"kubernetes": {"kubernetes.rollout_restart", "kubernetes.scale"}}
+
+low_risk if action in low_risk_actions[input.system.kind]
+
+# System kinds a built-in connector serves.
+connector_kinds := {"kubernetes", "terraform", "ack", "aso", "kcc", "crossplane"}
 
 default max_duration_seconds := 28800
 
@@ -77,7 +88,13 @@ approval_reasons contains msg if {
 
 approval_reasons contains "unlisted write actions need human approval" if {
 	not read_only
-	not action in low_risk_actions
+	not low_risk
+}
+
+approval_reasons contains "actions on systems no built-in connector serves need human approval" if {
+	input.system
+	not input.system.kind in connector_kinds
+	not read_only
 }
 
 decision := {"outcome": "deny", "reasons": sort(deny_reasons), "version": version} if {
