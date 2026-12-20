@@ -154,4 +154,4 @@ def test_starter_pack_end_to_end(
         assert req["status"] == status
         decision = req["decisions"][-1]
         assert decision["engine"] == "opa"
-        assert decision["policy_version"] == "starter-1"
+        assert decision["policy_version"] == "starter-2"
