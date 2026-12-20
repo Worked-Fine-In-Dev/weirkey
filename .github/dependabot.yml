@@ -3,7 +3,8 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The composite actions pin setup-uv too, so their bumps arrive with the workflows'.
+    directories: [/, /actions/gate, /actions/terraform]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups:

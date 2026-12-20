@@ -55,8 +55,13 @@ outputs:
 runs:
   using: composite
   steps:
+    # The next step holds a Weirkey token, so run only a fixed uv whose checksum ships with
+    # this setup-uv commit. Keep it at server/Dockerfile's uv tag, or the newest uv this
+    # setup-uv bundles if that is older; test_actions_pin_a_checksummed_uv checks both.
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
+        version: "0.13.12"
+        require-checksums: "true"
         enable-cache: false
     - id: gate
       shell: bash
