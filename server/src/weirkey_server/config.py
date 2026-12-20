@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     bootstrap_admin_name: str = "admin"
     bootstrap_admin_token: SecretStr | None = None
     evidence_key: SecretStr | None = None
+    allow_unkeyed_evidence: bool = False
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
     default_token_ttl_days: int = Field(default=90, ge=1)
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
     backstage_auth_url: str | None = None
+    backstage_proxy_secret: SecretStr | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
@@ -77,7 +79,11 @@ class Settings(BaseSettings):
     sweep_interval_seconds: float = 30.0
 
     @field_validator(
-        "bootstrap_admin_token", "evidence_key", "runner_token", "atlantis_runner_token"
+        "bootstrap_admin_token",
+        "evidence_key",
+        "runner_token",
+        "atlantis_runner_token",
+        "backstage_proxy_secret",
     )
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:

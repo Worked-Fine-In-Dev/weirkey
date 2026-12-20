@@ -21,6 +21,9 @@ secrets:
   WEIRKEY_LLM_API_KEY: ""
   WEIRKEY_SLACK_SIGNING_SECRET: ""
   WEIRKEY_SLACK_BOT_TOKEN: ""
+  # Backstage sign-in (with WEIRKEY_BACKSTAGE_AUTH_URL in config): the secret Backstage's /weirkey
+  # proxy endpoint sends in the X-Weirkey-Proxy header; 32+ characters (openssl rand -hex 32).
+  WEIRKEY_BACKSTAGE_PROXY_SECRET: ""
   # Lets Weirkey start and apply runs in HCP Terraform or Terraform Enterprise workspaces.
   WEIRKEY_HCP_TERRAFORM_TOKEN: ""
   # A Spacelift API key that can trigger, replan, confirm and discard runs on the configured stacks.

@@ -4,7 +4,8 @@
 |-----------------------------------|--------------------------|
 | `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
 | `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later revokes it) |
-| `WEIRKEY_EVIDENCE_KEY`            | unset (unkeyed SHA-256; set it in production) |
+| `WEIRKEY_EVIDENCE_KEY`            | required (the server won't start without it) |
+| `WEIRKEY_ALLOW_UNKEYED_EVIDENCE`  | `false` (`true` starts without the key, using unkeyed SHA-256; local trials only) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
 | `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
 | `WEIRKEY_DEFAULT_TOKEN_TTL_DAYS`  | `90`                     |
@@ -21,6 +22,7 @@
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
 | `WEIRKEY_BACKSTAGE_AUTH_URL`      | unset (Backstage sign-in off) |
+| `WEIRKEY_BACKSTAGE_PROXY_SECRET`  | unset (Backstage sign-in off; required with the URL, 32+ chars) |
 | `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
@@ -69,7 +71,10 @@
 
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY`, `WEIRKEY_RUNNER_TOKEN` and
 `WEIRKEY_ATLANTIS_RUNNER_TOKEN` must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
-makes existing events fail verification.
+makes existing events fail verification. The server also refuses to start without the key once
+the evidence log has been signed with one, even with `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true`, and
+refuses a key when the existing log was written without one: keep such a log with the opt-out,
+or start keyed evidence on a new database.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
 `external_id` on that actor instead of creating another. Whoever created an actor, minted

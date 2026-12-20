@@ -501,9 +501,11 @@ be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approveP
    the apply ends, so no later plan at the same revision can reuse the approval. It also clears
    it when it stops watching first or a request fails, but an apply the controller already
    started goes on, so the request then fails with "outcome unknown" and says to check the
-   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand. If
-   the Weirkey server stops while watching, the approval stays until the next request for that
-   system clears it.
+   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand, and
+   the sweeper keeps trying. Weirkey records each approval in its database before making it, so
+   if the server stops while watching (a pod restart), the sweeper or the next server start
+   clears an approval no run has watched for 90 seconds, unless the object holds another plan
+   by then, and logs `terraform.approval_withdrawn` in the evidence log.
 
 The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
 and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).

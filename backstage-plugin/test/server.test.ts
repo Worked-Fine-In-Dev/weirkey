@@ -1,5 +1,6 @@
 // Signs in to a real Weirkey with Backstage user tokens. Needs a server started with
-// WEIRKEY_BACKSTAGE_AUTH_URL=http://127.0.0.1:7007/api/auth; skipped without WEIRKEY_TEST_URL.
+// WEIRKEY_BACKSTAGE_AUTH_URL=http://127.0.0.1:7007/api/auth and WEIRKEY_BACKSTAGE_PROXY_SECRET set to
+// WEIRKEY_TEST_PROXY_SECRET; skipped without WEIRKEY_TEST_URL.
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { createServer } from "node:http";
@@ -8,6 +9,7 @@ import { WeirkeyClient, type WeirkeyError } from "../src/api.ts";
 
 const url = process.env.WEIRKEY_TEST_URL;
 const adminToken = process.env.WEIRKEY_TEST_TOKEN ?? "";
+const proxySecret = process.env.WEIRKEY_TEST_PROXY_SECRET ?? "";
 const issuer = "http://127.0.0.1:7007/api/auth";
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const kid = randomUUID();
@@ -27,8 +29,8 @@ function backstageToken(sub: string): string {
   return `${head}.${body}.${sig.toString("base64url")}`;
 }
 
-/** The plugin's client with the user's token added, as Backstage's proxy forwards it. */
-function signedInAs(sub: string): WeirkeyClient {
+/** The plugin's client with the user's token and proxy secret added, as Backstage's proxy does. */
+function signedInAs(sub: string, secret = proxySecret): WeirkeyClient {
   const token = backstageToken(sub);
   return new WeirkeyClient({
     discoveryApi: { getBaseUrl: async () => url ?? "" },
@@ -37,7 +39,11 @@ function signedInAs(sub: string): WeirkeyClient {
       fetch: (input, init) =>
         fetch(input, {
           ...init,
-          headers: { ...(init?.headers as Record<string, string>), Authorization: `Bearer ${token}` },
+          headers: {
+            ...(init?.headers as Record<string, string>),
+            Authorization: `Bearer ${token}`,
+            "X-Weirkey-Proxy": secret,
+          },
         }),
     },
   });
@@ -89,6 +95,8 @@ test("Backstage users ask and approve as themselves", { skip: !url }, async () =
   assert.equal(req.status, "pending_approval");
 
   await assert.rejects(dev.decide(req.id, "approve"), (err: WeirkeyError) => err.status === 403);
+  // A token replayed without the proxy secret, as another proxy target could, is refused.
+  await assert.rejects(signedInAs(leeRef, "").decide(req.id, "approve"), (err: WeirkeyError) => err.status === 401);
   const approved = await signedInAs(leeRef).decide(req.id, "approve");
   assert.equal(approved.status, "approved");
 

@@ -109,6 +109,19 @@ interface CallOptions {
   signal?: AbortSignal | undefined;
 }
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** True for https://, or http:// to this machine: the only URLs a token may be sent to. */
+export function isSafeUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" || (parsed.protocol === "http:" && LOOPBACK.has(parsed.hostname));
+}
+
 function env(name: string): string | undefined {
   const g = globalThis as { process?: { env?: Record<string, string | undefined> } };
   return g.process?.env?.[name] || undefined;
@@ -144,6 +157,12 @@ export class Client {
 
   constructor(options: ClientOptions = {}) {
     const url = options.url ?? env("WEIRKEY_API_URL") ?? "http://localhost:8000";
+    if (!isSafeUrl(url)) {
+      throw new WeirkeyError(
+        `refusing to send your Weirkey token to ${url}: ` +
+          "WEIRKEY_API_URL must be https://, or http:// to localhost",
+      );
+    }
     this.url = url.replace(/\/+$/, "");
     const token = options.token ?? env("WEIRKEY_TOKEN");
     if (!token) throw new WeirkeyError("set WEIRKEY_TOKEN to your Weirkey API token");

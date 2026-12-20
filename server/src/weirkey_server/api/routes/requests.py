@@ -119,19 +119,19 @@ def approve(
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
 def cancel(
-    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> AccessRequest:
-    req = execution.cancel(session, actor, request_id, executors)
+    req = execution.cancel(session, caller.actor, request_id, executors, caller.token)
     session.refresh(req)
     return req
 
 
 @router.post("/{request_id}/execute", response_model=RequestOut)
 def execute(
-    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> AccessRequest:
     """Have Weirkey make the approved change itself (restart, scale). No credentials are issued."""
-    req = execution.run(session, actor, request_id, executors)
+    req = execution.run(session, caller.actor, request_id, executors, caller.token)
     session.refresh(req)
     return req
 
@@ -140,9 +140,9 @@ def execute(
     "/{request_id}/credentials", status_code=status.HTTP_201_CREATED, response_model=CredentialOut
 )
 def issue_credentials(
-    request_id: str, actor: ActorDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> CredentialOut:
-    req, credential = execution.issue(session, actor, request_id, executors)
+    req, credential = execution.issue(session, caller.actor, request_id, executors, caller.token)
     session.refresh(req)
     return CredentialOut(
         request=RequestOut.model_validate(req),

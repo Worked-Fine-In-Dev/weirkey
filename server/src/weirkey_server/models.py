@@ -238,3 +238,24 @@ class TerraformRun(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class FluxApproval(Base):
+    """A plan Weirkey approved on a Tofu Controller `Terraform` object, until it withdraws it.
+
+    Written before the approval and deleted once it's withdrawn, so an approval a stopped pod
+    left on the object is found and withdrawn after a restart. `seen_at` is moved on while a
+    run watches the apply; a row it stopped moving is left over.
+    """
+
+    __tablename__ = "flux_approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    request_id: Mapped[str] = mapped_column(ForeignKey("requests.id"), index=True)
+    namespace: Mapped[str] = mapped_column(String(63))
+    terraform: Mapped[str] = mapped_column(String(253))
+    in_cluster: Mapped[bool] = mapped_column(Boolean, default=False)
+    context: Mapped[str | None] = mapped_column(String(253))
+    plan: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)

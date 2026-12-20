@@ -58,6 +58,7 @@ def settings(tmp_path: Path) -> Settings:
         sweep_interval_seconds=0,
         runner_token=RUNNER_TOKEN,
         atlantis_runner_token=ATLANTIS_RUNNER_TOKEN,
+        allow_unkeyed_evidence=True,
     )
 
 

@@ -171,6 +171,9 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform destroy aws_instance.* in staging",
         "terraform destroy aws_instance.web[team/aws_instance.db] in staging",
         "terraform destroy aws_instance.web[x aws_instance.db] in staging",
+        # A key with a line break or other hidden character is not a valid scope resource.
+        'terraform destroy aws_instance.web["a\nb"] in staging',
+        'terraform destroy aws_instance.web["a\u200bb"] in staging',
         # A mistyped project name must not be read as a shorter, other project.
         "terraform apply aws_instance.web in staging workspace teams/payments..v2",
         "terraform apply aws_instance.web in staging workspace /teams",

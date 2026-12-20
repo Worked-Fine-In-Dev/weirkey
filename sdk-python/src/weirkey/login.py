@@ -14,16 +14,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
-from weirkey.client import WeirkeyError
+from weirkey.client import WeirkeyError, is_safe_url
 
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 EXPIRY_MARGIN = 60  # refresh a token this many seconds before it expires
 OPTIONAL_SCOPES = ("email", "profile", "offline_access")
-LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 def login_file() -> Path:
@@ -59,8 +57,7 @@ def _ok(resp: httpx.Response) -> dict[str, Any]:
 
 
 def _check_url(api_url: str) -> None:
-    parts = urlsplit(api_url)
-    if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in LOOPBACK):
+    if not is_safe_url(api_url):
         raise WeirkeyError(f"sign-in needs an https:// WEIRKEY_API_URL, not {api_url}")
 
 

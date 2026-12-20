@@ -16,15 +16,18 @@ import logging
 import time
 import zlib
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session, sessionmaker
 
+from weirkey_server import evidence
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import RUN_GRACE, Grant
-from weirkey_server.models import utcnow
+from weirkey_server.models import FluxApproval, utcnow
 from weirkey_server.terraform import changes, check
 from weirkey_server.terraform.hcp import MARGIN, POLL_SECONDS
 from weirkey_server.terraform.tekton import LABEL, NAME
@@ -39,6 +42,9 @@ APPLIED = "TerraformAppliedSucceed"
 # gunzipped JSON keeps a gzip bomb from exhausting Weirkey's memory.
 MAX_SECRET = 3 << 19
 MAX_PLAN = 16 << 20
+# A run watching an apply records it's alive every poll; one silent this long has stopped (its
+# pod died), so its approval is withdrawn. Longer than a poll plus a stalled request.
+LEFT_OVER = timedelta(seconds=3 * TIMEOUT)
 
 
 def plan_id(revision: str) -> str:
@@ -86,10 +92,12 @@ class Flux:
         kubeconfig: str | None,
         api: Callable[[dict[str, Any]], Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        approvals: sessionmaker[Session] | None = None,
     ) -> None:
         self._kubeconfig = kubeconfig
         self._api = api or self._default_api
         self._sleep = sleep
+        self._approvals = approvals
 
     def describe(self, grant: Grant) -> dict[str, Any]:
         cfg = grant.system_config
@@ -122,7 +130,105 @@ class Flux:
             api = self._api(plan)
         except Exception as exc:  # config errors
             raise ExecutorError(f"Kubernetes request failed: {type(exc).__name__}") from None
-        return _Run(api, grant, plan, self._sleep).carry_out()
+        return _Run(api, grant, plan, self._sleep, self._approvals).carry_out()
+
+    def recover(self) -> None:
+        """Withdraw approvals that runs which stopped (a pod restart) left on Terraform objects.
+
+        Runs at startup and on every sweep; a run still watching its apply keeps its approval.
+        """
+        if self._approvals is None:
+            return
+        with self._approvals() as s:
+            rows = list(s.scalars(select(FluxApproval)))
+            s.expunge_all()
+            s.rollback()
+        cutoff = utcnow() - LEFT_OVER
+        for row in rows:
+            if row.seen_at > cutoff:
+                continue
+            try:
+                withdrawn = self._withdraw_left_over(row, cutoff)
+            except Exception as exc:
+                log.warning(
+                    "couldn't withdraw the approval left on Terraform %s/%s (%s); will retry",
+                    row.namespace,
+                    row.terraform,
+                    type(exc).__name__,
+                )
+                continue
+            with self._approvals() as s:
+                s.execute(delete(FluxApproval).where(FluxApproval.id == row.id))
+                # Only the one worker whose guarded patch cleared the approval logs it.
+                if withdrawn:
+                    evidence.record(
+                        s,
+                        "terraform.approval_withdrawn",
+                        request_id=row.request_id,
+                        actor_id=None,
+                        payload={
+                            "terraform": f"{row.namespace}/{row.terraform}",
+                            "plan": row.plan,
+                            "reason": "Weirkey stopped watching the apply",
+                        },
+                    )
+                s.commit()
+
+    def _withdraw_left_over(self, row: FluxApproval, cutoff: datetime) -> bool:
+        """Clear spec.approvePlan if it still holds the left-over plan; raises to retry later.
+
+        True if it was cleared.
+        """
+        api = self._api(
+            {
+                "namespace": row.namespace,
+                "terraform": row.terraform,
+                "in_cluster": row.in_cluster,
+                "context": row.context,
+            }
+        )
+        args = (GROUP, VERSION, row.namespace, PLURAL, row.terraform)
+        try:
+            tf = cast(
+                dict[str, Any],
+                api.objects.get_namespaced_custom_object(*args, _request_timeout=TIMEOUT),
+            )
+        except ApiException as exc:
+            if exc.status == 404:
+                return False  # no object, no approval
+            raise
+        if (tf.get("spec") or {}).get("approvePlan") != row.plan:
+            return False  # withdrawn already, or a later run's
+        # Read after the object: a run records its approval before making it, so a run that
+        # approved this same plan again is found here and keeps its approval.
+        assert self._approvals is not None  # noqa: S101 - only recover() calls this
+        with self._approvals() as s:
+            watched = s.scalar(
+                select(FluxApproval.id).where(
+                    FluxApproval.id != row.id,
+                    FluxApproval.namespace == row.namespace,
+                    FluxApproval.terraform == row.terraform,
+                    FluxApproval.in_cluster == row.in_cluster,
+                    FluxApproval.context.is_(None)
+                    if row.context is None
+                    else FluxApproval.context == row.context,
+                    FluxApproval.seen_at > cutoff,
+                )
+            )
+            s.rollback()
+        if watched is not None:
+            return False
+        # Fails if the object changed since it was read, so a newer approval isn't cleared.
+        rv = tf["metadata"]["resourceVersion"]
+        body = {"metadata": {"resourceVersion": rv}, "spec": {"approvePlan": None}}
+        api.objects.patch_namespaced_custom_object(*args, body, _request_timeout=TIMEOUT)
+        log.warning(
+            "withdrew approval %s that a stopped run left on Terraform %s/%s",
+            row.plan,
+            row.namespace,
+            row.terraform,
+        )
+        return True
 
 
 class Kube:
@@ -133,14 +239,82 @@ class Kube:
 
 class _Run:
     def __init__(
-        self, api: Any, grant: Grant, plan: dict[str, Any], sleep: Callable[[float], None]
+        self,
+        api: Any,
+        grant: Grant,
+        plan: dict[str, Any],
+        sleep: Callable[[float], None],
+        approvals: sessionmaker[Session] | None = None,
     ) -> None:
         self._objects, self._core = api.objects, api.core
         self._grant, self._plan, self._sleep = grant, plan, sleep
         self._ns, self._name = plan["namespace"], plan["terraform"]
         self._ref = f"Terraform {self._ns}/{self._name}"
+        self._approvals = approvals
+        self._record: str | None = None  # this run's FluxApproval row
+        self._maybe_approved = False
 
     def carry_out(self) -> dict[str, Any]:
+        try:
+            return self._carry_out()
+        finally:
+            # Kept while the approval may still be live, so the sweeper withdraws it.
+            if not self._maybe_approved:
+                self._forget()
+
+    def _remember(self, pending: str) -> None:
+        """Record the approval before making it, so a restart can find and withdraw it."""
+        if self._approvals is None:
+            return
+        try:
+            with self._approvals() as s:
+                if self._record is None:
+                    row = FluxApproval(
+                        request_id=self._grant.request_id,
+                        namespace=self._ns,
+                        terraform=self._name,
+                        in_cluster=bool(self._plan.get("in_cluster")),
+                        context=self._plan.get("context"),
+                        plan=pending,
+                    )
+                    s.add(row)
+                    s.commit()
+                    self._record = row.id
+                else:
+                    values = {"plan": pending, "seen_at": utcnow()}
+                    s.execute(
+                        update(FluxApproval).where(FluxApproval.id == self._record).values(values)
+                    )
+                    s.commit()
+        except Exception as exc:
+            raise ExecutorError(
+                f"Weirkey couldn't record its approval of {self._ref} ({type(exc).__name__}); "
+                "nothing was approved"
+            ) from None
+
+    def _alive(self) -> None:
+        if self._approvals is None or self._record is None:
+            return
+        try:
+            with self._approvals() as s:
+                stmt = update(FluxApproval).where(FluxApproval.id == self._record)
+                s.execute(stmt.values(seen_at=utcnow()))
+                s.commit()
+        except Exception as exc:  # the sweeper may then withdraw the approval, which is safe
+            log.warning("couldn't record that Weirkey still watches %s (%s)", self._ref, exc)
+
+    def _forget(self) -> None:
+        if self._approvals is None or self._record is None:
+            return
+        try:
+            with self._approvals() as s:
+                s.execute(delete(FluxApproval).where(FluxApproval.id == self._record))
+                s.commit()
+            self._record = None
+        except Exception as exc:  # the sweeper finds the approval already withdrawn
+            log.warning("couldn't remove the approval record of %s (%s)", self._ref, exc)
+
+    def _carry_out(self) -> dict[str, Any]:
         plan, grant = self._plan, self._grant
         requested = datetime.now(UTC).isoformat()
         # An approval left from an earlier run would let the controller apply any plan at its
@@ -177,13 +351,15 @@ class _Run:
             check(found, plan["targets"], plan["action"])
             if plan["action"] == "terraform.plan":
                 return result
+            self._remember(pending)
             # Raises before approving if the status can't be read; the approval stays withdrawn.
             if grant.cancelled():
                 raise ExecutorError(
                     f"the request was cancelled before Weirkey approved the plan of {self._ref}; "
                     "nothing was approved or applied"
                 )
-            # Checked last: the cancel check reads the database and can outlast the window.
+            # Checked last: recording and the cancel check use the database and can outlast the
+            # window.
             if utcnow() >= grant.expires_at:
                 raise ExecutorError(
                     "the window ended before Weirkey finished checking the plan; nothing was "
@@ -192,14 +368,17 @@ class _Run:
             # Fails if the object changed since it was read, so only the checked plan is approved.
             rv = tf["metadata"]["resourceVersion"]
             body = {"metadata": {"resourceVersion": rv}, "spec": {"approvePlan": pending}}
+            self._maybe_approved = True
             try:
                 self._objects.patch_namespaced_custom_object(
                     GROUP, VERSION, self._ns, PLURAL, self._name, body, _request_timeout=TIMEOUT
                 )
             except ApiException as exc:
                 if exc.status == 409:
+                    self._maybe_approved = False
                     continue  # the controller moved on; check the plan it has now
                 if (exc.status or 500) < 500:  # refused, so nothing was approved
+                    self._maybe_approved = False
                     raise self._refused("approving the plan of", exc) from None
                 withdrawn = self._withdraw_approval()  # the patch may have been applied anyway
                 why = f"approving its plan failed ({exc.status})"
@@ -275,6 +454,7 @@ class _Run:
                 type(exc).__name__,
             )
             return False
+        self._maybe_approved = False
         return True
 
     def _get(self) -> dict[str, Any]:
@@ -318,6 +498,7 @@ class _Run:
     def _wait(self, done: Callable[[dict[str, Any]], bool], left: Any) -> dict[str, Any] | None:
         deadline = time.monotonic() + max(0.0, left.total_seconds())
         while True:
+            self._alive()
             tf = self._get()
             if done(tf):
                 return tf

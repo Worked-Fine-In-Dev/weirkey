@@ -6,11 +6,43 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
+  `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
+  to start without the key once the evidence log has been signed with one, and with a key when
+  the existing log was written without one: keep such a log with the opt-out, or start keyed
+  evidence on a new database.
+- The Python and TypeScript clients, and so the CLI and every integration, send the API token
+  only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
+  `http://` URL to another host now fails before any request.
+- Collecting credentials (`POST /v1/requests/{id}/credentials`) or running a change
+  (`/execute`) returns 403 when the caller's token or sign-in was issued or linked by an approver
+  of the request or by anyone who controls an approver's credentials, directly or through an
+  admin they set up. `credential.issued`, `action.executed` and cancel revocation events record
+  `token_id` and `token_issued_by_id`.
 - `WEIRKEY_CONNECTORS` (Helm: `connectors:`) loads only the connectors an installation lists.
   If it is unset, every connector loads as before and the server logs a warning.
   `weirkey-server connectors` and `GET /v1/connectors` (admins only) show what is loaded. See
   [Choose connectors](docs/deploy/connectors.md).
+- Scope resources may no longer contain control, format or line-break characters (`\n`, `\r`,
+  U+2028, bidi overrides and the like); such requests get a 422. The Slack approval card also
+  shows any such character as an escape, so a resource can't add fake lines to the card.
+- **Config Connector** refuses bare project IDs for another project: fields named `projectId`,
+  `project` or `projectNumber` at any depth, and BigQuery table names in `table` fields and in
+  BigQuery kinds' `query` fields. Kinds that run SQL or a job from the spec, such as
+  `bigqueryjobs.bigquery.cnrm.cloud.google.com`, need `config.allow_job_kinds`. See
+  [Cloud resources](docs/guides/cloud-controllers.md).
+- **Security fix:** the starter policy (`starter-2`) counts only listed actions as reads
+  (`kubernetes.pods.logs`, `terraform.plan`) on systems of their connector's kind, instead of
+  any action whose last word is a read word such as `.read` or `.get`. Every action on a system
+  of a kind no built-in connector serves now needs approval unless the policy lists it. See
+  [Policy](docs/guides/policy.md).
 - Web UI: an open request's details now update when you refresh, act on it, or cancel it.
+- **Breaking:** Backstage sign-in needs `WEIRKEY_BACKSTAGE_PROXY_SECRET`. Weirkey accepts a
+  Backstage user token only when the `X-Weirkey-Proxy` header carries that secret, which
+  Backstage's `/weirkey` proxy endpoint sets in its `headers`. Backstage sends the same token to
+  other proxy targets and backend plugins, and without this check any of them could replay it to
+  Weirkey. The server refuses to start with only one of `WEIRKEY_BACKSTAGE_AUTH_URL` and
+  `WEIRKEY_BACKSTAGE_PROXY_SECRET` set. See the [Backstage plugin](backstage-plugin/README.md).
 - Atlantis: `weirkey terraform plan` and `apply` keep the run key off disk while Terraform runs,
   so Terraform code can't use it to report a run's outcome. If Atlantis reports a failed apply
   for a run marked applied, the request fails instead of reporting the change as made.
