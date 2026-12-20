@@ -15,6 +15,7 @@ changes, which are listed in an upgrade guide.
   any action whose last word is a read word such as `.read` or `.get`. Every action on a system
   of a kind no built-in connector serves now needs approval unless the policy lists it. See
   [Policy](docs/guides/policy.md).
+- Web UI: an open request's details now update when you refresh, act on it, or cancel it.
 
 ## 0.3.0 - 2026-12-15
 
