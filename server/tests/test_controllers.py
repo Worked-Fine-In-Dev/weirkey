@@ -130,6 +130,17 @@ def test_apply_plan_records_exactly_what_was_approved() -> None:
         (grant(system_config={"namespace": "cloud"}), "lists no resource types"),
         (grant(params={"spec": SPEC, "namespace": "kube-system"}), "namespace 'kube-system'"),
         (
+            grant(
+                params={"spec": SPEC, "namespace": "apps"},
+                system_config={
+                    "namespace": "shop-apps",
+                    "namespaces": "shop-apps",
+                    "kinds": [BUCKETS],
+                },
+            ),
+            "config.namespaces on aws-staging must be a list of names",
+        ),
+        (
             grant(system_config={"kinds": [BUCKETS], "annotations": {"a": 1}}),
             "config.annotations",
         ),
