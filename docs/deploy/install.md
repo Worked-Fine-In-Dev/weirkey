@@ -1,7 +1,8 @@
 # Install
 
 Every option needs two secrets of at least 32 characters: the bootstrap admin token and the
-evidence key. Keep the evidence key: changing it makes the existing evidence fail verification.
+evidence key. The server refuses to start without the evidence key. Keep it: changing it makes
+the existing evidence fail verification.
 
 ## From PyPI
 
@@ -85,6 +86,7 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
+export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uv run alembic -c server/alembic.ini upgrade head
 uv run uvicorn weirkey_server.main:app --reload
 ```

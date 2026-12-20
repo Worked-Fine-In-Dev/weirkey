@@ -1,10 +1,10 @@
 import logging
 
-from sqlalchemy import select, update
+from sqlalchemy import false, or_, select, update
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.auth import hash_token
+from weirkey_server.auth import hash_token, revoke_sign_in_tokens
 from weirkey_server.config import Settings
 from weirkey_server.models import Actor, ActorKind, ApiToken
 
@@ -17,7 +17,8 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     """Create the bootstrap admin from WEIRKEY_BOOTSTRAP_ADMIN_TOKEN.
 
     Changing the token rotates it: the bootstrap admin's other tokens are revoked.
-    Unsetting it revokes the bootstrap token.
+    Unsetting it retires the bootstrap admin: every token it holds is revoked and any sign-in
+    linked to it is unlinked.
     """
     if settings.bootstrap_admin_token is None:
         _revoke_bootstrap_token(session)
@@ -28,7 +29,7 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
         if existing.revoked:
             logger.warning("WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked; it stays revoked")
         return
-    admin = _bootstrap_admin(session)
+    admin = bootstrap_admin(session)
     if admin is None:
         admin = Actor(
             kind=ActorKind.HUMAN,
@@ -47,7 +48,7 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     session.commit()
 
 
-def _bootstrap_admin(session: Session) -> Actor | None:
+def bootstrap_admin(session: Session) -> Actor | None:
     """The actor holding environment tokens (the only tokens with no issuer), even if relinked."""
     by_token = session.scalars(
         select(Actor)
@@ -59,9 +60,18 @@ def _bootstrap_admin(session: Session) -> Actor | None:
     return session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
 
 
+def is_bootstrap_admin(session: Session, actor: Actor) -> bool:
+    admin = bootstrap_admin(session)
+    return admin is not None and admin.id == actor.id
+
+
 def _revoke_bootstrap_token(session: Session) -> None:
+    admin = bootstrap_admin(session)
+    held_by_admin = ApiToken.actor_id == admin.id if admin is not None else false()
     live = session.scalars(
-        select(ApiToken).where(ApiToken.issued_by_id.is_(None), ApiToken.revoked.is_(False))
+        select(ApiToken).where(
+            or_(ApiToken.issued_by_id.is_(None), held_by_admin), ApiToken.revoked.is_(False)
+        )
     ).all()
     for token in live:
         token.revoked = True
@@ -70,5 +80,19 @@ def _revoke_bootstrap_token(session: Session) -> None:
             "token.revoked",
             actor_id=token.actor_id,
             payload={"reason": "bootstrap token unset"},
+        )
+    if admin is not None and admin.external_id not in (None, BOOTSTRAP_EXTERNAL_ID):
+        unlinked = admin.external_id
+        admin.external_id = None
+        evidence.record(
+            session,
+            "actor.updated",
+            actor_id=admin.id,
+            payload={
+                "actor": admin.id,
+                "changes": {"external_id": None},
+                "reason": "bootstrap token unset",
+                "sign_in_tokens_revoked": revoke_sign_in_tokens(session, unlinked),
+            },
         )
     session.commit()

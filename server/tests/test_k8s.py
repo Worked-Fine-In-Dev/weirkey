@@ -125,6 +125,21 @@ def test_namespace_resolution() -> None:
         namespace_for(grant(system_config={"namespace": "apps", "namespaces": []}))
 
 
+def test_namespaces_must_be_a_list_of_names() -> None:
+    # A string would make the allowlist a substring match: "apps" is in "shop-apps".
+    for bad in ("shop-apps", {"shop-apps": True}, ["shop-apps", 1]):
+        cfg = {"namespace": "shop-apps", "namespaces": bad}
+        for ns in ("apps", "shop-apps"):
+            with pytest.raises(InvalidInputError, match="must be a list of names"):
+                namespace_for(grant(params={"namespace": ns}, system_config=cfg))
+    listed = {"namespace": "shop-apps", "namespaces": ["shop-apps"]}
+    assert (
+        namespace_for(grant(params={"namespace": "shop-apps"}, system_config=listed)) == "shop-apps"
+    )
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        namespace_for(grant(params={"namespace": "apps"}, system_config=listed))
+
+
 def test_plan_is_deterministic_and_secret_free() -> None:
     g = grant(
         "kubernetes.pods.logs",

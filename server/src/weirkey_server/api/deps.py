@@ -91,6 +91,13 @@ class Caller:
         return self.actor.external_id if self.token is None else self.token.issued_via_external_id
 
 
+def api_path(request: Request) -> str:
+    """The request path below the app's root path, as a Backstage assertion names it."""
+    path: str = request.scope["path"]
+    root: str = request.scope.get("root_path", "")
+    return path[len(root) :] if root and path.startswith(root) else path
+
+
 def current_caller(
     request: Request,
     session: SessionDep,
@@ -105,7 +112,7 @@ def current_caller(
         ref = sub = None
         if not cred.startswith(TOKEN_PREFIX):
             if backstage is not None:
-                ref = backstage.user_ref(cred)
+                ref = backstage.user_ref(cred, request.method, api_path(request))
             if ref is None and oidc is not None:
                 try:
                     sub = oidc.subject(cred)

@@ -35,8 +35,10 @@ describes.
   object can match an existing one.
 - **A stolen token while it's valid.** Weirkey tokens and the Kubernetes credentials it issues
   are bearer tokens. Whoever holds one can use it until it expires or is revoked.
-- **The bootstrap admin.** It is the root of trust and can act as anyone it set up. Use it only
-  to create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`.
+- **The bootstrap admin.** It is the root of trust and can act as anyone it set up, so it can't
+  approve requests, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Use it only to
+  create the first admins, then unset the variable: Weirkey then revokes every token the
+  bootstrap admin holds and unlinks any sign-in it has.
 - **Denial of service.** Rate limiting and request-size limits belong in front of Weirkey, for
   example at your ingress.
 
@@ -82,15 +84,17 @@ event and the previous event's hash. The newest event (the chain head) carries i
 - **Not detected:** a database writer who saved an earlier head row can restore it, cutting
   off the events after it, or can delete the whole log. To catch that, copy the head's `seq`
   and hash regularly to storage they can't write.
-- **Without `WEIRKEY_EVIDENCE_KEY`,** events use an unkeyed SHA-256 that anyone can recompute.
-  Set the key in production, and keep it stable: changing it makes earlier events fail
-  verification.
+- **Without `WEIRKEY_EVIDENCE_KEY`,** the server refuses to start. With
+  `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` (local trials only), events use an unkeyed SHA-256 that
+  anyone can recompute. Once the log has been signed, the server won't start without the key.
+  Keep the key stable: changing it makes earlier events fail verification.
 
 ## Production checklist
 
 - Set `WEIRKEY_EVIDENCE_KEY`, keep it out of the database, and copy the chain head somewhere
   write-protected.
-- Create the first admins with the bootstrap token, then unset it.
+- Create the first admins with the bootstrap token, then unset it. Have them rotate the tokens
+  it created for them (`weirkey token rotate`), since whoever held the bootstrap token saw them.
 - Set `WEIRKEY_CONNECTORS` to the connectors you use, and grant only the permissions their
   guides list.
 - Put production systems in their own Weirkey systems, so policy can treat them differently,

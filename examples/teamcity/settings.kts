@@ -24,6 +24,8 @@ object Weirkey : BuildType({
         param("env.GIT_COMMIT", "%build.vcs.number%")
         // Store the runner token in TeamCity (Project settings > Tokens) and paste its reference.
         password("env.WEIRKEY_RUNNER_TOKEN", "credentialsJSON:REPLACE_WITH_TOKEN_REFERENCE")
+        // Set only by Weirkey, for each build it queues; a password, so TeamCity hides it.
+        password("env.WEIRKEY_RUN_KEY", "", display = ParameterDisplay.HIDDEN)
     }
 
     steps {

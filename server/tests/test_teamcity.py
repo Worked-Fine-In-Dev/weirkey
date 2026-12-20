@@ -12,7 +12,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import auth
-from tests.test_atlantis import FAKE_TERRAFORM, RUNNER_TOKEN, _Step, events
+from tests.test_atlantis import (
+    FAKE_TERRAFORM,
+    RUNNER_TOKEN,
+    _Step,
+    events,
+    replay_the_dispatched_key,
+)
 from tests.test_atlantis import settings as settings  # noqa: F401
 from tests.test_cloud_build import NOT_CLOUD_BUILD
 from weirkey import terraform_step
@@ -82,6 +88,13 @@ class FakeTeamCity:
         assert body["personal"] is False
         props = {p["name"]: p["value"] for p in body["properties"]["property"]}
         assert set(props) == {"env.WEIRKEY_RUN_ID", "env.WEIRKEY_RUN_KEY", "env.WEIRKEY_WORKSPACE"}
+        # Only the claim code is secret, so TeamCity hides it from whoever can see the build.
+        types = {p["name"]: p.get("type") for p in body["properties"]["property"]}
+        assert types == {
+            "env.WEIRKEY_RUN_ID": None,
+            "env.WEIRKEY_RUN_KEY": {"rawValue": "password"},
+            "env.WEIRKEY_WORKSPACE": None,
+        }
         assert props["env.WEIRKEY_WORKSPACE"] == "live/pay"
         self.calls.append("queue")
         if self.status != 200:
@@ -236,6 +249,7 @@ def test_the_example_build() -> None:
     kts = (root / "settings.kts").read_text()
     assert 'scriptContent = "sh .teamcity/weirkey.sh"' in kts
     assert 'password("env.WEIRKEY_RUNNER_TOKEN", "credentialsJSON:' in kts
+    assert 'password("env.WEIRKEY_RUN_KEY", "", display = ParameterDisplay.HIDDEN)' in kts
     assert "executionTimeoutMin = 1440" in kts
     script = (root / "weirkey.sh").read_text()
     assert "%" not in script.replace("'%s'", ""), "TeamCity would substitute %parameters%"
@@ -253,3 +267,12 @@ def test_the_example_build() -> None:
     for name in ["live/pay", "teams/aws_net.v2", "."]:
         assert pattern.fullmatch(name) and WORKSPACE.match(name)
     assert not pattern.fullmatch("/etc")
+
+
+def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The key the build was started with only claims the run once: replayed, it fails the run.
+    replayed = replay_the_dispatched_key(monkeypatch, app)
+    r = ask.execute(ask())
+    assert replayed == [404, 404]
+    assert r.status_code == 502 and "second step" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()

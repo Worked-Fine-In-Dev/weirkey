@@ -13,7 +13,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import auth
-from tests.test_atlantis import FAKE_TERRAFORM, RUNNER_TOKEN, _Step, events
+from tests.test_atlantis import (
+    FAKE_TERRAFORM,
+    RUNNER_TOKEN,
+    _Step,
+    events,
+    replay_the_dispatched_key,
+)
 from tests.test_atlantis import settings as settings  # noqa: F401
 from weirkey import terraform_step
 from weirkey_server.errors import ExecutorError, InvalidInputError
@@ -226,8 +232,11 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, clock) 
     def plan_then_start_apply(run_id: str, run_key: str) -> None:
         fake.command = "plan"
         assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        # The plan step claimed the run and left its key, not the dispatched one, for the apply.
+        key = terraform_step._saved_key(fake.env["PLANFILE"], run_id)
+        assert key and key != run_key
         step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
-        body = {"commit": "abc123", "run_key": run_key}
+        body = {"commit": "abc123", "run_key": key}
         r = step.post(f"/v1/terraform/runs/{run_id}/apply", json=body)
         assert r.status_code == 200, r.text
 
@@ -348,6 +357,15 @@ def test_the_gate_action_installs_only_locked_wheels() -> None:
         assert flag in sync, flag
     run = code[code.index("uv run") :]
     assert "--no-sync" in run and "--frozen" in run and "python -P -m weirkey" in run
+
+
+def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The key the build was started with only claims the run once: replayed, it fails the run.
+    replayed = replay_the_dispatched_key(monkeypatch, app)
+    r = ask.execute(ask())
+    assert replayed == [404, 404]
+    assert r.status_code == 502 and "second step" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()
 
 
 # The newest uv each setup-uv commit bundles a checksum for (its known-checksums.json).

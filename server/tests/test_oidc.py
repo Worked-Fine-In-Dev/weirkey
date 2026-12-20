@@ -122,7 +122,8 @@ def test_admin_cannot_approve_a_request_from_a_login_they_linked(
     client: TestClient,
     make_actor,  # type: ignore[no-untyped-def]
 ) -> None:
-    link(client, make_actor("dev"), "00u-dev")
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    link(client, make_actor("dev"), "00u-dev", by=ops["token"])
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
     ).json()
@@ -132,7 +133,11 @@ def test_admin_cannot_approve_a_request_from_a_login_they_linked(
         headers=auth(id_token("00u-dev")),
     ).json()
     assert req["status"] == "pending_approval"
-    r = client.post(f"/v1/requests/{req['id']}/approvals", json={"verdict": "approve"})
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(ops["token"]),
+    )
     assert r.status_code == 403, r.text
     assert "linked the sign-in" in r.json()["detail"]
 

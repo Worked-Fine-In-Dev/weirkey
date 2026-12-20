@@ -20,6 +20,7 @@ from weirkey_server.auth import (
     revoke_tokens,
     token_expiry,
 )
+from weirkey_server.bootstrap import is_bootstrap_admin
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.models import Actor, ActorKind, ApiToken
 from weirkey_server.schemas import (
@@ -104,6 +105,7 @@ def rotate_my_token(
     token could have rotated it too, so rotating never makes it count as independently yours.
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
+    _refuse_bootstrap_admin(session, actor)
     lock_sign_in(session, current.issued_via_external_id)
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
@@ -135,6 +137,10 @@ def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: Ses
         actor.external_id_set_by_id = admin.id if changes["external_id"] else None
     elif changes.get("external_id") and actor.external_id_set_by_id is None:
         actor.external_id_set_by_id = admin.id  # re-linked: it was linked before we recorded who
+    if changes.get("external_id") and is_bootstrap_admin(session, actor):
+        raise InvalidInputError(
+            "the bootstrap admin can't have a sign-in; link it to an admin you created"
+        )
     if changes.get("external_id"):
         record_control(session, actor, admin, "external_id", changes["external_id"])
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
@@ -177,6 +183,7 @@ def create_token(
     lock_sign_in(session, caller.sign_in)
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     actor = _get(session, actor_id)
+    _refuse_bootstrap_admin(session, actor)
     if actor.disabled:
         raise InvalidInputError("actor is disabled")
     if is_disabled(session, actor):
@@ -205,6 +212,15 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
     )
     session.commit()
     return RevokedOut(revoked=count)
+
+
+def _refuse_bootstrap_admin(session: Session, actor: Actor) -> None:
+    """Its only credential is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN, so unsetting that retires it."""
+    if is_bootstrap_admin(session, actor):
+        raise InvalidInputError(
+            "the bootstrap admin's only token is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN; change that "
+            "variable to rotate it"
+        )
 
 
 def _tokens(session: Session, actor: Actor) -> list[ApiToken]:

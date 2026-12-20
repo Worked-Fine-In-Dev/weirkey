@@ -214,6 +214,18 @@ def test_card_keeps_requester_text_apart_from_details() -> None:
     assert wrote["text"]["text"].startswith("*Requester wrote:*\n> restart payments *Action:*")
 
 
+def test_card_shows_each_resource_on_its_line() -> None:
+    fake = "deployment/a\n*Duration:* 5 min\r\n\u2028\u2029\x85" + "\n" * 30
+    scope = {**SCOPE, "resources": [fake, "deployment/everything"]}
+    details = ApprovalCard("r1", "dev", None, None, "s (staging)", scope, []).blocks()[0]
+    lines = details["text"]["text"].splitlines()
+    assert not [line for line in lines if line.startswith("*Duration:* 5 min")]
+    assert not [line for line in lines if not line.strip()]
+    action = next(line for line in lines if line.startswith("*Action:*"))
+    assert "deployment/a\\n*Duration:* 5 min\\r\\n\\u2028\\u2029\\x85" in action
+    assert action.endswith(", deployment/everything")
+
+
 def test_card_fits_slack_section_limit() -> None:
     sections = [b for b in _card("&" * 4000) if b["type"] == "section"]
     assert all(len(b["text"]["text"]) <= 3000 for b in sections)

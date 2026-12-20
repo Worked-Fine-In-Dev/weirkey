@@ -23,14 +23,14 @@ function client(responses: Response[]) {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-test("calls Weirkey through the proxy endpoint", async () => {
+test("calls Weirkey through the backend plugin", async () => {
   const { api, calls } = client([json({ id: "a1" }), json([])]);
   assert.deepEqual(await api.me(), { id: "a1" });
   await api.requests({ status: "pending_approval", mine: true });
-  assert.equal(calls[0]?.url, "https://backstage.example.com/api/proxy/weirkey/v1/actors/me");
+  assert.equal(calls[0]?.url, "https://backstage.example.com/api/weirkey/v1/actors/me");
   assert.equal(
     calls[1]?.url,
-    "https://backstage.example.com/api/proxy/weirkey/v1/requests?status=pending_approval&mine=true",
+    "https://backstage.example.com/api/weirkey/v1/requests?status=pending_approval&mine=true",
   );
   assert.equal(calls[0]?.init.redirect, "manual");
 });
@@ -46,7 +46,7 @@ test("sends API field names and encodes IDs", async () => {
   await api.decide("../r1/execute?", "approve");
   assert.equal(
     calls[1]?.url,
-    "https://backstage.example.com/api/proxy/weirkey/v1/requests/..%2Fr1%2Fexecute%3F/approvals",
+    "https://backstage.example.com/api/weirkey/v1/requests/..%2Fr1%2Fexecute%3F/approvals",
   );
   assert.deepEqual(JSON.parse(String(calls[1]?.init.body)), { verdict: "approve", comment: null });
 });

@@ -14,7 +14,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import auth
-from tests.test_atlantis import FAKE_TERRAFORM, RUNNER_TOKEN, _Step, events
+from tests.test_atlantis import (
+    FAKE_TERRAFORM,
+    RUNNER_TOKEN,
+    _Step,
+    events,
+    replay_the_dispatched_key,
+)
 from tests.test_atlantis import settings as settings  # noqa: F401
 from weirkey import terraform_step
 from weirkey_server.errors import ExecutorError, InvalidInputError
@@ -101,11 +107,15 @@ class FakeAzureDevOps:
         assert body["resources"]["repositories"]["self"]["refName"] == "refs/heads/main"
         params = body["templateParameters"]
         assert params["workspace"] == "live/pay"
+        # The claim code goes as a secret variable, never as a parameter the run's page shows.
+        assert set(params) == {"weirkey_run", "workspace"}
+        key = body["variables"]["weirkey_run_key"]
+        assert set(body["variables"]) == {"weirkey_run_key"} and key["isSecret"] is True
         self.calls.append("run")
         if self.status != 200:
             return httpx.Response(self.status, json={"message": "Unexpected parameter"})
         if not self.idle:
-            self.step(params["weirkey_run"], params["weirkey_run_key"])
+            self.step(params["weirkey_run"], key["value"])
         links = {"web": {"href": RUN_URL}}
         return httpx.Response(200, json={"id": 61, "state": "inProgress", "_links": links})
 
@@ -209,7 +219,7 @@ def test_another_branch_cannot_take_over_the_run(client, fake, ask, branch) -> N
         (203, "Azure DevOps refused the token (203)"),
         (401, "Azure DevOps refused the token (401)"),
         (404, "Azure DevOps has no pipeline 12 in acme/Platform Infra"),
-        (400, "needs the weirkey_run, weirkey_run_key and workspace parameters"),
+        (400, "needs the weirkey_run and workspace parameters and the weirkey_run_key variable"),
     ],
 )
 def test_pipeline_errors_free_the_project(client, fake, ask, status, error) -> None:  # type: ignore[no-untyped-def]
@@ -267,7 +277,9 @@ def test_the_example_pipeline() -> None:
     root = Path(__file__).parents[2]
     doc = yaml.safe_load((root / "examples/azure-devops/weirkey.azure-pipelines.yml").read_text())
     assert doc["trigger"] == "none" and doc["pr"] == "none"
-    assert [p["name"] for p in doc["parameters"]] == ["weirkey_run", "weirkey_run_key", "workspace"]
+    assert [p["name"] for p in doc["parameters"]] == ["weirkey_run", "workspace"]
+    # Set at queue time as a secret: a variable in the YAML couldn't be overridden.
+    assert all("weirkey_run_key" not in str(v) for v in doc["variables"])
     assert {"group": "weirkey"} in doc["variables"]
     (step,) = [s for s in doc["jobs"][0]["steps"] if "script" in s]
     lines = [line.strip() for line in step["script"].splitlines()]
@@ -279,7 +291,7 @@ def test_the_example_pipeline() -> None:
     ), "parameters go through env, never into the script"
     assert step["script"].rstrip().endswith("weirkey terraform run")
     assert step["env"]["WEIRKEY_RUN_ID"] == "${{ parameters.weirkey_run }}"
-    assert step["env"]["WEIRKEY_RUN_KEY"] == "${{ parameters.weirkey_run_key }}"
+    assert step["env"]["WEIRKEY_RUN_KEY"] == "$(weirkey_run_key)"
     # The script's own checks match what Weirkey sends.
     ws = re.search(r"grep -Eqx '(\\\.\|[^']+)'", step["script"])
     assert ws is not None
@@ -287,3 +299,12 @@ def test_the_example_pipeline() -> None:
     for name in ["live/pay", "teams/aws_net.v2", "."]:
         assert pattern.fullmatch(name) and WORKSPACE.match(name)
     assert not pattern.fullmatch("/etc")
+
+
+def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The key the build was started with only claims the run once: replayed, it fails the run.
+    replayed = replay_the_dispatched_key(monkeypatch, app)
+    r = ask.execute(ask())
+    assert replayed == [404, 404]
+    assert r.status_code == 502 and "second step" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()

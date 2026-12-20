@@ -53,6 +53,16 @@ updates:
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
+    directory: /backstage-plugin-backend
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      npm: {patterns: ["*"]}
+    ignore:
+      # A TypeScript major is reviewed on its own, not in the weekly group.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
     directory: /sdk-typescript
     schedule: {interval: weekly}
     cooldown: {default-days: 7}

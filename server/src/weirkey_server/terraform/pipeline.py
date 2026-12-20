@@ -8,9 +8,10 @@ reports how it went. Steps authenticate with WEIRKEY_RUNNER_TOKEN (CI) or
 WEIRKEY_ATLANTIS_RUNNER_TOKEN (Atlantis), which can do nothing else, and with the run's key.
 
 The runner token alone can't touch a run: every call also needs the run key, which only one
-step holds. Weirkey mints a CI run's key when it opens the run and starts the pipeline with
-it; Atlantis's API can't pass one, so an Atlantis run's key is minted for the first step that
-claims it, and a second claim without it fails the run. Only the key's hash is stored.
+step holds, minted for the first step that claims the run. A CI system shows the pipeline's
+parameters to whoever can see the build, so the key Weirkey starts a CI pipeline with only
+claims the run, once; Atlantis's API can't pass one, so any first claim gets an Atlantis run's
+key. A second claim without the minted key fails the run. Only the key's hash is stored.
 
 A run moves dispatched -> planned -> applying -> applied, or ends refused, failed or closed
 (Weirkey stopped waiting before the apply started). Its `lock_key` is held while it is open,
@@ -152,7 +153,11 @@ def claim(
     commit: str | None = None,
     run_key: str | None = None,
 ) -> tuple[TerraformRun, str | None]:
-    """Find the open run this step serves; returns it and the run key, if minted for this step."""
+    """Find the open run this step serves; returns it and the run key, if minted for this step.
+
+    The first claim gets the key every later call for the run needs; a claim of an already
+    claimed run without that key fails the run, unless its apply has started.
+    """
     run: TerraformRun | None
     if run_id:
         run = _find(session, run_id)
@@ -177,17 +182,24 @@ def claim(
         run = None
     if run is None or run.state not in OPEN:
         raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
-    if run.key_hash is None and kind(run.runner) == ATLANTIS:
-        minted = new_key()
-        run.key_hash = _token_hash(minted)
-        _record(session, run, "claimed")
-        session.commit()
-        return run, minted
+    atlantis = kind(run.runner) == ATLANTIS
+    if run.claimed_at is None:
+        # Atlantis's API can't carry a key, so its first step gets one. A CI run's dispatched
+        # key, which the CI system shows to anyone who can see the build, only claims the run:
+        # the step gets a new key that only it holds, and the dispatched one works no more.
+        if atlantis or _key_matches(run, run_key):
+            minted = new_key()
+            run.key_hash, run.claimed_at = _token_hash(minted), utcnow()
+            _record(session, run, "claimed")
+            session.commit()
+            return run, minted
+        raise NotFoundError("no open Weirkey run here; Weirkey runs this step itself")
     if _key_matches(run, run_key):
         return run, None
-    if kind(run.runner) == ATLANTIS and run.state != "applying":
+    if run.state != "applying":
         # Another step claimed this run first: whichever it was, neither may apply it now.
-        detail = "a second step claimed this Atlantis run; nothing was applied"
+        label = "Atlantis run" if atlantis else "run"
+        detail = f"a second step claimed this {label}; nothing was applied"
         run.state, run.detail, run.lock_key = "failed", detail, None
         _record(session, run, "failed", detail=detail)
         session.commit()
@@ -236,9 +248,12 @@ def _locked(session: Session, run_id: str) -> TerraformRun:
 def _step_run(
     session: Session, run_id: str, kinds: frozenset[str], run_key: str | None
 ) -> TerraformRun:
-    """The run, for the step holding its key and the runner token that serves it only."""
+    """The run, for the step that claimed it, holding its key and the runner token that serves
+    it only. The key a CI run was dispatched with only claims it."""
     run = _find(session, run_id)
-    if run is None or kind(run.runner) not in kinds or not _key_matches(run, run_key):
+    if run is None or kind(run.runner) not in kinds or run.claimed_at is None:
+        raise NotFoundError("no such run")
+    if not _key_matches(run, run_key):
         raise NotFoundError("no such run")
     return run
 

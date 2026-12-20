@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     bootstrap_admin_name: str = "admin"
     bootstrap_admin_token: SecretStr | None = None
     evidence_key: SecretStr | None = None
+    allow_unkeyed_evidence: bool = False
     default_request_ttl_seconds: int = 3600
     max_request_ttl_seconds: int = 8 * 3600
     default_token_ttl_days: int = Field(default=90, ge=1)
@@ -28,6 +29,8 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     slack_approval_channel: str | None = None
     slack_api_url: str = "https://slack.com/api"
+    backstage_public_key: str | None = None
+    # Replaced by backstage_public_key; set only to explain the upgrade at startup.
     backstage_auth_url: str | None = None
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
@@ -77,7 +80,10 @@ class Settings(BaseSettings):
     sweep_interval_seconds: float = 30.0
 
     @field_validator(
-        "bootstrap_admin_token", "evidence_key", "runner_token", "atlantis_runner_token"
+        "bootstrap_admin_token",
+        "evidence_key",
+        "runner_token",
+        "atlantis_runner_token",
     )
     @classmethod
     def _long_enough(cls, value: SecretStr | None) -> SecretStr | None:
@@ -85,6 +91,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"must be at least {MIN_SECRET_LENGTH} characters; "
                 "generate one with: openssl rand -hex 32"
+            )
+        return value
+
+    @field_validator("backstage_auth_url")
+    @classmethod
+    def _backstage_auth_url_removed(cls, value: str | None) -> str | None:
+        if value:
+            raise ValueError(
+                "Weirkey no longer accepts forwarded Backstage tokens: install "
+                "backstage-plugin-weirkey-backend and set WEIRKEY_BACKSTAGE_PUBLIC_KEY instead"
             )
         return value
 

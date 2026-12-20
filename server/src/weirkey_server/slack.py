@@ -11,6 +11,7 @@ from typing import Any, Protocol
 import httpx
 
 from weirkey_server.models import AccessRequest, Actor, System
+from weirkey_server.schemas import is_hidden
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,11 @@ def verify_signature(
 def escape(text: str) -> str:
     """Escape Slack mrkdwn control characters so request text can't ping @channel or link."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def one_line(text: str) -> str:
+    """Show line breaks and other hidden characters as escapes, so text can't add lines."""
+    return "".join(c.encode("unicode_escape").decode() if is_hidden(c) else c for c in text)
 
 
 def duration_text(seconds: int) -> str:
@@ -86,9 +92,9 @@ class ApprovalCard:
         )
 
     def summary(self) -> str:
-        who = clip(escape(self.requester), 100)
+        who = clip(escape(one_line(self.requester)), 100)
         if self.on_behalf_of:
-            who += f" for {clip(escape(self.on_behalf_of), 100)}"
+            who += f" for {clip(escape(one_line(self.on_behalf_of)), 100)}"
         return f"Approval needed: request from {who}"
 
     def blocks(self) -> list[dict[str, Any]]:
@@ -97,12 +103,13 @@ class ApprovalCard:
 
         def show(text: str, limit: int) -> str:
             nonlocal complete
-            shown = clip(escape(text), limit)
-            complete = complete and shown == escape(text)
+            full = escape(one_line(text))
+            shown = clip(full, limit)
+            complete = complete and shown == full
             return shown
 
         if self.system:
-            lines.append(f"*System:* {clip(escape(self.system), 200)}")
+            lines.append(f"*System:* {clip(escape(one_line(self.system)), 200)}")
         if self.scope:
             resources = ", ".join(str(r) for r in self.scope.get("resources", []))
             action = show(str(self.scope.get("action")), 200)
@@ -112,7 +119,7 @@ class ApprovalCard:
             if params := self.scope.get("params"):
                 lines.append(f"*Params:* `{show(str(params), 600)}`")
         if self.reasons:
-            lines.append("*Policy:* " + clip(escape("; ".join(self.reasons)), 1000))
+            lines.append("*Policy:* " + clip(escape(one_line("; ".join(self.reasons))), 1000))
         lines.append(f"Request `{self.request_id}`")
         if not complete:
             # Approvers must see all they approve, so a clipped scope can only be denied here.

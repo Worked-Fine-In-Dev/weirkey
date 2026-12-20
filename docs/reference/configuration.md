@@ -3,8 +3,9 @@
 | Variable                          | Default                  |
 |-----------------------------------|--------------------------|
 | `WEIRKEY_DATABASE_URL`            | `sqlite:///./weirkey.db` |
-| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later revokes it) |
-| `WEIRKEY_EVIDENCE_KEY`            | unset (unkeyed SHA-256; set it in production) |
+| `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`   | unset (no admin created; unsetting it later retires the bootstrap admin) |
+| `WEIRKEY_EVIDENCE_KEY`            | required (the server won't start without it) |
+| `WEIRKEY_ALLOW_UNKEYED_EVIDENCE`  | `false` (`true` starts without the key, using unkeyed SHA-256; local trials only) |
 | `WEIRKEY_BOOTSTRAP_ADMIN_NAME`    | `admin`                  |
 | `WEIRKEY_MAX_REQUEST_TTL_SECONDS` | `28800`                  |
 | `WEIRKEY_DEFAULT_TOKEN_TTL_DAYS`  | `90`                     |
@@ -20,7 +21,7 @@
 | `WEIRKEY_SLACK_BOT_TOKEN`         | unset (no cards posted)  |
 | `WEIRKEY_SLACK_APPROVAL_CHANNEL`  | unset (no cards posted)  |
 | `WEIRKEY_SLACK_API_URL`           | `https://slack.com/api`  |
-| `WEIRKEY_BACKSTAGE_AUTH_URL`      | unset (Backstage sign-in off) |
+| `WEIRKEY_BACKSTAGE_PUBLIC_KEY`    | unset (Backstage sign-in off; the backend plugin's Ed25519 public key, PEM) |
 | `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
@@ -69,7 +70,10 @@
 
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY`, `WEIRKEY_RUNNER_TOKEN` and
 `WEIRKEY_ATLANTIS_RUNNER_TOKEN` must be at least 32 characters. Keep `WEIRKEY_EVIDENCE_KEY` stable: changing it
-makes existing events fail verification.
+makes existing events fail verification. The server also refuses to start without the key once
+the evidence log has been signed with one, even with `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true`, and
+refuses a key when the existing log was written without one: keep such a log with the opt-out,
+or start keyed evidence on a new database.
 
 **Identities.** Give each person one human actor; to link Slack or Backstage later, set
 `external_id` on that actor instead of creating another. Whoever created an actor, minted
@@ -83,8 +87,11 @@ creates admin B and B issues Sam's token, A can't approve Sam's requests, and ne
 anyone whose token B, A, or an admin B created issued. An admin's own request needs an
 approver whose token or link an admin outside its chain set up. The bootstrap admin is the
 root of trust: tokens and links it set up directly count, but control isn't traced through
-the admins it created. Since it can act as anyone it set up, use the bootstrap token only to
-create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Links made before
+the admins it created. So it can't approve requests, rotate its token, mint itself tokens or
+have a sign-in linked: its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the
+variable to rotate it). Since it can act as anyone it set up, use the bootstrap token only to
+create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey
+revokes every token the bootstrap admin holds and unlinks any sign-in it has. Links made before
 Weirkey recorded who set them, and requests submitted before then, count as set up by any
 admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
 admin set up every token, nothing can be approved through such a link until an admin the
