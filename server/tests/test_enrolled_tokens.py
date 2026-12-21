@@ -210,3 +210,16 @@ def test_downgrading_revokes_enrolled_tokens(
     with engine.connect() as conn:
         revoked = dict(conn.execute(text("SELECT id, revoked FROM api_tokens")).all())
     assert revoked == {"enrolled": 1, "minted": 0}
+
+
+def test_unset_keeps_an_enrolled_token_when_the_bootstrap_admin_minted_another(
+    client: TestClient, session: Session, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    ops, token = _enroll(client, "ops", is_admin=True)
+    minted = client.post(f"/v1/actors/{ops['id']}/tokens")
+    assert minted.status_code == 201, minted.text
+    with caplog.at_level(logging.WARNING):
+        _unset(session, settings)
+    assert "no admin can sign in" not in caplog.text
+    assert client.get("/v1/actors/me", headers=auth(token)).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(minted.json()["token"])).status_code == 401

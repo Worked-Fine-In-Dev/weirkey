@@ -95,14 +95,19 @@ def _minted_with_bootstrap_token(session: Session, admin: Actor) -> list[ApiToke
 
 
 def _minted_by(session: Session, holders: set[str]) -> list[ApiToken]:
-    """Tokens ``holders`` minted through no sign-in, and those minted with them, recursively."""
+    """Tokens ``holders`` minted through no sign-in, and those minted with them, recursively.
+
+    An enrolled token was minted by no one (its holder made it), so it isn't one of them.
+    """
     holders = set(holders)
     frontier = set(holders)
     found: dict[str, ApiToken] = {}
     while frontier:
         minted = session.scalars(
             select(ApiToken).where(
-                ApiToken.issued_by_id.in_(frontier), ApiToken.issued_via_external_id.is_(None)
+                ApiToken.issued_by_id.in_(frontier),
+                ApiToken.issued_via_external_id.is_(None),
+                ApiToken.enrolled_by_id.is_(None),
             )
         ).all()
         frontier = set()
