@@ -9,6 +9,20 @@ changes, which are listed in an upgrade guide.
 - The web UI and the Backstage plugin quote string parameters in the scope line and show
   control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
   direction-changing characters can't reorder the scope an approver reads.
+- **Terraform (breaking):** nothing reusable is left on disk between a plan and its apply. Once
+  Weirkey accepts a plan it may apply, the run key works no more and the plan step gets a
+  one-time apply ticket, bound to the run and the SHA-256 digest of the plan file, which is all it
+  leaves beside the plan. The apply step trades it, with the plan file's digest, for the apply
+  (`POST /v1/terraform/runs/{id}/apply` now takes `apply_ticket` and `plan_digest`, not
+  `run_key`); Atlantis's apply phase, which plans again, claims the run with it. On Atlantis it
+  works only once Weirkey has asked Atlantis to apply. An early ticket or a different plan file
+  fails the run; a wrong or used one is refused. Plans without `plan_digest` are refused, so
+  upgrade the `weirkey` on your runners with the server.
+- **Atlantis (breaking):** Weirkey's step running for a pull request or a fork with the Atlantis
+  runner token is refused with 403, fails the repository's open Atlantis runs, logs a warning and
+  records `terraform.shared_runner`: that Atlantis server runs untrusted code where Weirkey's runs
+  are applied. The Terraform guide and security model now require a separate Atlantis server and
+  OS user per trust level.
 - Collecting credentials or running a change no longer refuses the requester's token just
   because its issuer once issued an approver a different token. Each approval now records who
   issued the token or linked the sign-in it was made with (database migration), and only those
