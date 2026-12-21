@@ -8,8 +8,10 @@ if req["status"] == "approved":
     kubeconfig = wk.credentials(req["id"])["kubeconfig"]
 """
 
+import hashlib
 import json
 import os
+import secrets
 import time
 from collections.abc import Callable, Generator
 from typing import Any, Literal, Self
@@ -80,6 +82,12 @@ def scope(
         "duration_seconds": duration_seconds,
         "params": params or {},
     }
+
+
+def new_token() -> tuple[str, str]:
+    """A new API token and its SHA-256, for an admin to enroll (``add_actor(token_sha256=)``)."""
+    token = "wk_" + secrets.token_urlsafe(32)
+    return token, hashlib.sha256(token.encode()).hexdigest()
 
 
 def scope_differs(req: Request, system: str | None, wanted: dict[str, Any]) -> bool:
@@ -313,9 +321,14 @@ class Client:
         external_id: str | None = None,
         admin: bool = False,
         approver: bool = False,
+        token_sha256: str | None = None,
     ) -> dict[str, Any]:
-        """Create an actor (admin). The response's `token` is shown only once."""
-        body = {
+        """Create an actor (admin). The response's `token` is shown only once.
+
+        With `token_sha256` (from `new_token()`, run by the human it's for) the server enrolls
+        that token instead of minting one, and `token` is None. The server must allow it.
+        """
+        body: dict[str, Any] = {
             "name": name,
             "kind": kind,
             "owner_id": owner,
@@ -323,6 +336,8 @@ class Client:
             "is_admin": admin,
             "is_approver": approver,
         }
+        if token_sha256 is not None:
+            body["token_sha256"] = token_sha256
         result: dict[str, Any] = self._call("POST", "/v1/actors", json=body)
         return result
 

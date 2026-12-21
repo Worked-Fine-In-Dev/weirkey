@@ -86,6 +86,24 @@ def revoke_tokens(session: Session, actor: Actor) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def enroll_token(
+    session: Session, actor: Actor, by: Actor, token_hash: str, *, expires_at: datetime
+) -> ApiToken:
+    """Register a token ``actor`` made themselves, by its hash, so ``by`` never sees it.
+
+    It counts as the actor's own (issued by the actor), like a token rotated with no issuer.
+    """
+    row = ApiToken(
+        actor_id=actor.id,
+        token_hash=token_hash,
+        issued_by_id=actor.id,
+        expires_at=expires_at,
+        enrolled_by_id=by.id,
+    )
+    session.add(row)
+    return row
+
+
 def revoke_sign_in_tokens(session: Session, external_id: str) -> int:
     """Revoke the tokens minted through a sign-in, or with tokens that were.
 

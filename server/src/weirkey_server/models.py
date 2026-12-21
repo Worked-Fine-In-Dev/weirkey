@@ -99,6 +99,8 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # The sign-in (external_id) it was minted through, directly or with a token that was.
     issued_via_external_id: Mapped[str | None] = mapped_column(String(500), index=True)
+    # The admin who registered its hash: its holder made the token, so that admin never saw it.
+    enrolled_by_id: Mapped[str | None] = mapped_column(ForeignKey("actors.id"))
 
     actor: Mapped[Actor] = relationship(foreign_keys=[actor_id])
 
