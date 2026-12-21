@@ -168,3 +168,74 @@ def test_bootstrap_admin_cannot_approve(
     lead = make_actor("lead")
     r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
     assert r.status_code == 200, r.text
+
+
+def _admin(client: TestClient, name: str, headers: dict[str, str] | None = None) -> dict:  # type: ignore[type-arg]
+    r = client.post(
+        "/v1/actors", json={"name": name, "kind": "human", "is_admin": True}, headers=headers
+    )
+    assert r.status_code == 201, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def test_bootstrap_admin_requests_cant_be_approved(
+    client: TestClient,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Not even by an admin it set up through another admin, or one who minted itself a token."""
+    req = client.post("/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}).json()
+    assert req["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+
+    helper = _admin(client, "ops-helper")
+    own = client.post(f"/v1/actors/{helper['id']}/tokens", headers=auth(helper["token"]))
+    assert own.status_code == 201, own.text
+    first = _admin(client, "first")
+    nested = _admin(client, "nested", headers=auth(first["token"]))
+    for token in (helper["token"], own.json()["token"], nested["token"]):
+        r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
+        assert r.status_code == 403 and "bootstrap admin" in r.json()["detail"], r.text
+    r = client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"]))
+    assert r.status_code == 200 and r.json()["status"] == "denied", r.text
+
+
+def test_self_minted_token_keeps_its_issuer(
+    client: TestClient,
+    session: Session,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """An admin the bootstrap admin set up can't mint itself out of its control."""
+    bob = client.post("/v1/actors", json={"name": "bob", "kind": "human"}).json()
+    carol = _admin(client, "carol")
+    own = client.post(f"/v1/actors/{carol['id']}/tokens", headers=auth(carol["token"]))
+    assert own.status_code == 201, own.text
+    carol_actor = session.get(Actor, carol["id"])
+    assert carol_actor is not None
+    legacy = issue_token(session, carol_actor, issued_by=carol_actor, expires_at=None)[0]
+    session.commit()  # self-issued before minting for yourself kept the issuer
+
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(bob["token"]),
+    ).json()
+    assert req["status"] == "pending_approval"
+    url = f"/v1/requests/{req['id']}/approvals"
+    for token in (carol["token"], own.json()["token"], legacy):
+        r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
+        assert r.status_code == 403 and "segregation of duties" in r.json()["detail"], r.text
+
+
+def test_self_linked_sign_in_keeps_who_set_up_the_caller(
+    client: TestClient, session: Session
+) -> None:
+    me = client.get("/v1/actors/me").json()
+    carol = _admin(client, "carol")
+    r = client.patch(
+        f"/v1/actors/{carol['id']}",
+        json={"external_id": "slack:UCAROL"},
+        headers=auth(carol["token"]),
+    )
+    assert r.status_code == 200, r.text
+    linked = session.get(Actor, carol["id"])
+    assert linked is not None and linked.external_id_set_by_id == me["id"]
