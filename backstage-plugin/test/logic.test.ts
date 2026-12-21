@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor, WeirkeyRequest } from "../src/api.ts";
-import { canCancel, canDecide, canExecute, describeScope, policyReasons } from "../src/logic.ts";
+import { canDecide, describeScope, policyReasons } from "../src/logic.ts";
 
 const lee: Actor = { id: "lee", kind: "human", name: "lee", is_admin: false, is_approver: true };
 const dev: Actor = { id: "dev", kind: "human", name: "dev", is_admin: false, is_approver: false };
@@ -33,18 +33,6 @@ test("approvers can decide others' pending requests only", () => {
   const voted = req({ approvals: [{ approver_id: "lee", verdict: "approve", comment: null }] });
   assert.equal(canDecide(voted, lee), false, "already voted");
   assert.equal(canDecide(req(), { ...lee, kind: "agent" }), false, "agents never approve");
-});
-
-test("the requester can cancel and run their own requests", () => {
-  assert.equal(canCancel(req(), dev), true);
-  assert.equal(canCancel(req(), lee), false);
-  assert.equal(canCancel(req(), { ...lee, is_admin: true }), true);
-  assert.equal(canCancel(req({ status: "completed" }), dev), false);
-  assert.equal(canExecute(req(), dev), false);
-  assert.equal(canExecute(req({ status: "approved" }), dev), true);
-  assert.equal(canExecute(req({ status: "approved" }), lee), false);
-  const logs = { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 600 };
-  assert.equal(canExecute(req({ status: "approved", scope: logs }), dev), false, "credentials");
 });
 
 test("describes the scope and policy reasons", () => {

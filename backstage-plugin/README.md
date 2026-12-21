@@ -2,9 +2,11 @@
 
 # Weirkey for Backstage
 
-Ask for infrastructure access in plain language and approve your teammates' requests, right in
+Ask for infrastructure access in plain language and see what waits for your approval, right in
 Backstage. Everyone acts as themselves: Weirkey checks each person's Backstage sign-in, so
-nobody pastes tokens, and nobody can approve their own request.
+nobody pastes tokens. Approving, running and cancelling happen in Weirkey's
+[web UI](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/docs/guides/web-ui.md), in
+Slack or with the CLI.
 
 The plugin is for Backstage's new frontend system (`@backstage/frontend-plugin-api` 1.x).
 
@@ -67,9 +69,12 @@ Weirkey under a path, start Weirkey with that path as its root path.
 The backend plugin checks the user's Backstage sign-in, then calls Weirkey with an assertion it
 signs: it names the user, Weirkey, and the one method and path it is for, and expires after 60
 seconds. Weirkey never accepts a Backstage user token itself, because Backstage gives the same
-token to every proxy endpoint with `credentials: forward` and to every backend plugin. The
-backend plugin passes on only the calls this page makes, so it can't be used to mint tokens or
-change actors. Anyone who has the private key can act as any linked Backstage user, so keep it
+token to every proxy endpoint with `credentials: forward` and to every backend plugin. Any of
+those can still call the backend plugin with the token, as the user, while it is valid, so the
+backend plugin passes on only the calls this page makes: reading the user's requests and
+systems, and asking for access. It can't be used to approve, deny, run or cancel a request, mint
+tokens or change actors, and Weirkey refuses decisions from a Backstage sign-in whoever signed
+the assertion. Anyone who has the private key can act as any linked Backstage user, so keep it
 only in the Backstage backend and rotate it if it leaks: set a new key pair on both sides.
 
 **People:** link each person's existing Weirkey actor to their Backstage user entity:
@@ -85,8 +90,8 @@ An actor has one `external_id`, so a person linked to Slack can't also be linked
 
 - **Ask for access:** plain-language text, an optional system and a reason.
 - **Waiting for your approval:** pending requests you may decide, with the proposed scope and the
-  policy's reasons. Approve or deny.
-- **Your requests:** status of everything you asked for, with Cancel and, once approved, Run it
-  for changes Weirkey makes itself (restart, scale, Terraform).
+  policy's reasons. Approve or deny them in Weirkey's web UI or in Slack.
+- **Your requests:** status of everything you asked for. Run or cancel them in the web UI or
+  with the CLI.
 
 Credentials are never shown in Backstage. For read access, use the CLI.

@@ -84,35 +84,6 @@ def test_backstage_user_acts_as_the_linked_actor(client: TestClient, make_actor)
     assert r.json()["id"] == jane["id"]
 
 
-def test_backstage_approvals_keep_separation_of_duties(
-    client: TestClient,
-    make_actor,  # type: ignore[no-untyped-def]
-) -> None:
-    dev, lee = make_actor("dev"), make_actor("lee")
-    link(client, dev, "user:default/dev")
-    other = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
-    link(client, lee, "user:default/lee", by=other.json()["token"])
-    bot = make_actor("bot", kind="agent", owner_id=dev["id"])
-    prod = client.post(
-        "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
-    ).json()
-    token = client.post(f"/v1/actors/{bot['id']}/tokens").json()["token"]
-    req = client.post(
-        "/v1/requests",
-        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
-        headers=auth(token),
-    ).json()
-    assert req["status"] == "pending_approval"
-
-    approve = f"/v1/requests/{req['id']}/approvals"
-    yes = {"verdict": "approve"}
-    r = client.post(approve, json=yes, headers=signed_in("user:default/dev", "POST", approve))
-    assert r.status_code == 403, r.text
-    r = client.post(approve, json=yes, headers=signed_in("user:default/lee", "POST", approve))
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "approved"
-
-
 @pytest.mark.parametrize(
     "token",
     [
@@ -238,26 +209,32 @@ def test_a_backstage_link_with_an_unknown_linker_fails_closed(
     make_actor,  # type: ignore[no-untyped-def]
 ) -> None:
     ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
-    token = client.post(f"/v1/actors/{ops['id']}/tokens").json()["token"]
     lee = make_actor("lee")
-    link(client, lee, "user:default/lee")
+    lee_token = client.post(f"/v1/actors/{lee['id']}/tokens", headers=auth(ops["token"]))
+    lee_auth = auth(lee_token.json()["token"])
+    dev = make_actor("dev")
+    link(client, dev, "user:default/dev")
     with client.app.state.session_factory() as s:  # type: ignore[attr-defined]
-        s.execute(update(Actor).where(Actor.id == lee["id"]).values(external_id_set_by_id=None))
+        s.execute(update(Actor).where(Actor.id == dev["id"]).values(external_id_set_by_id=None))
         s.commit()
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
     ).json()
-    req = client.post(
-        "/v1/requests",
-        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
-        headers=auth(token),
-    ).json()
-    approve = f"/v1/requests/{req['id']}/approvals"
-    lee_login = signed_in("user:default/lee", "POST", approve)
-    assert client.post(approve, json={"verdict": "approve"}, headers=lee_login).status_code == 403
+
+    def ask() -> str:
+        r = client.post(
+            "/v1/requests",
+            json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
+            headers=signed_in("user:default/dev", "POST", "/v1/requests"),
+        )
+        assert r.status_code == 201, r.text
+        return f"/v1/requests/{r.json()['id']}/approvals"
+
+    approve = ask()
+    assert client.post(approve, json={"verdict": "approve"}, headers=lee_auth).status_code == 403
     other = client.post("/v1/actors", json={"kind": "human", "name": "ops2", "is_admin": True})
-    link(client, lee, "user:default/lee", by=other.json()["token"])
-    r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
+    link(client, dev, "user:default/dev", by=other.json()["token"])
+    r = client.post(ask(), json={"verdict": "approve"}, headers=lee_auth)
     assert r.status_code == 200, r.text
 
 
@@ -309,7 +286,7 @@ def test_a_forwarded_backstage_token_cannot_approve(
 ) -> None:
     # Backstage forwards the same user token to other proxy targets and backend plugins, so a
     # token replayed by one of them must not approve anything, nor may an assertion the plugin
-    # signed for another call.
+    # signed, for this call or another.
     lee = make_actor("lee")
     other = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
     link(client, lee, "user:default/lee", by=other.json()["token"])
@@ -338,8 +315,8 @@ def test_a_forwarded_backstage_token_cannot_approve(
 
     lee_login = signed_in("user:default/lee", "POST", approve)
     r = client.post(approve, json={"verdict": "approve"}, headers=lee_login)
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "approved"
+    assert r.status_code == 403, r.text
+    assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
 
 
 def test_the_path_is_checked_below_the_root_path(settings: Settings) -> None:
@@ -383,3 +360,55 @@ def test_configured_from_settings(settings: Settings) -> None:
     backstage = create_app(configured).state.backstage
     assert backstage.user_ref(assertion(), "GET", "/v1/actors/me") == "user:default/jane"
     assert backstage.user_ref(assertion(key=OTHER_KEY), "GET", "/v1/actors/me") is None
+
+
+def test_a_backstage_sign_in_cannot_decide_run_or_cancel(
+    client: TestClient,
+    make_actor,  # type: ignore[no-untyped-def]
+) -> None:
+    # The backend plugin signs an assertion for anyone holding the user's Backstage token, and
+    # Backstage forwards that token to proxy targets and other backend plugins, so a Backstage
+    # sign-in may view and ask but not approve, deny, run, cancel, re-scope or collect.
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True})
+    ops_token = ops.json()["token"]
+    dev, lee = make_actor("dev"), make_actor("lee")
+    link(client, dev, "user:default/dev")
+    link(client, lee, "user:default/lee", by=ops_token)
+    lee_token = client.post(f"/v1/actors/{lee['id']}/tokens", headers=auth(ops_token))
+    prod = client.post(
+        "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
+    ).json()
+    ask = signed_in("user:default/dev", "POST", "/v1/requests")
+    req = client.post(
+        "/v1/requests",
+        json={"text": "restart the payments pods for 30 minutes", "system_id": prod["id"]},
+        headers=ask,
+    ).json()
+    assert req["status"] == "pending_approval"
+
+    for verdict in ("approve", "deny"):
+        approve = f"/v1/requests/{req['id']}/approvals"
+        lee_login = signed_in("user:default/lee", "POST", approve)
+        r = client.post(approve, json={"verdict": verdict}, headers=lee_login)
+        assert r.status_code == 403, r.text
+        assert "web UI" in r.json()["detail"]
+    assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "pending_approval"
+
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(lee_token.json()["token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "approved"
+
+    for action, body in (
+        ("execute", None),
+        ("cancel", None),
+        ("credentials", None),
+        ("scope", {"system_id": prod["id"], "scope": req["scope"]}),
+    ):
+        path = f"/v1/requests/{req['id']}/{action}"
+        r = client.post(path, json=body, headers=signed_in("user:default/dev", "POST", path))
+        assert r.status_code == 403, f"{action}: {r.text}"
+    assert client.get(f"/v1/requests/{req['id']}").json()["status"] == "approved"

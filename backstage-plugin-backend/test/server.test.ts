@@ -89,7 +89,7 @@ async function status(path: string, token: string, method = "POST"): Promise<num
   return resp.status;
 }
 
-test("Backstage users ask and approve as themselves", { skip: !url || !keyFile }, async () => {
+test("Backstage users ask as themselves; approvals happen outside Backstage", { skip: !url || !keyFile }, async () => {
   const run = randomUUID().slice(0, 8);
   const devRef = `user:default/dev-${run}`;
   const leeRef = `user:default/lee-${run}`;
@@ -101,7 +101,7 @@ test("Backstage users ask and approve as themselves", { skip: !url || !keyFile }
   });
   // Whoever links a sign-in could use it, so a second admin links the approver's.
   const ops = await admin("POST", "/v1/actors", { kind: "human", name: `ops-${run}`, is_admin: true });
-  await admin(
+  const lee = await admin(
     "POST",
     "/v1/actors",
     { kind: "human", name: `lee-${run}`, external_id: `backstage:${leeRef}`, is_approver: true },
@@ -120,20 +120,27 @@ test("Backstage users ask and approve as themselves", { skip: !url || !keyFile }
     systemId: system.id,
   });
   assert.equal(req.status, "pending_approval");
-  await assert.rejects(dev.decide(req.id, "approve"), (err: WeirkeyError) => err.status === 403);
 
   // Neither Lee's Backstage token, as another proxy target receives it, nor an assertion the
-  // plugin signed for Lee's other calls, can approve.
+  // plugin signed for Lee's other calls, can approve, and the plugin doesn't pass approvals on.
   const approve = `/v1/requests/${req.id}/approvals`;
   assert.equal(await status(approve, backstageToken(leeRef)), 401);
-  const lee = signedInAs(leeRef);
-  await lee.me();
+  const leeInBackstage = signedInAs(leeRef);
+  assert.equal((await leeInBackstage.me()).name, `lee-${run}`);
   const meAssertion = (sent.at(-1)?.init.headers as Record<string, string>).Authorization!.slice(7);
   assert.equal(await status("/v1/actors/me", meAssertion, "GET"), 200);
   assert.equal(await status(approve, meAssertion), 401);
+  const sentBefore = sent.length;
+  const viaPlugin = await fetch(`${backendUrl}${approve}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${leeRef}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ verdict: "approve" }),
+  });
+  assert.equal(viaPlugin.status, 404);
+  assert.equal(sent.length, sentBefore);
 
-  const approved = await lee.decide(req.id, "approve");
-  assert.equal(approved.status, "approved");
+  // Lee approves with their own Weirkey credentials, as in the web UI.
+  assert.equal(await status(approve, lee.token), 200);
 
   await assert.rejects(signedInAs(`user:default/nobody-${run}`).me(), (err: WeirkeyError) => err.status === 401);
 });

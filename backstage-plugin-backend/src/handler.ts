@@ -7,13 +7,16 @@ export const ASSERTION_ISSUER = "backstage-plugin-weirkey-backend";
 export const ASSERTION_LIFETIME_SECONDS = 60;
 const MAX_BODY_BYTES = 64 * 1024;
 
-/** The Weirkey calls the frontend plugin makes; the handler passes on nothing else. */
+/**
+ * The Weirkey calls the frontend plugin makes; the handler passes on nothing else. No approving,
+ * running or cancelling: Backstage forwards the user's token to proxy endpoints and other backend
+ * plugins, and any of them could send it here.
+ */
 const ROUTES: readonly (readonly [string, RegExp])[] = [
   ["GET", /^\/v1\/actors\/me$/],
   ["GET", /^\/v1\/systems$/],
   ["GET", /^\/v1\/requests$/],
   ["POST", /^\/v1\/requests$/],
-  ["POST", /^\/v1\/requests\/[A-Za-z0-9-]+\/(?:approvals|cancel|execute)$/],
 ];
 
 type Handler = Parameters<HttpRouterService["use"]>[0];
@@ -26,7 +29,7 @@ export interface WeirkeyHandlerOptions {
   /** The Ed25519 private key (PEM) whose public key Weirkey has. */
   privateKey: string | KeyObject;
   fetch?: typeof fetch;
-  /** Unset by default: running a request takes as long as the change does. */
+  /** Unset by default. */
   timeoutMs?: number;
 }
 
