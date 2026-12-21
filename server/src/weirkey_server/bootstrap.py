@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from weirkey_server import evidence
 from weirkey_server.auth import hash_token, revoke_sign_in_tokens
 from weirkey_server.config import Settings
-from weirkey_server.models import Actor, ActorKind, ApiToken
+from weirkey_server.models import Actor, ActorKind, ApiToken, utcnow
 
 BOOTSTRAP_EXTERNAL_ID = "weirkey:bootstrap-admin"
 
@@ -88,6 +88,11 @@ def _minted_with_bootstrap_token(session: Session, admin: Actor) -> list[ApiToke
     a token minted through a sign-in (its issued_via_external_id) came from that sign-in instead.
     Revoked tokens count too: they could mint while they were live.
     """
+    return _bootstrap_chain(session, admin)[1]
+
+
+def _bootstrap_chain(session: Session, admin: Actor) -> tuple[set[str], list[ApiToken]]:
+    """Who holds or held a token minted with the bootstrap token (see above), and those tokens."""
     holders = {admin.id}
     frontier = {admin.id}
     found: dict[str, ApiToken] = {}
@@ -103,7 +108,31 @@ def _minted_with_bootstrap_token(session: Session, admin: Actor) -> list[ApiToke
             if token.actor_id not in holders:
                 holders.add(token.actor_id)
                 frontier.add(token.actor_id)
-    return list(found.values())
+    return holders, list(found.values())
+
+
+def minted_with_bootstrap_token(session: Session, token: ApiToken | None) -> bool:
+    """Whether ``token`` is the bootstrap admin's, or was minted with a token that was, through
+    no sign-in: whoever holds the bootstrap token could have used it."""
+    if token is None or token.issued_via_external_id is not None:
+        return False
+    admin = bootstrap_admin(session)
+    if admin is None:
+        return False
+    if token.actor_id == admin.id or token.issued_by_id is None:
+        return True
+    return token.issued_by_id in _bootstrap_chain(session, admin)[0]
+
+
+def bootstrap_chain_is_live(session: Session, admin: Actor) -> bool:
+    """Whether the bootstrap admin, or anyone it minted a token for through no sign-in, holds
+    such a token that still works: whoever holds the bootstrap token could use it."""
+    now = utcnow()
+    held = session.scalars(
+        select(ApiToken).where(ApiToken.actor_id == admin.id, ApiToken.revoked.is_(False))
+    ).all()
+    tokens = [*held, *_minted_with_bootstrap_token(session, admin)]
+    return any(not t.revoked and (t.expires_at is None or t.expires_at > now) for t in tokens)
 
 
 def _revoke_bootstrap_token(session: Session) -> None:
