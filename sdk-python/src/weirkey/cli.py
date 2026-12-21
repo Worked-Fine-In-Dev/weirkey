@@ -15,7 +15,7 @@ import httpx
 import typer
 
 from weirkey import login as signin
-from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError
+from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError, scope_differs
 from weirkey.client import scope as make_scope
 from weirkey.terraform_step import app as terraform_app
 
@@ -288,13 +288,7 @@ def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict
 def _check_scope(
     client: Client, req: dict[str, Any], system: str | None, explicit: dict[str, Any]
 ) -> None:
-    got = req.get("scope") or {}
-    if (
-        req.get("system_id") != system
-        or got.get("action") != explicit["action"]
-        or sorted(got.get("resources") or []) != sorted(explicit["resources"])
-        or (got.get("params") or {}) != (explicit.get("params") or {})
-    ):
+    if scope_differs(req, system, explicit):
         client.cancel(req["id"])
         _fail(f"the approved scope differs from the one asked for; cancelled request {req['id']}")
 
