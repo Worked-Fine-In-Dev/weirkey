@@ -141,7 +141,7 @@ jobs:
   # required reviewer approves the run. These jobs wait at the same time and are approved together.
   # Only this job can mint the PyPI identity, so it runs no build code and checks out nothing.
   pypi:
-    needs: build
+    needs: [build, release-page]
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -197,7 +197,7 @@ jobs:
           done
 
   image-and-chart:
-    needs: [check, build]
+    needs: [check, build, release-page]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.image.outputs.digest }}

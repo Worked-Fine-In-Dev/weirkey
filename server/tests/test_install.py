@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "server-requirements.sh"
@@ -107,3 +108,21 @@ def test_releases_publish_the_requirements_file_with_the_release() -> None:
     assert "gh release upload" not in release
     assert "--clobber" not in release
     assert "grep -m1 '^WEIRKEY_VERSION=' README.md" in release
+
+
+def test_nothing_publishes_unless_release_page_claimed_the_tag() -> None:
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]
+    publishing = [name for name, job in jobs.items() if "environment" in job]
+    assert publishing
+
+    def needs(job: str) -> list[str]:
+        found = jobs[job].get("needs", [])
+        return [found] if isinstance(found, str) else list(found)
+
+    for name in publishing:
+        pending, upstream = needs(name), set()
+        while pending:
+            job = pending.pop()
+            upstream.add(job)
+            pending.extend(needs(job))
+        assert "release-page" in upstream, name
