@@ -6,6 +6,28 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- The web UI and the Backstage plugin quote string parameters in the scope line and show
+  control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
+  direction-changing characters can't reorder the scope an approver reads.
+- **Terraform (breaking):** nothing reusable is left on disk between a plan and its apply. Once
+  Weirkey accepts a plan it may apply, the run key works no more and the plan step gets a
+  one-time apply ticket, bound to the run and the SHA-256 digest of the plan file, which is all it
+  leaves beside the plan. The apply step trades it, with the plan file's digest, for the apply
+  (`POST /v1/terraform/runs/{id}/apply` now takes `apply_ticket` and `plan_digest`, not
+  `run_key`); Atlantis's apply phase, which plans again, claims the run with it. On Atlantis it
+  works only once Weirkey has asked Atlantis to apply. An early ticket or a different plan file
+  fails the run; a wrong or used one is refused. Plans without `plan_digest` are refused, so
+  upgrade the `weirkey` on your runners with the server.
+- **Atlantis (breaking):** Weirkey's step running for a pull request or a fork with the Atlantis
+  runner token is refused with 403, fails the repository's open Atlantis runs, logs a warning and
+  records `terraform.shared_runner`: that Atlantis server runs untrusted code where Weirkey's runs
+  are applied. The Terraform guide and security model now require a separate Atlantis server and
+  OS user per trust level.
+- Collecting credentials or running a change no longer refuses the requester's token just
+  because its issuer once issued an approver a different token. Each approval now records who
+  issued the token or linked the sign-in it was made with (database migration), and only those
+  people are checked. Approvals recorded before this upgrade are still checked against
+  everyone who could ever act as the approver.
 - **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
   `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
   to start without the key once the evidence log has been signed with one, and with a key when
@@ -13,7 +35,8 @@ changes, which are listed in an upgrade guide.
   evidence on a new database.
 - The Python and TypeScript clients, and so the CLI and every integration, send the API token
   only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
-  `http://` URL to another host now fails before any request.
+  `http://` URL to another host now fails before any request. So does the `weirkey terraform`
+  step, which sends the runner token: it stops before it reads the token.
 - Collecting credentials (`POST /v1/requests/{id}/credentials`) or running a change
   (`/execute`) returns 403 when the caller's token or sign-in was issued or linked by an approver
   of the request or by anyone who controls an approver's credentials, directly or through an
@@ -76,6 +99,12 @@ changes, which are listed in an upgrade guide.
   unlinks any sign-in it has. The bootstrap admin can no longer approve requests, rotate its
   token, get tokens minted for it or have a sign-in linked; approve as an admin it created, and
   change the variable to rotate its token.
+- **Security fix:** requests made by the bootstrap admin, or by its agents, can't be approved:
+  make requests as an admin it created. A token an admin mints for itself
+  (`POST /v1/actors/{id}/tokens` on itself) or a sign-in it links for itself
+  (`PATCH /v1/actors/{id}`) now counts as issued or linked by whoever set up the credential it
+  used, as rotating does, and is refused if Weirkey doesn't know who that was. Tokens admins
+  minted for themselves before count as set up by everyone who could act as that admin.
 - `weirkey terraform plan` and `apply` keep the run key off disk while Terraform runs, for
   Atlantis and for CI jobs that plan and apply in separate steps, so Terraform code can't use it
   to report a run's outcome. If Atlantis reports a failed apply for a run marked applied, the

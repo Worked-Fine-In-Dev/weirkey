@@ -307,6 +307,40 @@
         "title": "ActorWithToken",
         "type": "object"
       },
+      "ApplyStart": {
+        "description": "The apply ticket the accepted plan gave, and the digest of the plan about to be applied.",
+        "properties": {
+          "apply_ticket": {
+            "maxLength": 100,
+            "title": "Apply Ticket",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "plan_digest": {
+            "description": "SHA-256 of the saved plan file, in hex.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apply_ticket",
+          "plan_digest"
+        ],
+        "title": "ApplyStart",
+        "type": "object"
+      },
       "ApplyStarted": {
         "description": "The apply may start; report its outcome with `apply_token`.",
         "properties": {
@@ -470,7 +504,7 @@
         "type": "object"
       },
       "ClaimedRun": {
-        "description": "The run this step serves. `run_key` is set only for the step that claimed it first: send\nit with every later call for this run, including the apply phase's claim. The key a CI\npipeline was started with works no more.",
+        "description": "The run this step serves. `run_key` is set for the step that claimed it first, or with an\napply ticket: send it with this step's plan and failure reports. The key a CI pipeline was\nstarted with, and the ticket, work no more.",
         "properties": {
           "action": {
             "title": "Action",
@@ -769,6 +803,19 @@
             ],
             "title": "Commit"
           },
+          "plan_digest": {
+            "anyOf": [
+              {
+                "description": "SHA-256 of the saved plan file, in hex.",
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Digest"
+          },
           "resource_changes": {
             "items": {
               "$ref": "#/components/schemas/PlannedResource"
@@ -808,6 +855,7 @@
         "type": "object"
       },
       "PlanVerdict": {
+        "description": "Whether the step may apply the plan. If so, `apply_ticket` starts that apply once, for\nthis plan file only; the run key works no more.",
         "properties": {
           "action": {
             "title": "Action",
@@ -816,6 +864,17 @@
           "apply": {
             "title": "Apply",
             "type": "boolean"
+          },
+          "apply_ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Ticket"
           },
           "changes": {
             "anyOf": [
@@ -1223,6 +1282,19 @@
       "RunClaim": {
         "description": "Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.\n\nEither way the step's branch must be the one Weirkey ran the pipeline on.",
         "properties": {
+          "apply_ticket": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The apply ticket an accepted plan gave, which claims the run again once (Atlantis's apply phase plans again).",
+            "title": "Apply Ticket"
+          },
           "branch": {
             "anyOf": [
               {
@@ -1474,37 +1546,6 @@
           "scope"
         ],
         "title": "ScopeUpdate",
-        "type": "object"
-      },
-      "StepReport": {
-        "properties": {
-          "commit": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Commit"
-          },
-          "run_key": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The run key; required.",
-            "title": "Run Key"
-          }
-        },
-        "title": "StepReport",
         "type": "object"
       },
       "StepResult": {
@@ -3026,7 +3067,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/StepReport"
+                "$ref": "#/components/schemas/ApplyStart"
               }
             }
           },

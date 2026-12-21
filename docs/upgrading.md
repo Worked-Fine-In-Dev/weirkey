@@ -19,6 +19,10 @@ change. Read this before upgrading a 0.1 deployment.
   use the bootstrap token only to create the first admins, have a second admin set up
   approvers, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`
   ([Configuration](reference/configuration.md)).
+- **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
+  A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
+  whoever set up the credential it used; tokens minted that way before upgrading count as set
+  up by everyone who could act as that admin.
 - **Sign-ins linked before 0.2** count as linked by any admin, where the evidence log doesn't
   show who linked them. Nothing can be approved through such a link until an admin the request
   doesn't involve re-sends the actor's `external_id` (`PATCH /v1/actors/{id}`). Requests
@@ -52,6 +56,14 @@ change. Read this before upgrading a 0.1 deployment.
   reporting its outcome all need it, so update Weirkey's steps in your pipelines to 0.2 (the
   `actions/terraform` step, the `weirkey` package and the example pipeline templates) together
   with the server.
+- **Applies need a one-time apply ticket.** Once Weirkey accepts a plan, the run key works no
+  more: the plan step leaves an apply ticket, bound to the plan file's digest, for the apply step.
+  A step older than 0.2 sends no digest and its plan is refused, so upgrade the `weirkey` on your
+  runners and Atlantis servers with the server.
+- **Atlantis servers that plan pull requests can't run Weirkey's runs.** When Weirkey's step
+  runs for a pull request with the Atlantis runner token, Weirkey refuses it and fails the
+  repository's open Atlantis runs. Run a separate Atlantis server and OS user for pull requests'
+  plans ([Terraform](guides/terraform.md#atlantis)).
 - **Atlantis has its own runner token.** Set `WEIRKEY_ATLANTIS_RUNNER_TOKEN` on the server and
   give the same value to the Weirkey step on Atlantis as `WEIRKEY_RUNNER_TOKEN`.
 - **Runners must not run as root.** Run Weirkey's Terraform jobs only on customer-owned,

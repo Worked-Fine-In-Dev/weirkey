@@ -9,7 +9,7 @@ from tests.conftest import auth
 from weirkey_server.api.app import create_app
 from weirkey_server.errors import ExecutorError, InvalidInputError
 from weirkey_server.execution import RUN_GRACE, Credential, Grant, sweep
-from weirkey_server.models import AccessRequest, RequestStatus, utcnow
+from weirkey_server.models import AccessRequest, Approval, RequestStatus, utcnow
 
 SECRET = "token-that-must-never-be-stored"
 
@@ -563,3 +563,64 @@ def test_an_admin_who_issued_the_approvers_token_cannot_collect_with_one_for_the
     assert fake.issued == []
     r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
     assert r.status_code == 201, r.text
+
+
+def _approved_with_an_old_token_from_the_requesters_admin(client, make_actor, staging, action):  # type: ignore[no-untyped-def]
+    """Admin A set dev up and once issued lead a token, since revoked. lead approves with a
+    token from their own admin, which A doesn't control."""
+    a = client.post("/v1/actors", json={"kind": "human", "name": "a", "is_admin": True}).json()
+    dev = client.post(
+        "/v1/actors", json={"kind": "human", "name": "dev"}, headers=auth(a["token"])
+    ).json()
+    lead = make_actor("lead")
+    client.post(f"/v1/actors/{lead['id']}/tokens", headers=auth(a["token"]))
+    lead_admin = client.post(
+        "/v1/actors", json={"kind": "human", "name": "lead-admin-2", "is_admin": True}
+    ).json()
+    r = client.delete(f"/v1/actors/{lead['id']}/tokens", headers=auth(lead_admin["token"]))
+    assert r.status_code == 200, r.text
+    for_lead = client.post(
+        f"/v1/actors/{lead['id']}/tokens", headers=auth(lead_admin["token"])
+    ).json()
+    scope = {"action": action, "resources": ["deployment/payments"], "duration_seconds": 900}
+    body = {"system_id": staging["id"], "scope": scope}
+    rid = client.post("/v1/requests", json=body, headers=auth(dev["token"])).json()["id"]
+    r = client.post(
+        f"/v1/requests/{rid}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(for_lead["token"]),
+    )
+    assert r.json()["status"] == "approved", r.text
+    return dev, rid
+
+
+@pytest.mark.parametrize(
+    ("action", "path", "ok"),
+    [
+        ("kubernetes.rollout_restart", "credentials", 201),
+        ("kubernetes.scale", "execute", 200),
+    ],
+)
+def test_a_token_from_whoever_issued_an_approver_an_unused_token_still_collects_and_runs(  # type: ignore[no-untyped-def]
+    client, fake, make_actor, staging, action, path, ok
+) -> None:
+    dev, rid = _approved_with_an_old_token_from_the_requesters_admin(
+        client, make_actor, staging, action
+    )
+    r = client.post(f"/v1/requests/{rid}/{path}", headers=auth(dev["token"]))
+    assert r.status_code == ok, r.text
+
+
+def test_an_approval_recorded_before_its_credential_was_is_checked_against_every_issuer(  # type: ignore[no-untyped-def]
+    client, fake, make_actor, staging
+) -> None:
+    dev, rid = _approved_with_an_old_token_from_the_requesters_admin(
+        client, make_actor, staging, "kubernetes.rollout_restart"
+    )
+    with client.app.state.session_factory() as session:
+        approval = session.query(Approval).filter_by(request_id=rid).one()
+        approval.credential_controller_ids = None
+        session.commit()
+    r = client.post(f"/v1/requests/{rid}/credentials", headers=auth(dev["token"]))
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"]
+    assert fake.issued == []
