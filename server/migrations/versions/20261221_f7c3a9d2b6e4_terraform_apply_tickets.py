@@ -1,7 +1,7 @@
 """terraform apply tickets
 
 Revision ID: f7c3a9d2b6e4
-Revises: e5b2f8a1c3d7
+Revises: f3c6a9d2b8e4
 Create Date: 2026-12-21 12:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "f7c3a9d2b6e4"
-down_revision: str | None = "e5b2f8a1c3d7"
+down_revision: str | None = "f3c6a9d2b8e4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
