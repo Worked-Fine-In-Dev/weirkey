@@ -1,0 +1,42 @@
+{
+  "realm": "weirkey",
+  "enabled": true,
+  "accessTokenLifespan": 3600,
+  "clients": [
+    {
+      "clientId": "weirkey",
+      "publicClient": true,
+      "fullScopeAllowed": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["http://localhost:8000/ui/"],
+      "webOrigins": ["http://localhost:8000"],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true",
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "7d3f1c2a-5b8e-4a6d-9c0f-1e2a3b4c5d01",
+      "username": "ops",
+      "email": "ops@example.com",
+      "emailVerified": true,
+      "firstName": "Ops",
+      "lastName": "Admin",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "ops-trial-password", "temporary": false}]
+    },
+    {
+      "id": "7d3f1c2a-5b8e-4a6d-9c0f-1e2a3b4c5d02",
+      "username": "sec",
+      "email": "sec@example.com",
+      "emailVerified": true,
+      "firstName": "Sec",
+      "lastName": "Admin",
+      "enabled": true,
+      "credentials": [{"type": "password", "value": "sec-trial-password", "temporary": false}]
+    }
+  ]
+}

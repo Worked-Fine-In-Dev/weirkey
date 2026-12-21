@@ -90,13 +90,13 @@ jobs:
               - backstage-plugin/**
               - backstage-plugin-backend/**
               - scripts/e2e-server.sh
-              - scripts/dev-oidc.py
+              - deploy/keycloak/**
             typescript:
               - *server
               - policies/**
               - sdk-typescript/**
               - scripts/e2e-server.sh
-              - scripts/dev-oidc.py
+              - deploy/keycloak/**
             kubernetes:
               - *server
             helm:
