@@ -1192,7 +1192,7 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
                     "serviceAccountRef": {"external": "x@acme-weirkey.iam.gserviceaccount.com"}
                 },
             },
-            {},
+            {"allow_service_accounts": ["x@acme-weirkey.iam.gserviceaccount.com"]},
         ),
         (
             {
@@ -1201,7 +1201,7 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
                     "serviceAccountRef": {"external": "x@acme-weirkey.iam.gserviceaccount.com"}
                 },
             },
-            {},
+            {"allow_service_accounts": ["X@acme-weirkey.iam.gserviceaccount.com"]},
         ),
         (
             {
@@ -1214,7 +1214,15 @@ def test_kcc_plan_refuses_refs_outside_the_project(spec: dict[str, Any], match: 
                     "bq": "bq-123456789@bigquery-encryption.iam.gserviceaccount.com",
                 },
             },
-            {"project_number": "123456789"},
+            {
+                "project_number": "123456789",
+                "allow_service_accounts": [
+                    "service-123456789@gcp-sa-pubsub.iam.gserviceaccount.com",
+                    "123456789-compute@developer.gserviceaccount.com",
+                    "service-123456789@gs-project-accounts.iam.gserviceaccount.com",
+                    "bq-123456789@bigquery-encryption.iam.gserviceaccount.com",
+                ],
+            },
         ),
         ({"resourceRef": {"name": "logs"}, "resourceID": "acme-logs"}, {"allow_resource_id": True}),
         (
@@ -1323,7 +1331,8 @@ def test_kcc_plan_allows_a_domain_scoped_projects_accounts() -> None:
         "serviceAccountRef": {"external": "x@proj.example.com.iam.gserviceaccount.com"},
     }
     annotations = {"cnrm.cloud.google.com/project-id": "example.com:proj"}
-    assert kcc_plan(spec, annotations=annotations)["spec"] == spec
+    accounts = ["x@proj.example.com.iam.gserviceaccount.com"]
+    assert kcc_plan(spec, annotations=annotations, allow_service_accounts=accounts)["spec"] == spec
 
 
 @pytest.mark.parametrize("fields", ["networkRef", ["resourceRef"], ["labels"], [1]])
@@ -1477,6 +1486,79 @@ def test_kcc_plan_allows_the_systems_own_bare_project(
 def test_kcc_plan_refuses_bad_allow_job_kinds(kinds: Any) -> None:
     with pytest.raises(InvalidInputError, match="config.allow_job_kinds"):
         kcc_plan_kind(BQ_JOBS, bq_query("SELECT 1"), allow_job_kinds=kinds)
+
+
+GCE_VMS = "computeinstances.compute.cnrm.cloud.google.com"
+OWN_SA = "cnrm-system@acme-weirkey.iam.gserviceaccount.com"
+
+
+def gce_vm(account: str) -> dict[str, Any]:
+    return {
+        "machineType": "e2-small",
+        "zone": "europe-west1-b",
+        "metadata": [{"key": "startup-script", "value": "gcloud storage cp ..."}],
+        "serviceAccount": {
+            "serviceAccountRef": {"external": account},
+            "scopes": ["cloud-platform"],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        GCE_VMS,
+        "computeinstancetemplates.compute.cnrm.cloud.google.com",
+        "runjobs.run.cnrm.cloud.google.com",
+        "runservices.run.cnrm.cloud.google.com",
+        "cloudfunctionsfunctions.cloudfunctions.cnrm.cloud.google.com",
+        "cloudschedulerjobs.cloudscheduler.cnrm.cloud.google.com",
+        "workflowsworkflows.workflows.cnrm.cloud.google.com",
+        "cloudbuildtriggers.cloudbuild.cnrm.cloud.google.com",
+        "dataprocclusters.dataproc.cnrm.cloud.google.com",
+    ],
+)
+def test_kcc_plan_refuses_kinds_that_run_code_without_allow_job_kinds(kind: str) -> None:
+    with pytest.raises(InvalidInputError, match="allow_job_kinds"):
+        kcc_plan_kind(kind, {"x": 1})
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        gce_vm(OWN_SA),
+        gce_vm(OWN_SA.upper()),
+        gce_vm("other@acme-weirkey.iam.gserviceaccount.com"),
+        {"x": {"member": "serviceAccount:cnrm-system%40acme-weirkey.iam.gserviceaccount.com"}},
+        {"x": {"member": f"serviceAccount:{OWN_SA}"}},
+        {"x": {f"serviceAccount:{OWN_SA}": "roles/owner"}},
+    ],
+)
+def test_kcc_plan_refuses_unlisted_service_accounts(spec: dict[str, Any]) -> None:
+    with pytest.raises(InvalidInputError, match="config.allow_service_accounts"):
+        kcc_plan_kind(GCE_VMS, spec, allow_job_kinds=[GCE_VMS])
+
+
+def test_kcc_plan_allows_listed_service_accounts() -> None:
+    spec = {**gce_vm(OWN_SA), "labels": {"by": "x@acme-prod.iam.gserviceaccount.com"}}
+    plan = kcc_plan_kind(
+        GCE_VMS, spec, allow_job_kinds=[GCE_VMS], allow_service_accounts=[OWN_SA.upper()]
+    )
+    assert plan["spec"] == spec
+
+
+def test_kcc_plan_listing_doesnt_allow_other_projects_accounts() -> None:
+    other = "x@acme-prod.iam.gserviceaccount.com"
+    with pytest.raises(InvalidInputError, match="only in project acme-weirkey"):
+        kcc_plan_kind(
+            GCE_VMS, gce_vm(other), allow_job_kinds=[GCE_VMS], allow_service_accounts=[other]
+        )
+
+
+@pytest.mark.parametrize("accounts", [OWN_SA, ["x@example.com"], [1]])
+def test_kcc_plan_refuses_bad_allow_service_accounts(accounts: Any) -> None:
+    with pytest.raises(InvalidInputError, match="config.allow_service_accounts must"):
+        kcc_plan({"resourceRef": {"name": "logs"}}, allow_service_accounts=accounts)
 
 
 def test_kcc_delete_of_a_job_kind_needs_no_opt_in() -> None:

@@ -114,15 +114,43 @@ table names in `table` fields (a Pub/Sub subscription's `bigqueryConfig.table`) 
 `` `acme-prod.payments.ledger` ``, `` `acme-prod`.payments ``, `[acme-prod:payments.ledger]` and
 any other `<a>.<b>.<c>` whose first part isn't the system's project are refused, so qualify
 tables in your own project with its ID, and reach struct fields through an alias as `(t.a).b`.
-Kinds that run SQL or a job from the spec (`bigqueryjobs.bigquery.cnrm.cloud.google.com`,
-`bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com`,
-`dataflowjobs.dataflow.cnrm.cloud.google.com` and
-`dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com`) can't be applied unless the system's
-config lists them in `allow_job_kinds`, even when they are in `kinds`: SQL can build a table
-name at run time (`EXECUTE IMMEDIATE`), or name another project without a `-`
-(`DELETE FROM acmeprod.payments`), and a job reads whatever its identity can, so no check of the
+Kinds that run SQL, a job or code from the spec can't be applied unless the system's config
+lists them in `allow_job_kinds`, even when they are in `kinds`:
+
+- BigQuery jobs and data transfers: `bigqueryjobs.bigquery.cnrm.cloud.google.com` and
+  `bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com`.
+- Dataflow and Dataproc: `dataflowjobs.dataflow.cnrm.cloud.google.com`,
+  `dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com`,
+  `dataprocclusters.dataproc.cnrm.cloud.google.com` and
+  `dataprocworkflowtemplates.dataproc.cnrm.cloud.google.com`.
+- Compute Engine VMs and templates, whose startup scripts run as the VM's service account:
+  `computeinstances.compute.cnrm.cloud.google.com`,
+  `computeinstancetemplates.compute.cnrm.cloud.google.com` and
+  `computeregioninstancetemplates.compute.cnrm.cloud.google.com`.
+- Cloud Run and Cloud Functions: `runservices.run.cnrm.cloud.google.com`,
+  `runjobs.run.cnrm.cloud.google.com`,
+  `cloudfunctionsfunctions.cloudfunctions.cnrm.cloud.google.com` and
+  `cloudfunctions2functions.cloudfunctions2.cnrm.cloud.google.com`.
+- Scheduled and triggered calls: `cloudschedulerjobs.cloudscheduler.cnrm.cloud.google.com`,
+  `workflowsworkflows.workflows.cnrm.cloud.google.com` and
+  `cloudbuildtriggers.cloudbuild.cnrm.cloud.google.com`.
+
+SQL can build a table name at run time (`EXECUTE IMMEDIATE`), or name another project without a
+`-` (`DELETE FROM acmeprod.payments`), and a job or program reaches whatever its service account
+can (a default account, such as Compute Engine's, when the spec names none), so no check of the
 spec keeps it in one project. List them only for a system whose Config Connector identity, and
-the jobs' service accounts, reach nothing outside its project. A `projectRef`, or a
+every service account in its project, reach nothing outside it.
+
+Service accounts pick whose access a resource's code runs with, so a request may name only the
+service account emails listed in the system's `config.allow_service_accounts`, e.g.
+`["app@acme-weirkey.iam.gserviceaccount.com"]`, anywhere in the spec outside `labels`, `tags` and
+`annotations`. That includes accounts in the system's own project, Config Connector's own
+account and Google's service agents (`service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com`):
+any other text with `gserviceaccount.com` in it is refused. Listing an account never allows one
+from another project. Never list Config Connector's account, or one with rights outside the
+project. If `kinds` includes `iamserviceaccounts.iam.cnrm.cloud.google.com`, a request can take
+over an existing account of the project by creating an object with its name, and then name that
+object in a `serviceAccountRef`; so keep powerful accounts out of the project. A `projectRef`, or a
 reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
 `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. Other

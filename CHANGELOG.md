@@ -6,6 +6,12 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- **Config Connector (breaking):** a request may name only the service accounts listed in the
+  system's `config.allow_service_accounts`, even ones in the system's own project. Kinds that run
+  code as a service account, such as Compute Engine VMs and instance templates, Cloud Run,
+  Cloud Functions, Cloud Scheduler, Workflows, Cloud Build triggers and Dataproc, now need
+  `config.allow_job_kinds` like BigQuery and Dataflow jobs. See
+  [Cloud resources](docs/guides/cloud-controllers.md).
 - **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
   `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
   to start without the key once the evidence log has been signed with one, and with a key when

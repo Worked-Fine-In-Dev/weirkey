@@ -705,16 +705,32 @@ KCC_TABLE_NAME = re.compile(
     r"(?<![\w.$:-])((?:(?:[\w-]+\.)+[a-z][\w-]*:)?(?:[a-z][\w-]*|\d+))([.:])([\w$-]+)(\.[\w$*-]+)?",
     re.I,
 )
-# Kinds that run SQL or a job from the spec as Config Connector's identity (or a chosen one), so
-# they reach whatever that identity can; queries can build table names no check can see.
+# Kinds that run SQL, a job or code from the spec as Config Connector's identity or a service
+# account (a default one when the spec names none), so they reach whatever that account can;
+# queries can build table names no check can see, and code can call any Google API.
 KCC_JOB_KINDS = frozenset(
     {
         "bigqueryjobs.bigquery.cnrm.cloud.google.com",
         "bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com",
         "dataflowjobs.dataflow.cnrm.cloud.google.com",
         "dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com",
+        "computeinstances.compute.cnrm.cloud.google.com",
+        "computeinstancetemplates.compute.cnrm.cloud.google.com",
+        "computeregioninstancetemplates.compute.cnrm.cloud.google.com",
+        "runservices.run.cnrm.cloud.google.com",
+        "runjobs.run.cnrm.cloud.google.com",
+        "cloudfunctionsfunctions.cloudfunctions.cnrm.cloud.google.com",
+        "cloudfunctions2functions.cloudfunctions2.cnrm.cloud.google.com",
+        "cloudschedulerjobs.cloudscheduler.cnrm.cloud.google.com",
+        "workflowsworkflows.workflows.cnrm.cloud.google.com",
+        "cloudbuildtriggers.cloudbuild.cnrm.cloud.google.com",
+        "dataprocclusters.dataproc.cnrm.cloud.google.com",
+        "dataprocworkflowtemplates.dataproc.cnrm.cloud.google.com",
     }
 )
+# Anything a service account email could be written in: text between separators such as `:` in
+# `serviceAccount:x@...` or `/` in `projects/p/serviceAccounts/x@...`.
+KCC_ACCOUNT_TOKEN = re.compile(r"[^\s:/,;=\"'`()\[\]{}<>]+")
 # Google-owned service agent domains that name the project only by number.
 KCC_AGENT_DOMAINS = frozenset(
     {
@@ -813,6 +829,14 @@ class KccExecutor(ControllerExecutor):
                 "config.allow_job_kinds must list resource types, "
                 'e.g. ["bigqueryjobs.bigquery.cnrm.cloud.google.com"]'
             )
+        accounts = grant.system_config.get("allow_service_accounts") or []
+        if not isinstance(accounts, list) or not all(
+            isinstance(a, str) and KCC_ACCOUNT.fullmatch(a) for a in accounts
+        ):
+            raise InvalidInputError(
+                "config.allow_service_accounts must list service account emails, "
+                'e.g. ["app@my-project.iam.gserviceaccount.com"]'
+            )
         kinds = set()
         for ref in plan["resources"]:
             plural, group, _ = parse_resource(ref, self.group_suffix, self.example)
@@ -822,9 +846,10 @@ class KccExecutor(ControllerExecutor):
                 kind = f"{plural}.{group}"
                 if kind in KCC_JOB_KINDS and kind not in jobs:
                     raise InvalidInputError(
-                        f"{kind} runs the SQL or job in its spec as Config Connector's identity, "
-                        "which may reach other projects; list it in config.allow_job_kinds only "
-                        f"if that identity reaches nothing outside {project}"
+                        f"{kind} runs the SQL, job or code in its spec as Config Connector's "
+                        "identity or a service account, which may reach other projects; list it "
+                        "in config.allow_job_kinds only if those accounts reach nothing outside "
+                        f"{project}"
                     )
         sql = any(group.startswith("bigquery") for _, group in kinds)
         spec = plan.get("spec") or {}
@@ -834,6 +859,12 @@ class KccExecutor(ControllerExecutor):
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
                 f"only in project {project}"
+            )
+        unlisted = _kcc_unlisted_accounts(spec, "", frozenset(a.lower() for a in accounts))
+        if unlisted:
+            raise InvalidInputError(
+                f"spec can't set {', '.join(dict.fromkeys(unlisted))}: {grant.system_name} lets "
+                "requests name only the service accounts in config.allow_service_accounts"
             )
         if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
             # Names the cloud resource apart from the object, so a create could adopt any of them.
@@ -906,6 +937,29 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
         else:
             field = k if k.endswith(("Ref", "Refs")) else None
             found += _kcc_escapes(v, here, scope, field)
+    return found
+
+
+def _kcc_unlisted_accounts(node: Any, path: str, allowed: frozenset[str]) -> list[str]:
+    """Where a spec names a service account not in `allowed`, outside labels, tags and
+    annotations. A service account picks whose access a resource's code runs with, so even one
+    in the system's project, such as Config Connector's own, must be listed. Anything naming
+    `gserviceaccount.com` that isn't exactly a listed email, say `x%40p.iam...`, counts too."""
+    if isinstance(node, str):
+        tokens = KCC_ACCOUNT_TOKEN.findall(node.lower())
+        bad = any("gserviceaccount.com" in t and t not in allowed for t in tokens)
+        return [path] if bad else []
+    found: list[str] = []
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _kcc_unlisted_accounts(v, f"{path}[{i}]", allowed)
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            here = f"{path}.{k}" if path else str(k)
+            if str(k).lower() in FREE_FORM:
+                continue
+            found += _kcc_unlisted_accounts(k, here, allowed)
+            found += _kcc_unlisted_accounts(v, here, allowed)
     return found
 
 
