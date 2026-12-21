@@ -508,7 +508,13 @@ def approve(
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")
 
     session.add(
-        Approval(request_id=req.id, approver_id=approver.id, verdict=verdict, comment=comment)
+        Approval(
+            request_id=req.id,
+            approver_id=approver.id,
+            verdict=verdict,
+            comment=comment,
+            credential_controller_ids=[controlled_by] if controlled_by is not None else [],
+        )
     )
     evidence.record(
         session,

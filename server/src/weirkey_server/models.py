@@ -178,6 +178,8 @@ class Approval(Base):
     approver_id: Mapped[str] = mapped_column(ForeignKey("actors.id"))
     verdict: Mapped[ApprovalVerdict] = mapped_column(_enum(ApprovalVerdict))
     comment: Mapped[str | None] = mapped_column(Text)
+    # Who minted the token (or linked the sign-in) the approver used; None: made before recording.
+    credential_controller_ids: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 

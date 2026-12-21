@@ -12,6 +12,11 @@ changes, which are listed in an upgrade guide.
   Cloud Functions, Cloud Scheduler, Workflows, Cloud Build triggers and Dataproc, now need
   `config.allow_job_kinds` like BigQuery and Dataflow jobs. See
   [Cloud resources](docs/guides/cloud-controllers.md).
+- Collecting credentials or running a change no longer refuses the requester's token just
+  because its issuer once issued an approver a different token. Each approval now records who
+  issued the token or linked the sign-in it was made with (database migration), and only those
+  people are checked. Approvals recorded before this upgrade are still checked against
+  everyone who could ever act as the approver.
 - **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
   `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
   to start without the key once the evidence log has been signed with one, and with a key when
