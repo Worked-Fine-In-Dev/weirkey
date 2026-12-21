@@ -45,6 +45,10 @@ describes.
   the admins it created, since whoever held it saw them, and unlinks any sign-in it has.
   Admins sign in for new credentials, and approvals work. With no OIDC, or no admin linked,
   nobody can sign in; the server warns, and setting the token again recovers.
+- **Sock-puppet admins, when enrolled tokens are on.** With
+  `WEIRKEY_ALLOW_ENROLLED_TOKENS=true`, whoever enrolls admins decides who they are, and Weirkey
+  can't tell two enrolled admins apart from one person holding both tokens
+  ([Signing in without OIDC](#signing-in-without-oidc)).
 - **Code that shares a runner with Weirkey's step.** Terraform's providers, modules and
   `external` programs run as the step's OS user, and file permissions don't keep anything from
   that user. A runner that also runs untrusted code, such as an Atlantis server that plans pull
@@ -83,6 +87,41 @@ credential:
 to the requester. Weirkey makes the change itself, or asks your runner or controller to, and
 records the outcome.
 
+## Signing in without OIDC
+
+OIDC is the way admins sign in, and the only one on by default. For a team whose identity
+provider isn't ready yet, `WEIRKEY_ALLOW_ENROLLED_TOKENS=true` lets admins sign in with a token
+they make themselves instead:
+
+1. Each first admin runs `weirkey token new` on their own machine and keeps the token. It
+   prints the token's SHA-256, and nothing is sent anywhere.
+2. They give only the SHA-256 to the holder of the bootstrap token, who runs
+   `weirkey actors add ops --admin --token-sha256 <sha256>`.
+3. Unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` and restart. Enrolled tokens are kept, since the
+   bootstrap token's holder never saw them, and they count as a way to sign in, so the server
+   doesn't warn about a lockout.
+
+Enrolled tokens expire like other tokens (`WEIRKEY_DEFAULT_TOKEN_TTL_DAYS`), and
+`weirkey token rotate` renews one before it does. Only humans can enroll one, and a hash already
+in use is refused.
+
+**Risks, and why it's off by default:**
+
+- **One person can be several admins.** Weirkey can't tell whether two enrolled admins are two
+  people. Whoever enrolls them can make two tokens, enroll both, and approve their own
+  requests once the bootstrap token is unset: segregation of duties then depends on trusting
+  that person, not on Weirkey. With OIDC, your identity provider vouches for each person.
+- **No MFA, no offboarding.** An enrolled token is a bearer token on someone's laptop. Nothing
+  checks a second factor, and leaving your company doesn't revoke it: disable the actor in
+  Weirkey.
+- **The SHA-256 must come from its maker.** Take it from the admin over a channel you trust. A
+  hash someone else made enrolls their token.
+
+Configure OIDC as soon as you can, link each admin to their sign-in, then turn this off. On the
+next start with `WEIRKEY_ALLOW_ENROLLED_TOKENS` unset, Weirkey revokes every enrolled token and
+every token minted with one, directly or not, other than through a sign-in, recording
+`token.revoked` for each. Turning it on again revives none of them.
+
 ## What the evidence log guarantees
 
 Every request, AI proposal, policy decision, approval, change, credential issue and revocation
@@ -108,6 +147,7 @@ event and the previous event's hash. The newest event (the chain head) carries i
   write-protected.
 - Configure OIDC, create the first admins with the bootstrap token, link their sign-ins, then
   unset it and have them sign in: unsetting it revokes every token it minted.
+- Leave `WEIRKEY_ALLOW_ENROLLED_TOKENS` unset (off) once OIDC works.
 - Set `WEIRKEY_CONNECTORS` to the connectors you use, and grant only the permissions their
   guides list.
 - Put production systems in their own Weirkey systems, so policy can treat them differently,

@@ -12,6 +12,10 @@ Set `WEIRKEY_OIDC_ISSUER` and `WEIRKEY_OIDC_CLIENT_ID` on the server, then link 
 the value of their `sub` claim: `weirkey actors update <id> --external-id oidc:00u1abcd`. If
 nobody is linked yet, `weirkey login` prints the command to run.
 
+OIDC is the recommended sign-in. Until your provider is ready, admins can instead sign in with
+tokens they make and enroll by hash, if you turn that on:
+[Signing in without OIDC](../security.md#signing-in-without-oidc).
+
 | Provider | Issuer | Client setup |
 |---|---|---|
 | Okta | `https://<org>.okta.com/oauth2/default` | Native app with the Device Authorization and Refresh Token grants |

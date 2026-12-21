@@ -6,6 +6,14 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- Admins can sign in without OIDC until a team's identity provider is ready, if
+  `WEIRKEY_ALLOW_ENROLLED_TOKENS=true` (off by default): each makes a token with
+  `weirkey token new`, and an admin enrolls only its SHA-256 with
+  `weirkey actors add NAME --token-sha256`. Enrolled tokens survive unsetting the bootstrap
+  token and count against the lockout warning. Since one person can enroll several admins and
+  approve their own requests, starting with the setting off revokes every enrolled token and every
+  token minted with one. OIDC stays the recommended sign-in; see
+  [Signing in without OIDC](docs/security.md#signing-in-without-oidc).
 - **Breaking, security fix:** unsetting `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` revokes every token
   the bootstrap token minted, directly or with a token it minted (such as those its admins
   issued with the tokens it created for them), recording `token.revoked` for each; tokens minted

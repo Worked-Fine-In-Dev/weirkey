@@ -20,6 +20,12 @@ no admin is linked to a sign-in, nobody can: the server logs a warning on every 
 recover by setting the token again (a new value), linking the admins and unsetting it
 ([Security](../security.md)).
 
+No identity provider yet? With `WEIRKEY_ALLOW_ENROLLED_TOKENS=true`, each first admin makes their
+own token with `weirkey token new` and you enroll only its SHA-256 in step 3
+(`weirkey actors add ops --admin --token-sha256 <sha256>`). It's off by default because one
+person can enroll several admins and approve their own requests; read
+[Signing in without OIDC](../security.md#signing-in-without-oidc) and switch to OIDC when you can.
+
 ## From PyPI
 
 Requires Python 3.12 or newer and the [GitHub CLI](https://cli.github.com/) (`gh`). For production, use the [container image](#docker) or the

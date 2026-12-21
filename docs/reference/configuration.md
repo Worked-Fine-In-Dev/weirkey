@@ -25,6 +25,7 @@
 | `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
+| `WEIRKEY_ALLOW_ENROLLED_TOKENS`   | `false` (`true` lets admins sign in with tokens they made and enrolled by hash, until OIDC is ready; read the [risks](../security.md#signing-in-without-oidc) first) |
 | `WEIRKEY_UI_ENABLED`              | `true` (web UI at `/ui/`) |
 | `WEIRKEY_CONNECTORS`              | unset (every built-in connector; see [Choose connectors](../deploy/connectors.md)) |
 | `WEIRKEY_KUBECONFIG`              | unset (`~/.kube/config`) |

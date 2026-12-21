@@ -72,6 +72,7 @@ export interface paths {
          *
          *     The new token keeps the issuer and sign-in of the one used to rotate: whoever minted your
          *     token could have rotated it too, so rotating never makes it count as independently yours.
+         *     An enrolled token stays enrolled, so turning enrolled tokens off still revokes it.
          */
         post: operations["rotate_my_token_v1_actors_me_tokens_post"];
         delete?: never;
@@ -449,6 +450,11 @@ export interface components {
              * @description Lifetime of the first token; defaults to the server's.
              */
             token_expires_in_days?: number | null;
+            /**
+             * Token Sha256
+             * @description Enroll a token the human made themselves (`weirkey token new`) by its SHA-256, instead of minting one; needs WEIRKEY_ALLOW_ENROLLED_TOKENS=true.
+             */
+            token_sha256?: string | null;
         };
         /**
          * ActorKind
@@ -512,8 +518,11 @@ export interface components {
             name: string;
             /** Owner Id */
             owner_id: string | null;
-            /** Token */
-            token: string;
+            /**
+             * Token
+             * @description None when the token was enrolled by its hash.
+             */
+            token: string | null;
             /** Token Expires At */
             token_expires_at: string | null;
         };

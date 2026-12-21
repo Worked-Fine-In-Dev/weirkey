@@ -15,7 +15,15 @@ import httpx
 import typer
 
 from weirkey import login as signin
-from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError, scope_differs
+from weirkey.client import (
+    DEFAULT_URL,
+    UNSET,
+    Client,
+    Unset,
+    WeirkeyError,
+    new_token,
+    scope_differs,
+)
 from weirkey.client import scope as make_scope
 from weirkey.terraform_step import app as terraform_app
 
@@ -575,6 +583,14 @@ def actors_add(
     approver: Annotated[
         bool, typer.Option(help="Let this human approve other people's requests.")
     ] = False,
+    token_sha256: Annotated[
+        str | None,
+        typer.Option(
+            "--token-sha256",
+            help="Enroll the token this human made with `weirkey token new`, by its SHA-256, "
+            "instead of printing a new one. Off unless the server allows enrolled tokens.",
+        ),
+    ] = None,
     as_json: JsonOpt = False,
 ) -> None:
     """Create an actor and print its API token (admin)."""
@@ -588,10 +604,13 @@ def actors_add(
             external_id=external_id,
             admin=admin,
             approver=approver,
+            token_sha256=token_sha256,
         )
     )
     if as_json:
         _print_json(actor)
+    elif actor["token"] is None:
+        typer.echo(f"id:    {actor['id']}\ntoken: enrolled; only its maker has it")
     else:
         typer.echo(f"id:    {actor['id']}\ntoken: {actor['token']}")
 
@@ -653,6 +672,17 @@ def actors_issue_token(actor_id: str, expires_in_days: ExpiresOpt = None) -> Non
 def token_rotate(expires_in_days: ExpiresOpt = None) -> None:
     """Revoke all your tokens and print a new one that only you have seen."""
     typer.echo(_api(lambda c: c.rotate_token(expires_in_days=expires_in_days)))
+
+
+@token_app.command("new")
+def token_new() -> None:
+    """Make a token on this machine for an admin to enroll: print it and its SHA-256.
+
+    Keep the token; give only the SHA-256 to the admin who runs
+    `weirkey actors add NAME --token-sha256 SHA256`. Nothing is sent to the server.
+    """
+    token, digest = new_token()
+    typer.echo(f"token:  {token}\nsha256: {digest}")
 
 
 @token_app.command("list")

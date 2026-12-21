@@ -111,6 +111,19 @@
             ],
             "description": "Lifetime of the first token; defaults to the server's.",
             "title": "Token Expires In Days"
+          },
+          "token_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enroll a token the human made themselves (`weirkey token new`) by its SHA-256, instead of minting one; needs WEIRKEY_ALLOW_ENROLLED_TOKENS=true.",
+            "title": "Token Sha256"
           }
         },
         "required": [
@@ -275,8 +288,16 @@
             "title": "Owner Id"
           },
           "token": {
-            "title": "Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None when the token was enrolled by its hash.",
+            "title": "Token"
           },
           "token_expires_at": {
             "anyOf": [
@@ -2073,7 +2094,7 @@
         ]
       },
       "post": {
-        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer and sign-in of the one used to rotate: whoever minted your\ntoken could have rotated it too, so rotating never makes it count as independently yours.",
+        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer and sign-in of the one used to rotate: whoever minted your\ntoken could have rotated it too, so rotating never makes it count as independently yours.\nAn enrolled token stays enrolled, so turning enrolled tokens off still revokes it.",
         "operationId": "rotate_my_token_v1_actors_me_tokens_post",
         "requestBody": {
           "content": {

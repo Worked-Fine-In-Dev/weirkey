@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
+    # Off: admins sign in with OIDC. On: they may also sign in with tokens they enrolled by hash.
+    allow_enrolled_tokens: bool = False
     ui_enabled: bool = True
     # Unset enables every built-in connector; see weirkey_server.connectors.
     connectors: str | None = None
