@@ -191,7 +191,7 @@ def create_app(
         with session_factory() as session:
             refuse_mismatched_evidence_key(session, key)
             refuse_orphaned_requests(session, app.state.executors, app.state.known_connectors)
-            ensure_bootstrap_admin(session, settings)
+            ensure_bootstrap_admin(session, settings, oidc=oidc is not None)
         # In the background: stalled Kubernetes calls mustn't keep health checks from passing.
         app.state.recovering = threading.Thread(
             target=recover, args=(app.state.executors,), name="weirkey-recover", daemon=True

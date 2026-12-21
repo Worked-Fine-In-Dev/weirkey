@@ -15,7 +15,8 @@ imagePullSecrets: []
 # (e.g. by GitOps tools) don't, so run `kubectl rollout restart` after changing them there.
 secrets:
   # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
-  # Remove it once you have created your own admins: unsetting it revokes every bootstrap admin token.
+  # Remove it once your own admins exist and are linked to their OIDC sign-ins: unsetting it
+  # revokes every token it minted, directly or through the admins it created.
   WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
   # Required. Keys the evidence hash chain; 32+ characters, keep it stable and out of the database.
   # Save it: the volume survives `helm uninstall`, and a reinstall must reuse the same key.

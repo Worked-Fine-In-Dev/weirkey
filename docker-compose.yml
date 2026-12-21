@@ -32,8 +32,11 @@ services:
       WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey@postgres:5432/weirkey
       PGPASSWORD: ${WEIRKEY_POSTGRES_PASSWORD:?set WEIRKEY_POSTGRES_PASSWORD}
       WEIRKEY_OPA_URL: http://127.0.0.1:8181
-      # Passed on only while set: unset it once the first admins exist, or approvals are refused.
+      # Passed on only while set: unset it once the first admins exist and are linked to their
+      # OIDC sign-ins, or approvals are refused. Unsetting it revokes every token it minted.
       WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:
+      WEIRKEY_OIDC_ISSUER:
+      WEIRKEY_OIDC_CLIENT_ID:
       WEIRKEY_EVIDENCE_KEY: ${WEIRKEY_EVIDENCE_KEY:?set WEIRKEY_EVIDENCE_KEY}
     ports:
       - "127.0.0.1:8000:8000"
