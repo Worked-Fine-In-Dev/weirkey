@@ -71,7 +71,7 @@ ask and wait for a decision, but it has no way to approve.
 | [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
 | [Slack](guides/slack.md) | Approve and deny from a channel |
 | [TypeScript SDK](guides/sdk-typescript.md) | Node.js, Deno and Bun |
-| [Backstage](guides/backstage.md) · [OIDC sign-in](guides/oidc.md) | Ask and approve as yourself, signed in with Backstage, Okta, Entra ID or Google |
+| [Backstage](guides/backstage.md) · [OIDC sign-in](guides/oidc.md) | Ask from Backstage, and ask and approve as yourself signed in with Okta, Entra ID or Google |
 | [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
 | [Terraform](guides/terraform.md) | Approved, plan-checked runs on your own Terraform runners |
 | [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |

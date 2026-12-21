@@ -84,6 +84,7 @@ TokenDep = Annotated[ApiToken, Depends(current_token)]
 class Caller:
     actor: Actor
     token: ApiToken | None  # None when signed in with a Backstage or OIDC token
+    via_backstage: bool = False
 
     @property
     def sign_in(self) -> str | None:
@@ -125,7 +126,7 @@ def current_caller(
         if backstage is not None and ref is not None:
             actor = backstage.actor_for(session, ref)
             if actor is not None:
-                return Caller(actor, None)
+                return Caller(actor, None, via_backstage=True)
         elif oidc is not None and sub is not None:
             actor = oidc.actor_for(session, sub)
             if actor is not None:
@@ -142,6 +143,26 @@ def current_caller(
 
 
 CallerDep = Annotated[Caller, Depends(current_caller)]
+
+
+def deciding_caller(caller: CallerDep) -> Caller:
+    """A caller who may change a request that was already asked: decide, re-scope, run, cancel
+    or collect it.
+
+    Not a Backstage sign-in: the backend plugin signs an assertion for whoever presents the
+    user's Backstage token, and Backstage forwards that token to every proxy endpoint with
+    `credentials: forward` and to other backend plugins. A Backstage sign-in views and asks.
+    """
+    if caller.via_backstage:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "a Backstage sign-in can only view and ask for access; approve, deny, run or cancel "
+            "in the Weirkey web UI, Slack or the CLI",
+        )
+    return caller
+
+
+DecidingCallerDep = Annotated[Caller, Depends(deciding_caller)]
 
 
 def current_actor(caller: CallerDep) -> Actor:

@@ -11,13 +11,21 @@ For each call it:
 1. checks the caller's Backstage credentials and refuses anything but a signed-in user, such as
    another plugin's service token or a cookie;
 2. passes on only the calls the frontend plugin makes: who am I, systems, requests, and
-   asking, approving, cancelling and running a request;
+   asking for access;
 3. sends Weirkey an assertion signed with its own Ed25519 key, naming the user's entity ref,
    the audience `weirkey`, and the method and path of this call, valid for 60 seconds.
 
 Weirkey checks the assertion against `WEIRKEY_BACKSTAGE_PUBLIC_KEY` and acts as the human actor
-linked to `backstage:<user entity ref>`. An assertion is no use for a different call, and a
-Backstage token forwarded to some other service is no use to Weirkey at all.
+linked to `backstage:<user entity ref>`. An assertion is no use for a different call, and
+Weirkey refuses a Backstage user token sent to it directly.
+
+The plugin can't tell the Backstage page from anything else that holds the user's token, and
+Backstage forwards that token to every proxy endpoint with `credentials: forward` and to other
+backend plugins. Whoever receives it can call this plugin as the user while the token is valid:
+read the user's requests and systems, and ask for access in their name. So the plugin never
+passes on approving, denying, running or cancelling, and Weirkey refuses those, and re-scoping
+and collecting credentials, from a Backstage sign-in. Approvers decide in Weirkey's web UI, in
+Slack or with the CLI.
 
 ## Install
 

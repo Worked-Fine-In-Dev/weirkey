@@ -60,9 +60,6 @@ export interface WeirkeyApi {
   systems(): Promise<System[]>;
   requests(options?: { status?: RequestStatus; mine?: boolean }): Promise<WeirkeyRequest[]>;
   request(input: NewRequest): Promise<WeirkeyRequest>;
-  decide(id: string, verdict: "approve" | "deny", comment?: string): Promise<WeirkeyRequest>;
-  cancel(id: string): Promise<WeirkeyRequest>;
-  execute(id: string): Promise<WeirkeyRequest>;
 }
 
 export const weirkeyApiRef = createApiRef<WeirkeyApi>({ id: "plugin.weirkey" });
@@ -77,12 +74,12 @@ export class WeirkeyError extends Error {
   }
 }
 
-const seg = encodeURIComponent;
-
 /**
  * Calls Weirkey as the signed-in user through the Weirkey backend plugin
  * (`backstage-plugin-weirkey-backend`). The backend plugin checks the user's Backstage token and
  * calls Weirkey with its own signed assertion, so Weirkey never receives the Backstage token.
+ * It can view and ask only: approving, running and cancelling happen in Weirkey's web UI, Slack
+ * or the CLI, since Backstage forwards the user's token to other services that could replay it.
  */
 export class WeirkeyClient implements WeirkeyApi {
   readonly #discovery: Pick<DiscoveryApi, "getBaseUrl">;
@@ -118,21 +115,6 @@ export class WeirkeyClient implements WeirkeyApi {
       system_id: input.systemId ?? null,
       justification: input.justification ?? null,
     });
-  }
-
-  decide(id: string, verdict: "approve" | "deny", comment?: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/approvals`, {
-      verdict,
-      comment: comment ?? null,
-    });
-  }
-
-  cancel(id: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/cancel`);
-  }
-
-  execute(id: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/execute`);
   }
 
   async #call<T>(method: string, path: string, body?: unknown): Promise<T> {

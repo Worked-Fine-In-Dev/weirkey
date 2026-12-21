@@ -105,6 +105,14 @@ changes, which are listed in an upgrade guide.
   `weirkey.privateKey` in Backstage, and remove the `/weirkey` proxy endpoint; the server
   refuses to start with `WEIRKEY_BACKSTAGE_AUTH_URL` set. See the
   [Backstage plugin](backstage-plugin/README.md).
+- **Breaking, security fix:** a Backstage sign-in can only view and ask. Weirkey returns 403
+  when it approves, denies, re-scopes, runs, cancels or collects a request, and the backend
+  plugin no longer passes those calls on. The plugin signs an assertion for anyone who holds a
+  user's Backstage token, and Backstage forwards that token to every proxy endpoint with
+  `credentials: forward` and to other backend plugins, so any of them could approve as the user.
+  The Backstage page lists requests waiting for you and points to the
+  [web UI](docs/guides/web-ui.md), Slack or the CLI to decide, run or cancel them; `decide`,
+  `cancel` and `execute` are gone from the frontend plugin's `WeirkeyApi`.
 - Unsetting `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` revokes every token the bootstrap admin holds and
   unlinks any sign-in it has. The bootstrap admin can no longer approve requests, rotate its
   token, get tokens minted for it or have a sign-in linked; approve as an admin it created, and

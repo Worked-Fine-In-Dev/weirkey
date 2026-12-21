@@ -24,7 +24,7 @@ export const weirkeyPage = PageBlueprint.make({
   },
 });
 
-/** Ask for infrastructure access and approve teammates' requests, signed in as yourself. */
+/** Ask for infrastructure access and see what waits for your approval, signed in as yourself. */
 export default createFrontendPlugin({
   pluginId: "weirkey",
   title: "Weirkey",

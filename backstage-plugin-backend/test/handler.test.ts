@@ -100,18 +100,18 @@ test("calls Weirkey with a signed assertion instead of the user's Backstage toke
 test("each assertion names its own method and path, without the query", async () => {
   const { handler, calls } = setup();
   await call(handler, "GET", "/v1/requests?status=pending_approval&mine=true");
-  await call(handler, "POST", "/v1/requests/0b6c-11ef/approvals", '{"verdict":"approve"}');
+  await call(handler, "POST", "/v1/requests", '{"text":"read logs"}');
   assert.equal(calls[0]?.url, `${BASE}/v1/requests?status=pending_approval&mine=true`);
   assert.equal(claimsOf(calls[0]!.init).htu, "/v1/requests");
-  assert.equal(calls[1]?.init.body, '{"verdict":"approve"}');
+  assert.equal(calls[1]?.init.body, '{"text":"read logs"}');
   assert.equal((calls[1]?.init.headers as Record<string, string>)["Content-Type"], "application/json");
   assert.equal(claimsOf(calls[1]!.init).htm, "POST");
-  assert.equal(claimsOf(calls[1]!.init).htu, "/v1/requests/0b6c-11ef/approvals");
+  assert.equal(claimsOf(calls[1]!.init).htu, "/v1/requests");
 });
 
-test("a long Terraform run isn't cut short", async () => {
-  const { handler, calls } = setup({ responses: [json({ status: "succeeded" })] });
-  await call(handler, "POST", "/v1/requests/r1/execute");
+test("no timeout unless one is set", async () => {
+  const { handler, calls } = setup();
+  await call(handler, "GET", "/v1/requests");
   assert.equal(calls[0]?.init.signal, undefined);
   assert.equal(calls[0]?.init.body, undefined);
 });
@@ -124,8 +124,9 @@ test("passes on only the calls the frontend plugin makes", async () => {
     ["POST", "/v1/actors"],
     ["DELETE", "/v1/requests/r1"],
     ["GET", "/v1/requests/r1/approvals"],
-    ["POST", "/v1/requests/..%2Fr1/approvals"],
-    ["POST", "/v1/requests/r1/approvals/x"],
+    ["POST", "/v1/requests/r1/scope"],
+    ["POST", "/v1/requests/r1/credentials"],
+    ["POST", "/v1/requests/x"],
     ["GET", "/v1/actors/me/"],
   ] as const) {
     assert.deepEqual(await call(handler, method, url), { next: true, error: undefined }, `${method} ${url}`);
@@ -133,9 +134,24 @@ test("passes on only the calls the frontend plugin makes", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("approving, running and cancelling aren't passed on, even for a signed-in user", async () => {
+  // Backstage forwards the user's token to proxy targets and other backend plugins, so whoever
+  // holds it could call these through the plugin. Approvers use the web UI or Slack instead.
+  const { handler, calls } = setup();
+  for (const [url, body] of [
+    ["/v1/requests/r1/approvals", '{"verdict":"approve"}'],
+    ["/v1/requests/r1/approvals", '{"verdict":"deny"}'],
+    ["/v1/requests/r1/execute", undefined],
+    ["/v1/requests/r1/cancel", undefined],
+  ] as const) {
+    assert.deepEqual(await call(handler, "POST", url, body), { next: true, error: undefined }, url);
+  }
+  assert.equal(calls.length, 0);
+});
+
 test("only signed-in users get through", async () => {
   const { handler, calls } = setup({ principal: { type: "service", subject: "plugin:catalog" } });
-  const out = await call(handler, "POST", "/v1/requests/r1/approvals", '{"verdict":"approve"}');
+  const out = await call(handler, "POST", "/v1/requests", '{"text":"read logs"}');
   assert.ok(out.next && out.error instanceof NotAllowedError);
   assert.equal(calls.length, 0);
 });
@@ -143,15 +159,15 @@ test("only signed-in users get through", async () => {
 test("Weirkey's errors pass through; redirects and failures don't", async () => {
   const { handler } = setup({
     responses: [
-      json({ detail: "segregation of duties" }, 403),
+      json({ detail: "no such system" }, 404),
       new Response(null, { status: 302, headers: { Location: "https://evil.example/" } }),
       new TypeError("fetch failed"),
     ],
   });
-  assert.deepEqual(await call(handler, "POST", "/v1/requests/r1/approvals", "{}"), {
+  assert.deepEqual(await call(handler, "POST", "/v1/requests", "{}"), {
     next: false,
-    status: 403,
-    body: '{"detail":"segregation of duties"}',
+    status: 404,
+    body: '{"detail":"no such system"}',
   });
   assert.equal((await call(handler, "GET", "/v1/systems")).status, 502);
   assert.deepEqual(await call(handler, "GET", "/v1/systems"), {

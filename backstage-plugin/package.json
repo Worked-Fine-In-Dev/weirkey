@@ -1,7 +1,7 @@
 {
   "name": "backstage-plugin-weirkey",
   "version": "0.3.0",
-  "description": "Backstage plugin for Weirkey: ask for infrastructure access in plain language and approve teammates' requests, signed in as yourself.",
+  "description": "Backstage plugin for Weirkey: ask for infrastructure access in plain language and see what waits for your approval, signed in as yourself.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

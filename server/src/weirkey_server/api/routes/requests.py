@@ -6,6 +6,7 @@ from weirkey_server import execution, lifecycle
 from weirkey_server.api.deps import (
     ActorDep,
     CallerDep,
+    DecidingCallerDep,
     ExecutorsDep,
     NotifierDep,
     PolicyDep,
@@ -85,7 +86,7 @@ def get_request(request_id: str, actor: ActorDep, session: SessionDep) -> Access
 def set_scope(
     request_id: str,
     body: ScopeUpdate,
-    caller: CallerDep,
+    caller: DecidingCallerDep,
     session: SessionDep,
     policy: PolicyDep,
     settings: SettingsDep,
@@ -106,7 +107,7 @@ def set_scope(
 
 @router.post("/{request_id}/approvals", response_model=RequestOut)
 def approve(
-    request_id: str, body: ApprovalCreate, caller: CallerDep, session: SessionDep
+    request_id: str, body: ApprovalCreate, caller: DecidingCallerDep, session: SessionDep
 ) -> AccessRequest:
     actor = caller.actor
     req = lifecycle.load_for_update(session, actor, request_id)
@@ -119,7 +120,7 @@ def approve(
 
 @router.post("/{request_id}/cancel", response_model=RequestOut)
 def cancel(
-    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: DecidingCallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> AccessRequest:
     req = execution.cancel(session, caller.actor, request_id, executors, caller.token)
     session.refresh(req)
@@ -128,7 +129,7 @@ def cancel(
 
 @router.post("/{request_id}/execute", response_model=RequestOut)
 def execute(
-    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: DecidingCallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> AccessRequest:
     """Have Weirkey make the approved change itself (restart, scale). No credentials are issued."""
     req = execution.run(session, caller.actor, request_id, executors, caller.token)
@@ -140,7 +141,7 @@ def execute(
     "/{request_id}/credentials", status_code=status.HTTP_201_CREATED, response_model=CredentialOut
 )
 def issue_credentials(
-    request_id: str, caller: CallerDep, session: SessionDep, executors: ExecutorsDep
+    request_id: str, caller: DecidingCallerDep, session: SessionDep, executors: ExecutorsDep
 ) -> CredentialOut:
     req, credential = execution.issue(session, caller.actor, request_id, executors, caller.token)
     session.refresh(req)
