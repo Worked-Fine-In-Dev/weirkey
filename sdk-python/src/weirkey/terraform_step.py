@@ -6,14 +6,18 @@ its branch and commit in the variables Atlantis or the CI system sets. Atlantis
 runs `plan` and `apply` in its two phases; a CI job runs both at once with `run`.
 
 The runner token comes from file descriptor WEIRKEY_RUNNER_TOKEN_FD, the file
-WEIRKEY_RUNNER_TOKEN_FILE (removed once read) or WEIRKEY_RUNNER_TOKEN. A CI job also gets the
-run's key, WEIRKEY_RUN_KEY, from Weirkey; an Atlantis plan step gets it when it claims the run and
-leaves it beside the planfile for the apply phase. Terraform never gets either: each step removes
-the key file before it starts Terraform, and the plan step writes it only after Terraform exits.
+WEIRKEY_RUNNER_TOKEN_FILE (removed once read) or WEIRKEY_RUNNER_TOKEN. A CI job also gets a
+claim code, WEIRKEY_RUN_KEY, from Weirkey; claiming the run gives the step the run's key, which it
+keeps in memory. Once Weirkey accepts a plan it may apply, the key works no more and the step gets
+a one-time apply ticket for that plan file. A separate apply phase (Atlantis's, or a CI job's
+`apply` step) finds the ticket beside the planfile and trades it, with the plan file's digest,
+for the apply. Terraform never gets the token, the key or a usable ticket: each step removes the
+ticket file before it starts Terraform, and the plan step writes it only after Terraform exits.
 """
 
 import contextlib
 import ctypes
+import hashlib
 import json
 import os
 import subprocess
@@ -179,8 +183,8 @@ def _call(http: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]
     return doc
 
 
-def _key_file(planfile: str) -> str:
-    return f"{planfile}.weirkey-key"
+def _ticket_file(planfile: str) -> str:
+    return f"{planfile}.weirkey-ticket"
 
 
 def _claim(
@@ -197,23 +201,23 @@ def _claim(
     if branch:
         branch = branch.removeprefix("refs/heads/")  # Azure DevOps gives the full ref
     if run:
-        if not run_key:
+        # The dispatched key only claims the run, once; a plan step run again claims it with
+        # the ticket the first one left.
+        ticket = _saved_ticket(planfile, run)
+        if not (run_key or ticket):
             _fail("pass --run-key or set WEIRKEY_RUN_KEY to the key Weirkey started the run with")
-        # The dispatched key only claims the run, once: every later call, including a separate
-        # apply step's claim, sends the key the claim gave.
-        saved = _saved_key(planfile, run)
-        key = saved or run_key
-        body = {"run_id": run, "run_key": key, "branch": branch, "workspace": directory}
+        body = {"run_id": run, "branch": branch, "workspace": directory}
+        body |= {"apply_ticket": ticket[1]} if ticket else {"run_key": run_key}
         claimed = _call(http, "/v1/terraform/runs/claim", body)
         if planfile:
-            # Terraform runs as this user, so the key leaves the disk before Terraform starts.
-            _forget_key(planfile)
-        return {**claimed, "run_key": claimed.get("run_key") or key}
+            # Terraform runs as this user, so the ticket leaves the disk before Terraform starts.
+            _forget_ticket(planfile)
+        return {**claimed, "run_key": claimed.get("run_key") or run_key}
     owner, name = os.environ.get("BASE_REPO_OWNER"), os.environ.get("BASE_REPO_NAME")
     if not (owner and name and project and planfile):
         _fail("pass --run, or run inside an Atlantis project (no PROJECT_NAME set)")
-    # A plan step got the run's key when it claimed the run, and left it for the next phase.
-    saved = _saved_key(planfile)
+    # Atlantis's apply phase plans again, with the ticket the plan phase's step left.
+    ticket = _saved_ticket(planfile)
     body = {
         "runner": "atlantis",
         "repository": f"{owner}/{name}",
@@ -221,44 +225,51 @@ def _claim(
         "branch": branch,
         "pull_num": os.environ.get("PULL_NUM"),
         "commit": commit,
-        "run_key": saved,
+        "apply_ticket": ticket[1] if ticket else None,
     }
     head_owner, head_name = os.environ.get("HEAD_REPO_OWNER"), os.environ.get("HEAD_REPO_NAME")
     if head_owner and head_name:
         body["head_repository"] = f"{head_owner}/{head_name}"
     claimed = _call(http, "/v1/terraform/runs/claim", body)
-    # Terraform runs as this user, so the key leaves the disk before Terraform starts.
-    _forget_key(planfile)
-    claimed["run_key"] = claimed.get("run_key") or saved
+    # Terraform runs as this user, so the ticket leaves the disk before Terraform starts.
+    _forget_ticket(planfile)
     return claimed
 
 
-def _saved_key(planfile: str | None, run: str | None = None) -> str | None:
-    """The key a plan step left beside the plan; a CI run's only if it was for this run."""
-    saved = None
+def _saved_ticket(planfile: str | None, run: str | None = None) -> tuple[str, str] | None:
+    """The run and apply ticket a plan step left beside the plan; for `run` only if it's its."""
+    saved = ""
     if planfile:
-        path = _key_file(planfile)
+        path = _ticket_file(planfile)
         with contextlib.suppress(FileNotFoundError), open(path, encoding="utf-8") as f:
-            saved = f.read().strip() or None
-    if run and saved:
-        rid, _, key = saved.partition(" ")
-        return key if rid == run and key else None
-    return saved
+            saved = f.read().strip()
+    rid, _, ticket = saved.partition(" ")
+    if not (rid and ticket) or (run and rid != run):
+        return None
+    return rid, ticket
 
 
-def _save_key(planfile: str, key: str, run: str | None = None) -> None:
-    """Leave the run key for the apply phase; call it only once Terraform has exited."""
-    # A new file, never one the checkout put there (a symlink would send the key elsewhere).
-    _forget_key(planfile)
+def _save_ticket(planfile: str, run: str, ticket: str) -> None:
+    """Leave the apply ticket for the apply phase; call it only once Terraform has exited."""
+    # A new file, never one the checkout put there (a symlink would send the ticket elsewhere).
+    _forget_ticket(planfile)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(_key_file(planfile), flags, 0o600)
+    fd = os.open(_ticket_file(planfile), flags, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{run} {key}" if run else key)
+        f.write(f"{run} {ticket}")
 
 
-def _forget_key(planfile: str) -> None:
+def _forget_ticket(planfile: str) -> None:
     with contextlib.suppress(FileNotFoundError):
-        os.unlink(_key_file(planfile))
+        os.unlink(_ticket_file(planfile))
+
+
+def _digest(planfile: str) -> str:
+    try:
+        with open(planfile, "rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    except OSError as exc:
+        _fail(f"could not read the plan file: {exc}")
 
 
 def _binary(terraform: str | None) -> str:
@@ -348,6 +359,7 @@ def _plan(
         "commit": commit,
         "url": url,
         "resource_changes": _resource_changes(json.loads(shown.stdout)),
+        "plan_digest": _digest(planfile),
     }
     verdict = _call(http, f"/v1/terraform/runs/{rid}/plan", report)
     if verdict["state"] == "refused":
@@ -362,13 +374,13 @@ def _plan(
 
 
 def _apply(
-    http: httpx.Client, claimed: dict[str, Any], planfile: str, commit: str | None, terraform: str
+    http: httpx.Client, rid: str, ticket: str, planfile: str, commit: str | None, terraform: str
 ) -> None:
-    rid, key = claimed["id"], claimed["run_key"]
-    started = _call(http, f"/v1/terraform/runs/{rid}/apply", {"run_key": key, "commit": commit})
+    """Trade the one-time apply ticket, with the plan file's digest, for the apply."""
+    body = {"apply_ticket": ticket, "plan_digest": _digest(planfile), "commit": commit}
+    started = _call(http, f"/v1/terraform/runs/{rid}/apply", body)
     code = _terraform(terraform, "apply", "-input=false", planfile).returncode
     result = {
-        "run_key": key,
         "commit": commit,
         "ok": code == 0,
         "apply_token": started["apply_token"],
@@ -398,7 +410,7 @@ def plan(
         claimed = _claim(http, run, run_key, project, branch, directory, commit, planfile)
         verdict = _plan(http, claimed, planfile, commit, terraform, url)
         if verdict["apply"]:
-            _save_key(planfile, claimed["run_key"], run)
+            _save_ticket(planfile, claimed["id"], verdict["apply_ticket"])
 
 
 @app.command()
@@ -414,9 +426,13 @@ def apply(
 ) -> None:
     """Apply the checked plan, only if Weirkey still allows it, and report the outcome."""
     terraform = _binary(terraform)
+    # The ticket is all this phase needs: it names the run and works once.
+    ticket = _saved_ticket(planfile, run)
+    if not ticket:
+        _fail("no apply ticket beside the plan file: Weirkey accepted no plan here to apply")
+    _forget_ticket(planfile)
     with make_http() as http:
-        claimed = _claim(http, run, run_key, project, branch, directory, commit, planfile)
-        _apply(http, claimed, planfile, commit, terraform)
+        _apply(http, *ticket, planfile, commit, terraform)
 
 
 @app.command("run")
@@ -438,4 +454,4 @@ def run_(
         claimed = _claim(http, run, run_key, None, branch, directory)
         verdict = _plan(http, claimed, planfile, commit, terraform, url)
         if verdict["apply"]:
-            _apply(http, claimed, planfile, commit, terraform)
+            _apply(http, claimed["id"], verdict["apply_ticket"], planfile, commit, terraform)
