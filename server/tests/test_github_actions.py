@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import subprocess
@@ -233,11 +234,13 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, clock) 
     def plan_then_start_apply(run_id: str, run_key: str) -> None:
         fake.command = "plan"
         assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
-        # The plan step claimed the run and left its key, not the dispatched one, for the apply.
-        key = terraform_step._saved_key(fake.env["PLANFILE"], run_id)
-        assert key and key != run_key
+        # The plan step left the apply ticket its accepted plan gave, nothing else, for the apply.
+        saved = terraform_step._saved_ticket(fake.env["PLANFILE"], run_id)
+        assert saved and saved[1] != run_key
+        planfile = Path(fake.env["PLANFILE"]).read_bytes()
         step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
-        body = {"commit": "abc123", "run_key": key}
+        digest = hashlib.sha256(planfile).hexdigest()
+        body = {"commit": "abc123", "apply_ticket": saved[1], "plan_digest": digest}
         r = step.post(f"/v1/terraform/runs/{run_id}/apply", json=body)
         assert r.status_code == 200, r.text
 
@@ -372,7 +375,7 @@ def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypat
 def test_separate_plan_and_apply_steps_keep_the_run_key_from_terraform(  # type: ignore[no-untyped-def]
     client, fake, ask, monkeypatch
 ) -> None:
-    key_file = Path(fake.env["PLANFILE"] + ".weirkey-key")
+    key_file = Path(fake.env["PLANFILE"] + ".weirkey-ticket")
     real = subprocess.run
     seen: list[tuple[str, bool]] = []
 
@@ -424,3 +427,19 @@ def test_actions_pin_a_checksummed_uv(path: str) -> None:
     newest = SETUP_UV_NEWEST_CHECKSUMMED[sha]
     expected = min(image_uv[1], newest, key=_semver)
     assert version == expected, f"pin uv {expected}: the image's uv, or the newest checksummed"
+
+
+def test_an_apply_step_applies_only_the_plan_weirkey_checked(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def plan_change_apply(run_id: str, run_key: str) -> None:
+        fake.command = "plan"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        # Something swaps the plan file between the plan and apply steps.
+        Path(fake.env["PLANFILE"]).write_text('{"resource_changes": []}')
+        fake.command = "apply"
+        assert fake.step(run_id, run_key=run_key) == 1
+        assert "isn't the plan Weirkey checked" in fake.outputs[-1]
+
+    fake.idle, fake.before_step = True, plan_change_apply
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "isn't the plan Weirkey checked" in r.json()["detail"], r.text
+    assert fake.terraform_calls() == ["plan", "show"]

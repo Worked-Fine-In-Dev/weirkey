@@ -104,30 +104,38 @@ workspace, adds `env/<workspace>.tfvars` when it exists, and runs the Terraform 
 version Atlantis set for the project (set `WEIRKEY_TERRAFORM` to override). Weirkey asks Atlantis to plan first and asks it to apply only after its
 step accepted a plan, so a project on another workflow never applies. Only Atlantis's run for
 Weirkey's API call can claim a Weirkey run: the step sends `PULL_NUM`, and a pull request's
-plan (a positive number) can't take it over, even from the branch in `ref`; nor can a fork.
+plan (a positive number) or a fork's can't take it over, even from the branch in `ref`.
 Only the step that started an apply can report how it ended. Plans and applies that Weirkey
 didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
 request runs per project at a time. Atlantis marks its API experimental.
 
-**HTTPS only.** The step sends the runner token and run keys only to an `https://`
+**HTTPS only.** The step sends the runner token, run keys and apply tickets only to an `https://`
 `WEIRKEY_API_URL`, or to `http://` on localhost, `127.0.0.1` or `::1`. With a plain `http://` URL
 to another host it fails before it reads the token or sends any request, since anyone on the
 network path could read the token and rewrite the approved targets and Weirkey's verdict.
 
-**Run keys.** The runner token only says which kind of runner is calling. Each run also has its
-own key, and Weirkey stores only its hash: reporting its plan, starting its apply and reporting
-its outcome all need it. Weirkey mints the key for the first Weirkey step that claims the run and
-gives it only in the claim's response. A CI pipeline is started with a one-time claim code
-(`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each runner below), which most CI systems
-show to anyone who can see the build: it claims the run once and works for nothing else.
-Atlantis's API can't carry a code, so the first step to claim an Atlantis run gets its key, and
-keeps it beside the saved plan for the apply. Terraform runs as the step's user, so the step
-removes that file before it starts Terraform and writes it only after Terraform exits, once
-Weirkey has accepted a plan it may apply; the apply step removes it for good. If another claim of
-the run comes without the key, such as the claim code sent again, the run fails and nothing is
-applied. If Atlantis reports that the apply failed while the run says applied, Weirkey reports the
-request failed instead of applied. A step that holds the runner token therefore can't touch
-another pipeline's run, even knowing its ID or project. Where the CI system has secret
+**Run keys and apply tickets.** The runner token only says which kind of runner is calling.
+Each run also has its own key, and Weirkey stores only its hash: reporting its plan needs it.
+Weirkey mints the key for the first Weirkey step that claims the run and gives it only in the
+claim's response; the step keeps it in memory. A CI pipeline is started with a one-time claim
+code (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each runner below), which most CI
+systems show to anyone who can see the build: it claims the run once and works for nothing else.
+Atlantis's API can't carry a code, so the first step to claim an Atlantis run gets its key.
+
+Once Weirkey accepts a plan it may apply, the key works no more. Instead the plan step gets a
+one-time apply ticket, bound to the run and to the SHA-256 digest of the saved plan file, and
+leaves only that beside the plan for the apply phase (a CI job's separate `weirkey terraform
+apply` step, or Atlantis's apply). The apply step removes the file, then trades the ticket and
+the plan file's digest for the apply and the token its outcome is reported with; a plan file
+that isn't the one Weirkey checked is refused. Atlantis's apply plans again first: that step
+uses the ticket to claim the run once more and gets a new key, and Weirkey gives the new plan a
+new ticket. On Atlantis a ticket works only once Weirkey has asked Atlantis to apply. An early
+ticket, or a claim with the key or claim code once the run is claimed, shows that something else
+holds it: the run fails and nothing is applied. A wrong or used ticket is refused. Terraform runs as the step's user,
+so the step removes the ticket file before it starts Terraform and writes it only after
+Terraform exits. If Atlantis reports that the apply failed while the run says applied, Weirkey
+reports the request failed instead of applied. A step that holds the runner token therefore can't
+touch another pipeline's run, even knowing its ID or project. Where the CI system has secret
 parameters, Weirkey sends the claim code as one (TeamCity and Azure DevOps).
 
 **Keeping the runner token from Terraform.** Terraform's providers, modules and `external`
@@ -141,8 +149,26 @@ secrets only as variables (`WEIRKEY_RUNNER_TOKEN`), they stay in the environment
 agent's processes, which Terraform can read; there the run key still limits the token to the
 step's own run, but run such pipelines only for Weirkey, on runners no untrusted code shares.
 On Atlantis, the token is in the server's environment, which every project's Terraform can
-read: keep it out of any environment untrusted code shares, such as Atlantis's own `init` step
-with `--checkout-strategy=merge`, and give Atlantis its own runner token, as above.
+read: give Atlantis its own runner token, as above, and keep it apart from untrusted code, as
+below.
+
+**One Atlantis server per trust level.** Every plan Atlantis runs, including a pull request's,
+runs its Terraform code (providers, modules, `external` programs) as the Atlantis server's
+user. That user can read the runner token, the server's other secrets and cloud credentials,
+and what Weirkey's step leaves between plan and apply. The apply ticket keeps that from being
+used before Weirkey asks Atlantis to apply, but code still running then could race the real
+step, and with the cloud credentials it needs no Weirkey at all. So untrusted pull requests'
+plans must never run on the Atlantis server, or as the OS user, that holds Weirkey's runner
+token, the apply credentials or Weirkey's tickets. Run one Atlantis server, under its own OS user
+and on its own host or pod, per trust level: one for Weirkey's runs, with the runner token and
+the apply credentials and no pull request plans (no webhooks from the repository, or
+`--disable-autoplan` and only Weirkey's workflow allowed), and a separate one, without them, for
+pull requests' plans. Don't share the data directory, the home directory or the cloud
+credentials between them. Weirkey's step checks what it can: when it runs for a pull request or
+a fork with the Atlantis runner token, which happens only on a shared server, Weirkey refuses
+it, fails the repository's open Atlantis runs, logs a warning and records a
+`terraform.shared_runner` evidence event. It can't see pull requests' plans that don't run its
+step, so keep the servers apart even then.
 
 **Runners without root.** Run Weirkey's Terraform jobs only on runners where the job's user is
 not root and can't become root: no passwordless `sudo`, no `docker` group, no privileged
