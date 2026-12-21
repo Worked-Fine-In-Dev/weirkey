@@ -117,17 +117,25 @@ def _executor_for(req: AccessRequest, executors: dict[str, Executor]) -> Executo
 def _check_independent_of_approvers(
     session: Session, actor: Actor, token: ApiToken | None, req: AccessRequest
 ) -> None:
-    """Refuse a credential that an approver, or anyone who could act as one, could use.
-    Otherwise whoever approved could mint the requester a token and collect or run the
-    access they approved themselves."""
-    approver_side = lifecycle.controller_closure(session, [a.approver_id for a in req.approvals])
+    """Refuse a credential that an approver, or anyone who could have made their approval,
+    could use. Otherwise whoever approved could mint the requester a token and collect or run
+    the access they approved themselves."""
+    approver_side: set[str] = set()
+    for a in req.approvals:
+        if a.credential_controller_ids is None:
+            # Made before Weirkey recorded the approval's credential: it could have been any of
+            # the approver's, so count everyone who could ever act as them.
+            approver_side |= lifecycle.controller_closure(session, [a.approver_id])
+        else:
+            approver_side.add(a.approver_id)
+            approver_side |= lifecycle.controller_closure(session, a.credential_controller_ids)
     caller_side = lifecycle.controller_closure(
         session, [lifecycle.credential_controller(actor, token)]
     )
     if lifecycle._overlap(session, caller_side, approver_side):
         raise ForbiddenError(
-            "segregation of duties: someone who approved this request, or who issued an "
-            "approver's token or linked their sign-in, issued the token or linked the sign-in "
+            "segregation of duties: someone who approved this request, or who issued the token "
+            "or linked the sign-in an approver used, issued the token or linked the sign-in "
             "you are using, directly or through an admin they set up; use a credential they "
             "don't control"
         )
