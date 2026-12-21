@@ -109,6 +109,11 @@ Only the step that started an apply can report how it ended. Plans and applies t
 didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
 request runs per project at a time. Atlantis marks its API experimental.
 
+**HTTPS only.** The step sends the runner token and run keys only to an `https://`
+`WEIRKEY_API_URL`, or to `http://` on localhost, `127.0.0.1` or `::1`. With a plain `http://` URL
+to another host it fails before it reads the token or sends any request, since anyone on the
+network path could read the token and rewrite the approved targets and Weirkey's verdict.
+
 **Run keys.** The runner token only says which kind of runner is calling. Each run also has its
 own key, and Weirkey stores only its hash: reporting its plan, starting its apply and reporting
 its outcome all need it. Weirkey mints the key for the first Weirkey step that claims the run and

@@ -13,7 +13,8 @@ changes, which are listed in an upgrade guide.
   evidence on a new database.
 - The Python and TypeScript clients, and so the CLI and every integration, send the API token
   only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
-  `http://` URL to another host now fails before any request.
+  `http://` URL to another host now fails before any request. So does the `weirkey terraform`
+  step, which sends the runner token: it stops before it reads the token.
 - Collecting credentials (`POST /v1/requests/{id}/credentials`) or running a change
   (`/execute`) returns 403 when the caller's token or sign-in was issued or linked by an approver
   of the request or by anyone who controls an approver's credentials, directly or through an

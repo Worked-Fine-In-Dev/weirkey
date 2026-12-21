@@ -813,3 +813,51 @@ def test_an_apply_started_before_run_keys_can_still_report(client, ask, app) -> 
     assert step.post(url, json=body).status_code == 409
     r = step.post(url, json={**body, "apply_token": token})
     assert r.json()["state"] == "applied", r.text
+
+
+@pytest.mark.parametrize("command", ["plan", "apply", "run"])
+def test_the_step_sends_no_token_over_plain_http(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+) -> None:
+    token_file = tmp_path / "runner-token"
+    token_file.write_text(RUNNER_TOKEN)
+    requests: list[httpx.Request] = []
+
+    def record(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        return httpx.Response(500)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        terraform_step.httpx,
+        "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(record), **kw),
+    )
+    monkeypatch.setattr(terraform_step, "_undumpable", lambda: None)
+    env = {
+        "WEIRKEY_API_URL": "http://weirkey.example.com",
+        "WEIRKEY_RUNNER_TOKEN_FILE": str(token_file),
+        "WEIRKEY_RUN_ID": "run-1",
+        "WEIRKEY_RUN_KEY": RUN_KEY,
+        "PLANFILE": str(tmp_path / "plan.tfplan"),
+    }
+    result = CliRunner().invoke(terraform_step.app, [command], env=env)
+    assert result.exit_code == 1
+    assert "refusing to send your Weirkey token to http://weirkey.example.com" in result.output
+    assert requests == []
+    assert token_file.read_text() == RUNNER_TOKEN
+
+
+@pytest.mark.parametrize("url", ["https://weirkey.example.com", "http://localhost:8000"])
+def test_the_step_sends_the_token_over_https_or_to_localhost(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
+    token_file = tmp_path / "runner-token"
+    token_file.write_text(RUNNER_TOKEN)
+    monkeypatch.setattr(terraform_step, "_undumpable", lambda: None)
+    monkeypatch.setenv("WEIRKEY_API_URL", url)
+    monkeypatch.setenv("WEIRKEY_RUNNER_TOKEN_FILE", str(token_file))
+    with terraform_step.make_http() as http:
+        assert str(http.base_url).rstrip("/") == url
+        assert http.headers["Authorization"] == f"Bearer {RUNNER_TOKEN}"
+    assert not token_file.exists()
