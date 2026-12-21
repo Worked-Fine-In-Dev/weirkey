@@ -1642,6 +1642,19 @@ def test_kcc_plan_allows_service_account_refs_to_listed_emails(spec: dict[str, A
     assert plan["spec"] == spec
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM members WHERE STARTS_WITH(member, 'serviceAccount:')",
+        "SELECT * FROM members WHERE member LIKE 'serviceAccount:%'",
+        "SELECT REGEXP_EXTRACT(name, r'serviceAccounts/(.*)') FROM keys",
+    ],
+)
+def test_kcc_plan_allows_sql_matching_service_account_prefixes(sql: str) -> None:
+    spec = bq_query(sql)
+    assert kcc_plan_kind(BQ_JOBS, spec, allow_job_kinds=[BQ_JOBS])["spec"] == spec
+
+
 def test_kcc_plan_allows_listed_service_accounts() -> None:
     spec = {**gce_vm(OWN_SA), "labels": {"by": "x@acme-prod.iam.gserviceaccount.com"}}
     plan = kcc_plan_kind(

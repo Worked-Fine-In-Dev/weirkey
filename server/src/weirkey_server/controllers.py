@@ -733,7 +733,8 @@ KCC_JOB_KINDS = frozenset(
 KCC_ACCOUNT_TOKEN = re.compile(r"[^\s:/,;=\"'`()\[\]{}<>]+")
 # Where text names a service account in some form other than its email, such as its numeric
 # ID: an IAM member `serviceAccount:<x>` or a path `serviceAccounts/<x>`, in lower case.
-KCC_ACCOUNT_MENTION = re.compile(r"serviceaccount(?::|s/)([^\s/:,;\"'`()\]{}<>?#&]*)")
+# An account's email or ID starts with a letter or digit; `serviceAccount:%` in SQL names none.
+KCC_ACCOUNT_MENTION = re.compile(r"serviceaccount(?::|s/)([a-z0-9][^\s/:,;\"'`()\]{}<>?#&]*)")
 KCC_FIELD_NAME = re.compile(r"[a-z0-9_]+")
 # A service account's resource name, before its email or ID.
 KCC_ACCOUNT_PATH = re.compile(r"^projects/[^/]+/serviceaccounts/")
