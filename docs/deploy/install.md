@@ -53,11 +53,18 @@ docker run -p 8000:8000 -e WEIRKEY_BOOTSTRAP_ADMIN_TOKEN -e WEIRKEY_EVIDENCE_KEY
 
 ## Docker Compose
 
-From a checkout, with Postgres and OPA, using the same two variables:
+From a checkout, with Postgres and OPA, using the same two variables plus a Postgres password:
 
 ```bash
+export WEIRKEY_POSTGRES_PASSWORD=$(openssl rand -hex 32)
 docker compose up --build
 ```
+
+Only the API is published, on `127.0.0.1:8000`. OPA listens on `127.0.0.1` inside the API
+container, because its API is unauthenticated and can replace policies, and Postgres is on an
+internal network that only the API joins. A stack whose `pgdata19` volume was created with the
+old fixed password keeps that password; set the new one with
+`docker compose exec postgres psql -U weirkey -c "ALTER USER weirkey PASSWORD '$WEIRKEY_POSTGRES_PASSWORD'"`.
 
 The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
 `pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the

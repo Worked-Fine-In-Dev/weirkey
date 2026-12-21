@@ -62,6 +62,11 @@ changes, which are listed in an upgrade guide.
   dependency to the tested version with hashes. The install docs use
   `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
   image or Helm chart for production. See [Install](docs/deploy/install.md).
+- **Breaking:** `docker-compose.yml` needs `WEIRKEY_POSTGRES_PASSWORD` instead of using a fixed
+  Postgres password, keeps Postgres on an internal network, and runs OPA on `127.0.0.1` inside the
+  API container's network namespace, so other containers and the host can't reach OPA's
+  unauthenticated policy API. See [Install](docs/deploy/install.md) to set the password on an
+  existing volume.
 - The Helm chart and `docker-compose.yml` pull images by digest, and only the API container
   gets the pod's ServiceAccount token, not the OPA sidecar. A custom `image.tag` or `opa.image.tag`
   is still pulled by tag unless `image.digest` or `opa.image.digest` is set.
