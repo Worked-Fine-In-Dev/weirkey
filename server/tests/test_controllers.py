@@ -1539,6 +1539,122 @@ def test_kcc_plan_refuses_unlisted_service_accounts(spec: dict[str, Any]) -> Non
         kcc_plan_kind(GCE_VMS, spec, allow_job_kinds=[GCE_VMS])
 
 
+APP_SA = "app@acme-weirkey.iam.gserviceaccount.com"
+
+
+def gce_vm_ref(ref: dict[str, Any]) -> dict[str, Any]:
+    return {**gce_vm(OWN_SA), "serviceAccount": {"serviceAccountRef": ref, "scopes": []}}
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        gce_vm_ref({"name": "deployer"}),
+        gce_vm_ref({"name": "deployer", "namespace": "cloud"}),
+        gce_vm_ref({"name": "app", "external": "app@acme-weirkey.iam.gserviceaccount.com"}),
+        gce_vm_ref({"external": "projects/acme-weirkey/serviceAccounts/cnrm-system"}),
+        gce_vm_ref({"external": "projects/acme-weirkey/serviceAccounts/104392155867925391046"}),
+        gce_vm_ref({"external": "104392155867925391046"}),
+        gce_vm_ref({"external": "cnrm-system"}),
+        gce_vm_ref({}),
+        {"x": {"serviceAccountRefs": [{"name": "deployer"}]}},
+        {"x": {"defaultServiceAccountRef": {"name": "deployer"}}},
+        {"x": {"runAs": {"kind": "IAMServiceAccount", "name": "deployer"}}},
+        {"x": {"serviceAccountEmail": "default"}},
+        {"x": {"serviceAccount": "104392155867925391046"}},
+        {"x": {"serviceAccounts": ["cnrm-system"]}},
+        {"x": {"member": "serviceAccount:104392155867925391046"}},
+        {"x": {"path": "projects/acme-weirkey/serviceAccounts/cnrm-system/keys/k"}},
+        {"x": {"path": "projects%2Facme-weirkey%2FserviceAccounts%2Fcnrm-system"}},
+    ],
+)
+def test_kcc_plan_refuses_service_accounts_named_by_object_or_id(spec: dict[str, Any]) -> None:
+    config = {
+        "allow_job_kinds": [GCE_VMS],
+        "allow_service_accounts": ["app@acme-weirkey.iam.gserviceaccount.com"],
+        # So bare IDs and names get past the project check, and only the list refuses them.
+        "allow_bare_refs": ["serviceAccountRef", "serviceAccountRefs", "defaultServiceAccountRef"],
+    }
+    with pytest.raises(InvalidInputError, match="config.allow_service_accounts"):
+        kcc_plan_kind(GCE_VMS, spec, **config)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        {"kind": "IAMServiceAccount", "name": "cnrm-system"},
+        {
+            "kind": "IAMServiceAccount",
+            "external": "projects/acme-weirkey/serviceAccounts/cnrm-system",
+        },
+    ],
+)
+def test_kcc_plan_refuses_iam_grants_on_unlisted_service_accounts(ref: dict[str, Any]) -> None:
+    spec = {"member": "user:mallory@acme.example", "role": "roles/iam.serviceAccountTokenCreator"}
+    allowed = ["app@acme-weirkey.iam.gserviceaccount.com"]
+    with pytest.raises(InvalidInputError, match="config.allow_service_accounts"):
+        kcc_plan({**spec, "resourceRef": ref}, allow_service_accounts=allowed)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        gce_vm_ref({"external": 104392155867925391046}),
+        {"resourceRef": {"kind": "IAMServiceAccount", "external": "104392155867925391046"}},
+    ],
+)
+def test_kcc_plan_refuses_service_account_ids_the_project_check_cant_place(
+    spec: dict[str, Any],
+) -> None:
+    allowed = ["app@acme-weirkey.iam.gserviceaccount.com"]
+    with pytest.raises(InvalidInputError, match="only in project acme-weirkey"):
+        kcc_plan_kind(GCE_VMS, spec, allow_job_kinds=[GCE_VMS], allow_service_accounts=allowed)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        gce_vm_ref({"external": "app@acme-weirkey.iam.gserviceaccount.com"}),
+        gce_vm_ref({"external": f"projects/acme-weirkey/serviceAccounts/{APP_SA.upper()}"}),
+        gce_vm_ref(
+            {"external": "app@acme-weirkey.iam.gserviceaccount.com", "kind": "IAMServiceAccount"}
+        ),
+        {
+            **gce_vm_ref({"external": "app@acme-weirkey.iam.gserviceaccount.com"}),
+            "x": {"member": "serviceAccount:acme-weirkey.svc.id.goog[ns/ksa]"},
+        },
+        {
+            **gce_vm_ref({"external": "app@acme-weirkey.iam.gserviceaccount.com"}),
+            "labels": {"serviceAccount": "deployer"},
+        },
+        {
+            **gce_vm_ref({"external": "app@acme-weirkey.iam.gserviceaccount.com"}),
+            "x": {
+                "serviceAccount:app@acme-weirkey.iam.gserviceaccount.com": "roles/viewer",
+                "url": f"projects/acme-weirkey/serviceAccounts/{APP_SA}:signJwt",
+            },
+        },
+    ],
+)
+def test_kcc_plan_allows_service_account_refs_to_listed_emails(spec: dict[str, Any]) -> None:
+    allowed = ["app@acme-weirkey.iam.gserviceaccount.com"]
+    plan = kcc_plan_kind(GCE_VMS, spec, allow_job_kinds=[GCE_VMS], allow_service_accounts=allowed)
+    assert plan["spec"] == spec
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM members WHERE STARTS_WITH(member, 'serviceAccount:')",
+        "SELECT * FROM members WHERE member LIKE 'serviceAccount:%'",
+        "SELECT REGEXP_EXTRACT(name, r'serviceAccounts/(.*)') FROM keys",
+    ],
+)
+def test_kcc_plan_allows_sql_matching_service_account_prefixes(sql: str) -> None:
+    spec = bq_query(sql)
+    assert kcc_plan_kind(BQ_JOBS, spec, allow_job_kinds=[BQ_JOBS])["spec"] == spec
+
+
 def test_kcc_plan_allows_listed_service_accounts() -> None:
     spec = {**gce_vm(OWN_SA), "labels": {"by": "x@acme-prod.iam.gserviceaccount.com"}}
     plan = kcc_plan_kind(

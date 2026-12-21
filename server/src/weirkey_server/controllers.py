@@ -731,6 +731,13 @@ KCC_JOB_KINDS = frozenset(
 # Anything a service account email could be written in: text between separators such as `:` in
 # `serviceAccount:x@...` or `/` in `projects/p/serviceAccounts/x@...`.
 KCC_ACCOUNT_TOKEN = re.compile(r"[^\s:/,;=\"'`()\[\]{}<>]+")
+# Where text names a service account in some form other than its email, such as its numeric
+# ID: an IAM member `serviceAccount:<x>` or a path `serviceAccounts/<x>`, in lower case.
+# An account's email or ID starts with a letter or digit; `serviceAccount:%` in SQL names none.
+KCC_ACCOUNT_MENTION = re.compile(r"serviceaccount(?::|s/)([a-z0-9][^\s/:,;\"'`()\]{}<>?#&]*)")
+KCC_FIELD_NAME = re.compile(r"[a-z0-9_]+")
+# A service account's resource name, before its email or ID.
+KCC_ACCOUNT_PATH = re.compile(r"^projects/[^/]+/serviceaccounts/")
 # Google-owned service agent domains that name the project only by number.
 KCC_AGENT_DOMAINS = frozenset(
     {
@@ -864,7 +871,8 @@ class KccExecutor(ControllerExecutor):
         if unlisted:
             raise InvalidInputError(
                 f"spec can't set {', '.join(dict.fromkeys(unlisted))}: {grant.system_name} lets "
-                "requests name only the service accounts in config.allow_service_accounts"
+                "requests name only the service accounts in config.allow_service_accounts, by "
+                'email, e.g. {"serviceAccountRef": {"external": "<listed email>"}}'
             )
         if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
             # Names the cloud resource apart from the object, so a create could adopt any of them.
@@ -940,27 +948,80 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
     return found
 
 
-def _kcc_unlisted_accounts(node: Any, path: str, allowed: frozenset[str]) -> list[str]:
+def _kcc_unlisted_accounts(
+    node: Any, path: str, allowed: frozenset[str], ref: str | None = None
+) -> list[str]:
     """Where a spec names a service account not in `allowed`, outside labels, tags and
     annotations. A service account picks whose access a resource's code runs with, so even one
-    in the system's project, such as Config Connector's own, must be listed. Anything naming
-    `gserviceaccount.com` that isn't exactly a listed email, say `x%40p.iam...`, counts too."""
+    in the system's project, such as Config Connector's own, must be listed.
+
+    Only a listed email counts as naming a listed account. So a reference to a service account
+    (a `...serviceAccountRef(s)` field, or one of kind `IAMServiceAccount`) must carry
+    `external` with a listed email, alone or as `projects/<p>/serviceAccounts/<email>`: a `name`
+    stands for whatever account an object in the namespace has, and a numeric ID for any account;
+    neither can be checked here. Fields named for a service account must hold a listed email,
+    and so must every `serviceAccount:` member and `serviceAccounts/` path, even percent-encoded.
+    Anything naming `gserviceaccount.com` that isn't exactly a listed email, say
+    `x%40p.iam...`, counts too."""
     if isinstance(node, str):
-        tokens = KCC_ACCOUNT_TOKEN.findall(node.lower())
-        bad = any("gserviceaccount.com" in t and t not in allowed for t in tokens)
-        return [path] if bad else []
+        return [path] if _kcc_names_unlisted_account(node, allowed) else []
     found: list[str] = []
     if isinstance(node, list):
         for i, v in enumerate(node):
-            found += _kcc_unlisted_accounts(v, f"{path}[{i}]", allowed)
+            found += _kcc_unlisted_accounts(v, f"{path}[{i}]", allowed, ref)
     elif isinstance(node, dict):
+        if _kcc_is_account_ref(node, ref) and not _kcc_is_listed_account_ref(node, allowed):
+            return [path]
         for k, v in node.items():
             here = f"{path}.{k}" if path else str(k)
-            if str(k).lower() in FREE_FORM:
+            low = str(k).lower()
+            if low in FREE_FORM:
                 continue
+            field = str(k) if low.endswith(("ref", "refs")) else None
+            if field is None and "serviceaccount" in low and KCC_FIELD_NAME.fullmatch(low):
+                values = v if isinstance(v, list) else [v]
+                if any(_kcc_is_unlisted_account_value(x, allowed) for x in values):
+                    found.append(here)
             found += _kcc_unlisted_accounts(k, here, allowed)
-            found += _kcc_unlisted_accounts(v, here, allowed)
+            found += _kcc_unlisted_accounts(v, here, allowed, field)
     return found
+
+
+def _kcc_is_account_ref(node: dict[str, Any], ref: str | None) -> bool:
+    kind = node.get("kind")
+    if isinstance(kind, str) and "serviceaccount" in kind.lower():
+        return True
+    return ref is not None and "serviceaccount" in ref.lower()
+
+
+def _kcc_is_listed_account_ref(node: dict[str, Any], allowed: frozenset[str]) -> bool:
+    if set(node) - {"external", "kind", "namespace", "apiVersion"}:
+        return False
+    external = node.get("external")
+    if not isinstance(external, str):
+        return False
+    account = KCC_ACCOUNT_PATH.sub("", external.lower(), count=1)
+    return account in allowed
+
+
+def _kcc_is_unlisted_account_value(value: Any, allowed: frozenset[str]) -> bool:
+    """Whether a field named for a service account holds anything but a listed email."""
+    if isinstance(value, dict | list | bool) or value is None:
+        return False  # maps and lists are checked as references and fields inside them
+    return not (isinstance(value, str) and value.lower() in allowed)
+
+
+def _kcc_names_unlisted_account(value: str, allowed: frozenset[str]) -> bool:
+    for text in {value.lower(), _decoded(value).lower()}:
+        tokens = KCC_ACCOUNT_TOKEN.findall(text)
+        if any("gserviceaccount.com" in t and t not in allowed for t in tokens):
+            return True
+        for account in KCC_ACCOUNT_MENTION.findall(text):
+            if account not in allowed and not KCC_WORKLOAD_POOL.fullmatch(
+                account.partition("[")[0]
+            ):
+                return True
+    return False
 
 
 def _kcc_named_projects(value: str) -> list[str]:
