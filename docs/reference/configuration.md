@@ -95,7 +95,8 @@ token, mint itself tokens or have a sign-in linked: its only credential is
 it set up, use the bootstrap token only to create the first admins, then unset
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey revokes every token the bootstrap
 admin holds and unlinks any sign-in it has. Links made before Weirkey recorded who set them,
-and requests submitted before then, count as set up by any admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
+and requests submitted before then, count as set up by any admin; upgrading recovers who set
+earlier links from the evidence log where it can. Since an
 admin set up every token, nothing can be approved through such a link until an admin the
 request doesn't involve re-sends the actor's current `external_id` (`PATCH /v1/actors/{id}`),
 and such a request can't be approved at all: submit it again. Re-sending fixes the actor's own
