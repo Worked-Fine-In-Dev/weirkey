@@ -17,7 +17,7 @@ describes.
 | Policy being skipped when OPA is down | If OPA is unreachable or returns something invalid, the request is rejected (fail closed). Without OPA, every request needs a human ([Policy](guides/policy.md)). |
 | Forged Slack approvals | Every Slack callback needs a valid Slack signature less than five minutes old ([Slack](guides/slack.md)). |
 | Quiet edits to the audit trail | The evidence log is hash-chained and keyed, so editing, reordering or removing events shows when it's verified ([below](#what-the-evidence-log-guarantees)). |
-| Terraform code faking a pipeline's outcome | A Terraform run's key works only for its plan, and only a one-time apply ticket, bound to the run and the digest of the plan file Weirkey checked, starts its apply. A wrong, reused or early ticket fails the run, and a pull request's plan on Weirkey's Atlantis server is refused ([Terraform](guides/terraform.md#atlantis)). |
+| Terraform code faking a pipeline's outcome | A Terraform run's key works only for its plan, and only a one-time apply ticket, bound to the run and the digest of the plan file Weirkey checked, starts its apply. A wrong or used ticket is refused, an early one fails the run, and a pull request's plan on Weirkey's Atlantis server is refused ([Terraform](guides/terraform.md#atlantis)). |
 | A leaked Weirkey token lasting forever | API tokens expire (90 days by default, at most 365), are stored only as SHA-256 hashes, and are revoked when their actor is disabled. |
 
 ## What Weirkey does not protect against

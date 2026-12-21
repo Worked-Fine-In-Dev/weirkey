@@ -744,6 +744,9 @@ def test_an_apply_ticket_works_once(client, ask, app, use) -> None:  # type: ign
     ticket = _plan_ci(step, rid, _claim_ci(step, rid, "live/a"))
     claim = {"run_id": rid, "branch": "main", "workspace": "live/a", "apply_ticket": ticket}
     start = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": DIGEST}
+    # A wrong ticket, which anyone knowing the run's ID can send, is only refused.
+    r = step.post(f"/v1/terraform/runs/{rid}/apply", json={**start, "apply_ticket": "guess"})
+    assert r.status_code == 409 and Runs(app.state.session_factory).get(rid)["state"] == "planned"
     if use == "claim":
         # A plan step run again claims the run with it, and gets a new key for its plan.
         again = step.post("/v1/terraform/runs/claim", json=claim).json()
@@ -754,7 +757,7 @@ def test_an_apply_ticket_works_once(client, ask, app, use) -> None:  # type: ign
         r = step.post(f"/v1/terraform/runs/{path}", json=body)
         assert r.status_code == 409 and "used already" in r.json()["detail"], r.text
     run = Runs(app.state.session_factory).get(rid)
-    assert run["state"] == ("failed" if use == "claim" else "applying")
+    assert run["state"] == ("planned" if use == "claim" else "applying")
 
 
 def test_an_apply_ticket_applies_only_the_plan_weirkey_checked(client, ask, app) -> None:  # type: ignore[no-untyped-def]

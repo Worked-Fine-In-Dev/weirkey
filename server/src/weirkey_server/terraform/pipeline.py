@@ -17,8 +17,9 @@ Once Weirkey accepts a plan it may apply, the run key works no more: the step ge
 apply ticket for that plan file, which is all it leaves on disk for its apply phase. The ticket
 either starts the apply, for a plan file of the digest Weirkey checked, and the step gets the
 apply token its outcome is reported with, or claims the run again for Atlantis's apply phase,
-which plans again. On Atlantis it works only once Weirkey has asked Atlantis to apply. A wrong,
-used or early ticket fails the run: something else holds it.
+which plans again. On Atlantis it works only once Weirkey has asked Atlantis to apply: an early
+one fails the run, since something else holds it. A wrong or used ticket is only refused, so a
+step that knows a run's ID can't fail it.
 
 A pull request's plan that runs Weirkey's step with the Atlantis runner token shows that the
 Atlantis server holding the token also runs pull requests' code. Weirkey refuses it, fails the
@@ -318,19 +319,21 @@ def _end(session: Session, run: TerraformRun, detail: str, commit: bool = True) 
 
 
 def _use_ticket(session: Session, run: TerraformRun, ticket: str) -> None:
-    """Use up the run's apply ticket. A wrong, used or early one fails the run: something
-    other than Weirkey's step holds it, or held the one it was."""
+    """Use up the run's apply ticket. An early one fails the run: something other than
+    Weirkey's step holds it. A wrong or used one, which proves nothing, is only refused."""
     if run.state != "planned" or not _matches(run.ticket_hash, ticket):
-        detail = "an apply ticket that isn't this run's, or was used already, was sent"
-    elif kind(run.runner) == ATLANTIS and not run.apply_opened:
-        detail = "this run's apply ticket was used before Weirkey asked Atlantis to apply"
-    else:
-        run.ticket_hash = None
-        return
-    detail = f"{detail}, so something else holds it; nothing was applied"
-    if run.state in ("dispatched", "planned"):
+        raise ConflictError(
+            "an apply ticket that isn't this run's, or was used already, was sent; "
+            "nothing was applied"
+        )
+    if kind(run.runner) == ATLANTIS and not run.apply_opened:
+        detail = (
+            "this run's apply ticket was used before Weirkey asked Atlantis to apply, "
+            "so something else holds it; nothing was applied"
+        )
         _end(session, run, detail)
-    raise ConflictError(detail)
+        raise ConflictError(detail)
+    run.ticket_hash = None
 
 
 def _find(session: Session, run_id: str) -> TerraformRun | None:

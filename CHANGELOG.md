@@ -12,8 +12,8 @@ changes, which are listed in an upgrade guide.
   leaves beside the plan. The apply step trades it, with the plan file's digest, for the apply
   (`POST /v1/terraform/runs/{id}/apply` now takes `apply_ticket` and `plan_digest`, not
   `run_key`); Atlantis's apply phase, which plans again, claims the run with it. On Atlantis it
-  works only once Weirkey has asked Atlantis to apply. A wrong, reused or early ticket, or a
-  different plan file, fails the run. Plans without `plan_digest` are refused, so upgrade the
+  works only once Weirkey has asked Atlantis to apply. An early ticket or a different plan file
+  fails the run; a wrong or used one is refused. Plans without `plan_digest` are refused, so upgrade the
   `weirkey` on your runners with the server.
 - **Atlantis (breaking):** Weirkey's step running for a pull request or a fork with the Atlantis
   runner token is refused with 403, fails the repository's open Atlantis runs, logs a warning and

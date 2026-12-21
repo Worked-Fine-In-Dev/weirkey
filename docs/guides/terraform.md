@@ -124,9 +124,9 @@ apply` step, or Atlantis's apply). The apply step removes the file, then trades 
 the plan file's digest for the apply and the token its outcome is reported with; a plan file
 that isn't the one Weirkey checked is refused. Atlantis's apply plans again first: that step
 uses the ticket to claim the run once more and gets a new key, and Weirkey gives the new plan a
-new ticket. On Atlantis a ticket works only once Weirkey has asked Atlantis to apply. A wrong,
-used or early ticket, or a claim with the key or claim code once the run is claimed, shows that
-something else holds it: the run fails and nothing is applied. Terraform runs as the step's user,
+new ticket. On Atlantis a ticket works only once Weirkey has asked Atlantis to apply. An early
+ticket, or a claim with the key or claim code once the run is claimed, shows that something else
+holds it: the run fails and nothing is applied. A wrong or used ticket is refused. Terraform runs as the step's user,
 so the step removes the ticket file before it starts Terraform and writes it only after
 Terraform exits. If Atlantis reports that the apply failed while the run says applied, Weirkey
 reports the request failed instead of applied. A step that holds the runner token therefore can't
