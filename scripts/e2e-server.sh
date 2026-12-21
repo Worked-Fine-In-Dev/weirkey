@@ -24,7 +24,7 @@ docker run -d --rm --name weirkey-e2e-keycloak -p 127.0.0.1:8443:8443 \
   "$keycloak" start-dev --import-realm >&2
 curl -sSf --cacert "$tls/ca.pem" --retry 120 --retry-delay 1 --retry-all-errors -o /dev/null \
   "$issuer/.well-known/openid-configuration"
-export WEIRKEY_OIDC_ISSUER=$issuer WEIRKEY_OIDC_CLIENT_ID=weirkey SSL_CERT_FILE=$tls/ca.pem
+export WEIRKEY_OIDC_ISSUER=$issuer WEIRKEY_OIDC_CLIENT_ID=weirkey SSL_CERT_FILE=$tls/ca-bundle.pem
 
 up() { curl -sf "$api/healthz" >/dev/null; }
 serve() {

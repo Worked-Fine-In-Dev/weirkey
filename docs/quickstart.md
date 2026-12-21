@@ -42,6 +42,7 @@ openssl req -x509 "${ec[@]}" -extensions ca -set_serial 0x$(openssl rand -hex 16
 openssl req "${ec[@]}" -subj /CN=localhost -keyout oidc/tls.key -out oidc/tls.csr
 openssl x509 -req -in oidc/tls.csr -CA oidc/ca.pem -CAkey oidc/ca.key -extfile oidc/openssl.cnf -extensions tls -set_serial 0x$(openssl rand -hex 16) -days 30 -out oidc/tls.pem
 rm oidc/ca.key && chmod 644 oidc/tls.key   # the CA signs nothing else; Keycloak runs as another user
+cat "$(.venv/bin/python -m certifi)" oidc/ca.pem > oidc/ca-bundle.pem   # public roots plus the trial CA
 cat > oidc/weirkey-realm.json <<'EOF'
 {
   "realm": "weirkey",
@@ -65,7 +66,7 @@ docker run -d --rm --name weirkey-keycloak -p 127.0.0.1:8443:8443 \
   quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222 start-dev --import-realm
 export WEIRKEY_OIDC_ISSUER=https://localhost:8443/realms/weirkey WEIRKEY_OIDC_CLIENT_ID=weirkey
 curl -sSf --cacert oidc/ca.pem --retry 120 --retry-delay 1 --retry-all-errors -o /dev/null $WEIRKEY_OIDC_ISSUER/.well-known/openid-configuration
-SSL_CERT_FILE=oidc/ca.pem .venv/bin/weirkey-server > weirkey.log 2>&1 &
+SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server > weirkey.log 2>&1 &
 curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
 ```
@@ -95,7 +96,7 @@ admins it created, including the ones the commands above printed, so `ops` and `
 
 ```bash
 kill %1; wait %1; unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
-SSL_CERT_FILE=oidc/ca.pem .venv/bin/weirkey-server >> weirkey.log 2>&1 &
+SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server >> weirkey.log 2>&1 &
 curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
 sign_in() {  # the trial realm allows password sign-in from scripts; yours won't need it
   curl -sSf --cacert oidc/ca.pem -d grant_type=password -d client_id=weirkey -d scope=openid \
@@ -111,7 +112,7 @@ LEE=$(WEIRKEY_TOKEN=$(sign_in sec) uvx weirkey actors add lee --approver --json 
 Dana is a developer, Lee may approve other people's requests, and `dana-bot` is an AI agent that
 acts for Dana. Every agent has a human owner. Whoever issues a token could use it, so Lee's comes
 from a second admin, `sec`: had `ops` issued both Lee's and the bot's, Lee couldn't approve the
-bot's requests. People sign in with `weirkey login` instead (`SSL_CERT_FILE=oidc/ca.pem uvx weirkey login`
+bot's requests. People sign in with `weirkey login` instead (`SSL_CERT_FILE=oidc/ca-bundle.pem uvx weirkey login`
 here), which opens your provider's page in a browser.
 
 ## 3. The agent asks in plain language

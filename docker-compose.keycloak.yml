@@ -8,9 +8,9 @@ services:
     environment:
       WEIRKEY_OIDC_ISSUER: https://localhost:8443/realms/weirkey
       WEIRKEY_OIDC_CLIENT_ID: weirkey
-      SSL_CERT_FILE: /etc/weirkey/oidc-ca.pem
+      SSL_CERT_FILE: /etc/weirkey/ca-bundle.pem   # public roots plus the trial CA
     volumes:
-      - ./deploy/keycloak/trial/ca.pem:/etc/weirkey/oidc-ca.pem:ro
+      - ./deploy/keycloak/trial/ca-bundle.pem:/etc/weirkey/ca-bundle.pem:ro
     ports:
       - "127.0.0.1:8443:8443"
 

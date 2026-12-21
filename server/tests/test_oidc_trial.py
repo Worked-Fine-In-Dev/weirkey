@@ -75,10 +75,14 @@ def test_the_trial_realm_signs_in_as_weirkey_login_does() -> None:
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 def test_the_trial_certificate_passes_strict_verification(tmp_path: Path) -> None:
     subprocess.run(["bash", str(CERTS), str(tmp_path)], check=True)  # noqa: S603, S607
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["ca.pem", "tls.key", "tls.pem"]
+    files = sorted(p.name for p in tmp_path.iterdir())
+    assert files == ["ca-bundle.pem", "ca.pem", "tls.key", "tls.pem"]
+    bundle = (tmp_path / "ca-bundle.pem").read_text()
+    assert bundle.endswith((tmp_path / "ca.pem").read_text())
+    assert bundle.count("BEGIN CERTIFICATE") > 1, "the bundle must keep the public roots"
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.load_cert_chain(tmp_path / "tls.pem", tmp_path / "tls.key")
-    client = ssl.create_default_context(cafile=tmp_path / "ca.pem")
+    client = ssl.create_default_context(cafile=tmp_path / "ca-bundle.pem")
     client.verify_flags |= ssl.VERIFY_X509_STRICT
     with socket.create_server(("127.0.0.1", 0)) as listener:
 
@@ -95,3 +99,10 @@ def test_the_trial_certificate_passes_strict_verification(tmp_path: Path) -> Non
         ):
             tls.sendall(b"x")
         thread.join()
+
+
+def test_weirkey_trusts_the_public_roots_too() -> None:
+    """SSL_CERT_FILE replaces the roots, so the trial CA alone would break other HTTPS calls."""
+    for path in (QUICKSTART, E2E, COMPOSE):
+        for value in re.findall(r"SSL_CERT_FILE[=:] ?(\S+)", path.read_text()):
+            assert value.endswith("ca-bundle.pem"), f"{path.relative_to(ROOT)}: {value}"
