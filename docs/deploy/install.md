@@ -87,6 +87,10 @@ internal network that only the API joins. A stack whose `pgdata19` volume was cr
 old fixed password keeps that password; set the new one with
 `docker compose exec postgres psql -U weirkey -c "ALTER USER weirkey PASSWORD '$WEIRKEY_POSTGRES_PASSWORD'"`.
 
+To try OIDC sign-in before your identity provider is ready, add the trial Keycloak realm with
+`-f docker-compose.yml -f docker-compose.keycloak.yml`; see
+[Try it with Keycloak](../guides/oidc.md#try-it-with-keycloak).
+
 The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
 `pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the
 old image and restore it into the new one.

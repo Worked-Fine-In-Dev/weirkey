@@ -22,6 +22,8 @@ secret, and add `https://<your-weirkey>/ui/` as a redirect URI.
 | Okta | On the native app, add the Authorization Code grant and the redirect URI. Add your Weirkey address as a CORS trusted origin under Security → API |
 | Entra ID | On the app registration, add a "Single-page application" platform with the redirect URI |
 | Google | Not supported: Google's clients need a secret for this flow. Sign in with an API token instead |
+| Auth0 | On the native application, add the redirect URI to Allowed Callback URLs and your Weirkey address to Allowed Origins (CORS) |
+| Keycloak | On the client, turn on Standard flow, set PKCE to S256, and add the redirect URI and your Weirkey address as a web origin |
 
 ## How it's secured
 
