@@ -1,5 +1,6 @@
-// Runs against a real Weirkey server when WEIRKEY_TEST_URL and WEIRKEY_TEST_TOKEN (an admin
-// token) are set, as in CI. Production restarts need approval by policy; no cluster is used.
+// Runs against a real Weirkey server when WEIRKEY_TEST_URL, WEIRKEY_TEST_TOKEN and
+// WEIRKEY_TEST_OPS_TOKEN (two admins the bootstrap admin created before it was unset) are set,
+// as in CI (scripts/e2e-server.sh). Production restarts need approval by policy; no cluster is used.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "node:test";
@@ -8,8 +9,9 @@ import { Client, WeirkeyError } from "../src/index.ts";
 
 const url = process.env.WEIRKEY_TEST_URL;
 const token = process.env.WEIRKEY_TEST_TOKEN;
+const opsToken = process.env.WEIRKEY_TEST_OPS_TOKEN;
 
-it("an agent asks, its owner can't approve, an approver does", { skip: !url || !token }, async () => {
+it("an agent asks, its owner can't approve, an approver does", { skip: !url || !token || !opsToken }, async () => {
   const admin = new Client({ url, token });
   const run = randomUUID().slice(0, 8);
   const system = await admin.addSystem({
@@ -19,8 +21,7 @@ it("an agent asks, its owner can't approve, an approver does", { skip: !url || !
   });
   const dev = await admin.addActor({ name: `dev-${run}` });
   // Whoever issues a token could use it, so a second admin sets up the approver.
-  const ops = await admin.addActor({ name: `ops-${run}`, admin: true });
-  const lee = await new Client({ url, token: ops.token }).addActor({
+  const lee = await new Client({ url, token: opsToken }).addActor({
     name: `lee-${run}`,
     approver: true,
   });

@@ -14,7 +14,7 @@ from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.models import Actor
 
-from .conftest import ADMIN_TOKEN, auth
+from .conftest import ADMIN_TOKEN, auth, seed_root_admin
 
 KEY = ed25519.Ed25519PrivateKey.generate()
 OTHER_KEY = ed25519.Ed25519PrivateKey.generate()
@@ -66,6 +66,8 @@ def app(settings: Settings):  # type: ignore[no-untyped-def]
     app = create_app(settings, backstage=BackstageAuth(PUBLIC_PEM))
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     yield app
     Base.metadata.drop_all(app.state.engine)
 
@@ -150,6 +152,8 @@ def test_rotating_a_token_needs_an_api_token(client: TestClient, make_actor) -> 
 def test_backstage_tokens_are_ignored_when_not_configured(settings: Settings) -> None:
     app = create_app(settings)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     with TestClient(app) as c:
         jane = c.post(
             "/v1/actors",
@@ -322,6 +326,8 @@ def test_a_forwarded_backstage_token_cannot_approve(
 def test_the_path_is_checked_below_the_root_path(settings: Settings) -> None:
     app = create_app(settings, backstage=BackstageAuth(PUBLIC_PEM))
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     with TestClient(app, root_path="/weirkey") as c:
         c.post(
             "/v1/actors",

@@ -12,6 +12,8 @@ import { createWeirkeyHandler } from "../src/handler.ts";
 
 const url = process.env.WEIRKEY_TEST_URL;
 const adminToken = process.env.WEIRKEY_TEST_TOKEN ?? "";
+// A second admin the bootstrap admin created, as scripts/e2e-server.sh sets up.
+const opsToken = process.env.WEIRKEY_TEST_OPS_TOKEN ?? "";
 const keyFile = process.env.WEIRKEY_TEST_PRIVATE_KEY_FILE;
 
 // Stands in for Backstage: the "user token" is the entity ref, which httpAuth would verify.
@@ -100,12 +102,11 @@ test("Backstage users ask as themselves; approvals happen outside Backstage", { 
     is_approver: true,
   });
   // Whoever links a sign-in could use it, so a second admin links the approver's.
-  const ops = await admin("POST", "/v1/actors", { kind: "human", name: `ops-${run}`, is_admin: true });
   const lee = await admin(
     "POST",
     "/v1/actors",
     { kind: "human", name: `lee-${run}`, external_id: `backstage:${leeRef}`, is_approver: true },
-    ops.token,
+    opsToken,
   );
   const system = await admin("POST", "/v1/systems", {
     name: `prod-${run}`,

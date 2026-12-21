@@ -44,6 +44,17 @@ acts for Dana. Every agent has a human owner. Whoever issues a token could use i
 from a second admin, `ops`: had the bootstrap token issued both Lee's and the bot's, Lee couldn't
 approve the bot's requests.
 
+Now retire the bootstrap admin. Whoever holds its token could act as every admin it set up, so
+while it is set, nothing can be approved that it set up on both sides, as here. Restart the
+server without it; Weirkey revokes its token, and `ops` is the admin from here on:
+
+```bash
+kill %1; wait %1; unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
+.venv/bin/weirkey-server >> weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
+export WEIRKEY_TOKEN=$OPS
+```
+
 ## 3. The agent asks in plain language
 
 ```bash
