@@ -121,6 +121,9 @@ def _revoke_bootstrap_token(session: Session) -> None:
         live |= {t.id: t for t in _minted_with_bootstrap_token(session, admin) if not t.revoked}
     for token in live.values():
         token.revoked = True
+    # Lock the token rows before the evidence head, in the order rotating a token takes them.
+    session.flush()
+    for token in live.values():
         evidence.record(
             session,
             "token.revoked",
