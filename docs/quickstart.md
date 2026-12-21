@@ -128,7 +128,7 @@ Clean up with `kill %1 %2` and `kind delete cluster --name weirkey`.
 ## Troubleshooting
 
 - **Port 8000 is already in use.** Start the server on another free port, for example
-  `uvx weirkey-server --port 8001`, and run `export WEIRKEY_API_URL=http://localhost:8001`
+  `.venv/bin/weirkey-server --port 8001 > weirkey.log 2>&1 &`, and run `export WEIRKEY_API_URL=http://localhost:8001`
   before running the CLI. Use the same port in the health check and API docs URL.
 - **The first run is slow or the connection is refused.** `uvx` downloads the packages
   on first use. Wait for the health check in step 1 to succeed. If it still fails,
