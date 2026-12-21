@@ -195,6 +195,8 @@ def test_bootstrap_admin_requests_cant_be_approved(
     for token in (helper["token"], own.json()["token"], nested["token"]):
         r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
         assert r.status_code == 403 and "bootstrap admin" in r.json()["detail"], r.text
+    r = client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"]))
+    assert r.status_code == 200 and r.json()["status"] == "denied", r.text
 
 
 def test_self_minted_token_keeps_its_issuer(

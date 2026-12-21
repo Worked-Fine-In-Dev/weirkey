@@ -483,7 +483,7 @@ def approve(
         )
     requester = session.get(Actor, req.requester_id)
     involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
-    if root is not None and root.id in involved:
+    if root is not None and root.id in involved and verdict is ApprovalVerdict.APPROVE:
         raise ForbiddenError(
             "segregation of duties: requests the bootstrap admin makes, or its agents make, can't "
             "be approved, since it can act as every admin it set up; make the request as an "
