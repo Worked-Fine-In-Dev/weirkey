@@ -62,6 +62,7 @@ docker compose -f docker-compose.yml -f docker-compose.keycloak.yml up --build
 
 Link admins to `oidc:7d3f1c2a-5b8e-4a6d-9c0f-1e2a3b4c5d01` (`ops`) and
 `oidc:7d3f1c2a-5b8e-4a6d-9c0f-1e2a3b4c5d02` (`sec`), then sign in with
-`SSL_CERT_FILE=deploy/keycloak/trial/ca.pem weirkey login`. The [quickstart](../quickstart.md)
+`SSL_CERT_FILE=deploy/keycloak/trial/ca.pem weirkey login`. Keycloak takes a few seconds to
+start, so Weirkey may answer sign-ins with 503 for up to 30 seconds after `up`. The [quickstart](../quickstart.md)
 does the same without Compose. For production, run Keycloak with your own realm, users and a
 certificate your servers already trust, and set `WEIRKEY_OIDC_ISSUER` to that realm.
