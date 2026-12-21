@@ -7,18 +7,20 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 | SDK, CLI and MCP server | PyPI `weirkey` |
 | Control plane | PyPI `weirkey-server` |
 | Container image (amd64, arm64) | `ghcr.io/worked-fine-in-dev/weirkey-server:X.Y.Z` and `:latest` |
+| Hashed requirements file for the PyPI install | `weirkey-server-requirements.txt` on the GitHub release |
 | Container image mirror (optional) | Docker Hub `$DOCKERHUB_IMAGE:X.Y.Z` and `:latest` |
 | Helm chart | `oci://ghcr.io/worked-fine-in-dev/charts/weirkey` (listed on Artifact Hub) |
 | TypeScript SDK | npm `weirkey` |
-| Backstage plugin | npm `backstage-plugin-weirkey` |
+| Backstage plugin | npm `backstage-plugin-weirkey` and `backstage-plugin-weirkey-backend` |
 | MCP server listing | MCP Registry `com.weirkey/weirkey` |
 | Release notes | GitHub Releases |
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
 `sdk-python/pyproject.toml`, `server/pyproject.toml`, `version`/`appVersion` and the
-`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`, and
-`sdk-typescript/package.json` and `backstage-plugin/package.json`, and a reviewer approves the run
-in the `release` environment.
+`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`,
+`sdk-typescript/package.json`, `backstage-plugin/package.json`,
+`backstage-plugin-backend/package.json` and `WEIRKEY_VERSION` in the PyPI install of `README.md`,
+and a reviewer approves the run in the `release` environment.
 
 ## One-time setup
 
@@ -50,7 +52,8 @@ in the `release` environment.
    charts*, URL `oci://ghcr.io/worked-fine-in-dev/charts/weirkey`. Optionally add a *Container
    images* repository for `oci://ghcr.io/worked-fine-in-dev/weirkey-server`.
 7. **npm trusted publishing** (no tokens). npm only accepts a trusted publisher on a package
-   that already exists, so publish a first version of `weirkey` and `backstage-plugin-weirkey` by
+   that already exists, so publish a first version of `weirkey`, `backstage-plugin-weirkey` and
+   `backstage-plugin-weirkey-backend` by
    hand. Then on each package's *Settings → Trusted Publisher* choose GitHub Actions and add:
    organization `Worked-Fine-In-Dev`, repository `weirkey`, workflow `release.yml`, environment
    `release`. Leave *Allowed actions → npm publish* unchecked, so the workflow can only stage
@@ -95,19 +98,21 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 
 ```bash
 # bump the versions above (npm version X.Y.Z --no-git-tag-version in each npm package, uv lock,
-# and regenerate server/openapi.json), merge to main, then:
+# WEIRKEY_VERSION in every PyPI install doc, and regenerate server/openapi.json), merge to main, then:
 git tag vX.Y.Z && git push origin vX.Y.Z
 # then read the check job's "Changes since the last release" summary on the run page (every
-# workflow change since the last tag), approve the run under Actions → release → Review
-# deployments, and once the npm job has
+# file changed under .github/ and actions/ since the last tag, then their diff; if it says the
+# diff is cut, read the rest in its full diff link), approve the run under Actions → release →
+# Review deployments, and once the npm job has
 # staged both packages, approve them with 2FA under Staged Packages on npmjs.com
 # (or npm stage list, then npm stage approve <stage-id>); after the PyPI upload, approve the
 # mcp-registry job under Review deployments too
 ```
 
-`release-page` publishes the tag's GitHub Release as a prerelease before anything waits for
-approval, so nobody else can publish one for the tag; `github-release` fills in its notes and
-marks it latest at the end. If `release-page` fails because a release already exists for the
+`release-page` publishes the tag's GitHub Release as a prerelease, with
+`weirkey-server-requirements.txt` attached, before anything waits for approval, so nobody else
+can publish one for the tag; `github-release` fills in its notes and marks it latest at the end,
+without changing its files. If `release-page` fails because a release already exists for the
 tag, find out who created it before approving anything.
 
 `github-release` waits only for the npm job to stage the packages, not for their approval. If
@@ -117,12 +122,14 @@ npm can't stage a version twice and can't see staged versions.
 ## Verifying a release
 
 The image carries an SBOM and SLSA provenance, and PyPI uploads carry PyPI attestations. The
-`attest` job also adds GitHub-signed provenance to the wheels and the image.
+`attest` job also adds GitHub-signed provenance to the wheels, the image and
+`weirkey-server-requirements.txt`, the hashed file the PyPI install uses (from 0.4.0).
 Check that it came from `release.yml` on the version's tag: `--repo` alone also accepts an
 attestation from any other workflow or branch in the repository.
 
 ```bash
-for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.3.0 weirkey-0.3.0-py3-none-any.whl; do
+for subject in oci://ghcr.io/worked-fine-in-dev/weirkey-server:0.3.0 weirkey-0.3.0-py3-none-any.whl \
+    weirkey-server-requirements.txt; do
   gh attestation verify "$subject" --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
     --source-ref refs/tags/v0.3.0
@@ -131,6 +138,9 @@ done
 
 Deploy the image by digest (`weirkey-server@sha256:...`), not by tag, so a tag that is moved
 later can't change what runs.
+The published chart already does: the release sets its `weirkey.dev/image-digest` annotation to
+the image it pushed. After a release, set that annotation in `charts/weirkey/Chart.yaml` on `main`
+to the same digest.
 
 The MCP Registry listing `com.weirkey/weirkey` can only be published with `MCP_PRIVATE_KEY`, so it
 needs the same approval as the other artifacts.

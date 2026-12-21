@@ -39,13 +39,23 @@ API=http://localhost:8000
 JSON="Content-Type: application/json"
 ADMIN="Authorization: Bearer $WEIRKEY_BOOTSTRAP_ADMIN_TOKEN"
 
-# Register a target system and two people; a second admin sets up the approver, since whoever
-# issues a token could use it
+# Register a target system and the first two admins, linked to their OIDC sign-ins
 SYS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/systems \
   -d '{"name":"prod-cluster","kind":"kubernetes","environment":"production"}' | jq -r .id)
-DEV=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
-OPS=$(curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors -d '{"kind":"human","name":"ops","is_admin":true}' | jq -r .token)
-LEAD=$(curl -s -H "$JSON" -H "Authorization: Bearer $OPS" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
+for who in ops sec; do
+  curl -s -H "$JSON" -H "$ADMIN" -X POST $API/v1/actors \
+    -d "{\"kind\":\"human\",\"name\":\"$who\",\"is_admin\":true,\"external_id\":\"oidc:$who\"}" >/dev/null
+done
+
+# Unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN and restart the server: while it is set, the bootstrap
+# admin counts as having set up everything, so nothing can be approved. Restarting revokes every
+# token it minted, so the admins sign in: send their ID tokens (weirkey login, or your provider).
+OPS="Authorization: Bearer $OPS_ID_TOKEN"
+ADMIN=$OPS
+
+# Two people; a second admin sets up the approver, since whoever issues a token could use it
+DEV=$(curl -s -H "$JSON" -H "$OPS" -X POST $API/v1/actors -d '{"kind":"human","name":"dev"}' | jq -r .token)
+LEAD=$(curl -s -H "$JSON" -H "Authorization: Bearer $SEC_ID_TOKEN" -X POST $API/v1/actors -d '{"kind":"human","name":"lead","is_approver":true}' | jq -r .token)
 
 # Dev asks for a scoped action; production needs a human, so it waits in pending_approval
 REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/requests -d "{

@@ -17,6 +17,7 @@ describes.
 | Policy being skipped when OPA is down | If OPA is unreachable or returns something invalid, the request is rejected (fail closed). Without OPA, every request needs a human ([Policy](guides/policy.md)). |
 | Forged Slack approvals | Every Slack callback needs a valid Slack signature less than five minutes old ([Slack](guides/slack.md)). |
 | Quiet edits to the audit trail | The evidence log is hash-chained and keyed, so editing, reordering or removing events shows when it's verified ([below](#what-the-evidence-log-guarantees)). |
+| Terraform code faking a pipeline's outcome | A Terraform run's key works only for its plan, and only a one-time apply ticket, bound to the run and the digest of the plan file Weirkey checked, starts its apply. A wrong or used ticket is refused, an early one fails the run, and a pull request's plan on Weirkey's Atlantis server is refused ([Terraform](guides/terraform.md#atlantis)). |
 | A leaked Weirkey token lasting forever | API tokens expire (90 days by default, at most 365), are stored only as SHA-256 hashes, and are revoked when their actor is disabled. |
 
 ## What Weirkey does not protect against
@@ -35,8 +36,22 @@ describes.
   object can match an existing one.
 - **A stolen token while it's valid.** Weirkey tokens and the Kubernetes credentials it issues
   are bearer tokens. Whoever holds one can use it until it expires or is revoked.
-- **The bootstrap admin.** It is the root of trust and can act as anyone it set up. Use it only
-  to create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`.
+- **The bootstrap admin.** It is the root of trust and can act as anyone it set up, so it can't
+  approve requests, its own requests can't be approved, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. While that is
+  set, Weirkey counts it as having set up everything the admins it created set up, so nothing
+  it set up on both the request's and the approver's side can be approved, run or collected.
+  Use it only to create the first admins and link them to their OIDC sign-ins, then unset the
+  variable: Weirkey then revokes every token the bootstrap token minted, directly or through
+  the admins it created, since whoever held it saw them, and unlinks any sign-in it has.
+  Admins sign in for new credentials, and approvals work. With no OIDC, or no admin linked,
+  nobody can sign in; the server warns, and setting the token again recovers.
+- **Code that shares a runner with Weirkey's step.** Terraform's providers, modules and
+  `external` programs run as the step's OS user, and file permissions don't keep anything from
+  that user. A runner that also runs untrusted code, such as an Atlantis server that plans pull
+  requests, gives that code the runner token, the cloud credentials and what the step keeps
+  between plan and apply: the apply ticket only narrows when it can be used. Keep one runner,
+  OS user and set of credentials per trust level: never plan untrusted pull requests where
+  Weirkey's runs are applied ([Terraform](guides/terraform.md#atlantis)).
 - **Denial of service.** Rate limiting and request-size limits belong in front of Weirkey, for
   example at your ingress.
 
@@ -82,15 +97,17 @@ event and the previous event's hash. The newest event (the chain head) carries i
 - **Not detected:** a database writer who saved an earlier head row can restore it, cutting
   off the events after it, or can delete the whole log. To catch that, copy the head's `seq`
   and hash regularly to storage they can't write.
-- **Without `WEIRKEY_EVIDENCE_KEY`,** events use an unkeyed SHA-256 that anyone can recompute.
-  Set the key in production, and keep it stable: changing it makes earlier events fail
-  verification.
+- **Without `WEIRKEY_EVIDENCE_KEY`,** the server refuses to start. With
+  `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` (local trials only), events use an unkeyed SHA-256 that
+  anyone can recompute. Once the log has been signed, the server won't start without the key.
+  Keep the key stable: changing it makes earlier events fail verification.
 
 ## Production checklist
 
 - Set `WEIRKEY_EVIDENCE_KEY`, keep it out of the database, and copy the chain head somewhere
   write-protected.
-- Create the first admins with the bootstrap token, then unset it.
+- Configure OIDC, create the first admins with the bootstrap token, link their sign-ins, then
+  unset it and have them sign in: unsetting it revokes every token it minted.
 - Set `WEIRKEY_CONNECTORS` to the connectors you use, and grant only the permissions their
   guides list.
 - Put production systems in their own Weirkey systems, so policy can treat them differently,

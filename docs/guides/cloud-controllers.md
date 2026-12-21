@@ -105,9 +105,61 @@ Google's public image projects such as `debian-cloud` and from those listed in t
 accounts and workload identity pools name their project too, so any other project's service
 account email (`x@acme-prod.iam.gserviceaccount.com`, or a Google service agent such as
 `service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com` for another project number) or
-`<project>.svc.id.goog` is refused, in a reference or any other string. A `projectRef`, or a
-reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
-`resourceRef` must name an object in the namespace, or carry an `external` with the system's
+`<project>.svc.id.goog` is refused, in a reference or any other string. Many Google APIs also
+take a bare project ID, so any field named `projectId`, `project` or `projectNumber` (or
+`project_id`) at any depth, such as the `projectId` of a `BigQueryDataset`'s `access` entries,
+must hold the system's project ID or `config.project_number` (or `projects/<that>`). BigQuery
+table names in `table` fields (a Pub/Sub subscription's `bigqueryConfig.table`) and in the
+`query` fields of BigQuery kinds (a `BigQueryTable`'s `view.query`) are checked too:
+`` `acme-prod.payments.ledger` ``, `` `acme-prod`.payments ``, `[acme-prod:payments.ledger]` and
+any other `<a>.<b>.<c>` whose first part isn't the system's project are refused, so qualify
+tables in your own project with its ID, and reach struct fields through an alias as `(t.a).b`.
+Kinds that run SQL, a job or code from the spec can't be applied unless the system's config
+lists them in `allow_job_kinds`, even when they are in `kinds`:
+
+- BigQuery jobs and data transfers: `bigqueryjobs.bigquery.cnrm.cloud.google.com` and
+  `bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com`.
+- Dataflow and Dataproc: `dataflowjobs.dataflow.cnrm.cloud.google.com`,
+  `dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com`,
+  `dataprocclusters.dataproc.cnrm.cloud.google.com` and
+  `dataprocworkflowtemplates.dataproc.cnrm.cloud.google.com`.
+- Compute Engine VMs and templates, whose startup scripts run as the VM's service account:
+  `computeinstances.compute.cnrm.cloud.google.com`,
+  `computeinstancetemplates.compute.cnrm.cloud.google.com` and
+  `computeregioninstancetemplates.compute.cnrm.cloud.google.com`.
+- Cloud Run and Cloud Functions: `runservices.run.cnrm.cloud.google.com`,
+  `runjobs.run.cnrm.cloud.google.com`,
+  `cloudfunctionsfunctions.cloudfunctions.cnrm.cloud.google.com` and
+  `cloudfunctions2functions.cloudfunctions2.cnrm.cloud.google.com`.
+- Scheduled and triggered calls: `cloudschedulerjobs.cloudscheduler.cnrm.cloud.google.com`,
+  `workflowsworkflows.workflows.cnrm.cloud.google.com` and
+  `cloudbuildtriggers.cloudbuild.cnrm.cloud.google.com`.
+
+SQL can build a table name at run time (`EXECUTE IMMEDIATE`), or name another project without a
+`-` (`DELETE FROM acmeprod.payments`), and a job or program reaches whatever its service account
+can (a default account, such as Compute Engine's, when the spec names none), so no check of the
+spec keeps it in one project. List them only for a system whose Config Connector identity, and
+every service account in its project, reach nothing outside it.
+
+Service accounts pick whose access a resource's code runs with, so a request may name only the
+service account emails listed in the system's `config.allow_service_accounts`, e.g.
+`["app@acme-weirkey.iam.gserviceaccount.com"]`, anywhere in the spec outside `labels`, `tags` and
+`annotations`. That includes accounts in the system's own project, Config Connector's own
+account and Google's service agents (`service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com`):
+any other text with `gserviceaccount.com` in it is refused. A reference to a service account
+(a `serviceAccountRef`, or any reference of kind `IAMServiceAccount`) must be
+`{"external": "<listed email>"}` or `{"external": "projects/<project>/serviceAccounts/<listed email>"}`:
+one by `name`, which stands for whatever account an `IAMServiceAccount` object has, or by numeric
+account ID, is refused. So are fields named for a service account (`serviceAccountEmail`, say),
+IAM members `serviceAccount:<x>` and paths `serviceAccounts/<x>` that hold anything but a
+listed email. Listing an account never allows one from another project. Never list Config
+Connector's account, or one with rights outside the project. If `kinds` includes
+`iamserviceaccounts.iam.cnrm.cloud.google.com`, a request can take over an existing account of
+the project by creating an object with its name; so keep powerful accounts out of the project. A system's
+config can't be changed, so to add either setting to an existing system, register a new one under
+a new name and move agents and pipelines to it ([Upgrading](../upgrading.md#cloud-resources)).
+A `projectRef`, or a reference of kind `Project`, must be
+`{"external": "<the system's project>"}`. IAM objects' `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. Other
 references with a bare `external` (no project path or service account) are refused too, unless
 the system's config lists the field in `allow_bare_refs`, e.g. `["networkRef"]` for a network

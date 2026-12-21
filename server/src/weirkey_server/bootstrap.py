@@ -1,10 +1,10 @@
 import logging
 
-from sqlalchemy import select, update
+from sqlalchemy import false, or_, select, update
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.auth import hash_token
+from weirkey_server.auth import hash_token, revoke_sign_in_tokens
 from weirkey_server.config import Settings
 from weirkey_server.models import Actor, ActorKind, ApiToken
 
@@ -13,14 +13,31 @@ BOOTSTRAP_EXTERNAL_ID = "weirkey:bootstrap-admin"
 logger = logging.getLogger(__name__)
 
 
-def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
+def ensure_bootstrap_admin(
+    session: Session, settings: Settings, *, oidc: bool | None = None
+) -> None:
     """Create the bootstrap admin from WEIRKEY_BOOTSTRAP_ADMIN_TOKEN.
 
     Changing the token rotates it: the bootstrap admin's other tokens are revoked.
-    Unsetting it revokes the bootstrap token.
+    Unsetting it retires the bootstrap admin: every token it holds or minted, directly or with a
+    token it minted, is revoked and any sign-in linked to it is unlinked. Admins then sign in
+    with OIDC, so ``oidc`` (default: whether settings configure it) says whether they can.
     """
     if settings.bootstrap_admin_token is None:
+        if oidc is None:
+            oidc = bool(settings.oidc_issuer and settings.oidc_client_id)
+        why = _why_no_admin_can_sign_in(session, oidc)
+        retiring = bootstrap_admin(session) is not None
         _revoke_bootstrap_token(session)
+        if retiring and why is not None:
+            logger.warning(
+                "WEIRKEY_BOOTSTRAP_ADMIN_TOKEN is unset and %s, so no admin can sign in: every "
+                "token the bootstrap admin minted, directly or through the admins it created, "
+                "is revoked. To recover, set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN again (a new value) "
+                "and restart, configure OIDC and link each first admin's sign-in, then unset it "
+                "and restart",
+                why,
+            )
         return
     digest = hash_token(settings.bootstrap_admin_token.get_secret_value())
     existing = session.scalars(select(ApiToken).where(ApiToken.token_hash == digest)).first()
@@ -28,7 +45,7 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
         if existing.revoked:
             logger.warning("WEIRKEY_BOOTSTRAP_ADMIN_TOKEN was revoked; it stays revoked")
         return
-    admin = _bootstrap_admin(session)
+    admin = bootstrap_admin(session)
     if admin is None:
         admin = Actor(
             kind=ActorKind.HUMAN,
@@ -47,7 +64,7 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> None:
     session.commit()
 
 
-def _bootstrap_admin(session: Session) -> Actor | None:
+def bootstrap_admin(session: Session) -> Actor | None:
     """The actor holding environment tokens (the only tokens with no issuer), even if relinked."""
     by_token = session.scalars(
         select(Actor)
@@ -59,16 +76,89 @@ def _bootstrap_admin(session: Session) -> Actor | None:
     return session.scalars(select(Actor).where(Actor.external_id == BOOTSTRAP_EXTERNAL_ID)).first()
 
 
+def is_bootstrap_admin(session: Session, actor: Actor) -> bool:
+    admin = bootstrap_admin(session)
+    return admin is not None and admin.id == actor.id
+
+
+def _minted_with_bootstrap_token(session: Session, admin: Actor) -> list[ApiToken]:
+    """Tokens minted with the bootstrap token, or with a token that was, through no sign-in.
+
+    Whoever held the bootstrap token saw every token it minted, and could mint more with those;
+    a token minted through a sign-in (its issued_via_external_id) came from that sign-in instead.
+    Revoked tokens count too: they could mint while they were live.
+    """
+    holders = {admin.id}
+    frontier = {admin.id}
+    found: dict[str, ApiToken] = {}
+    while frontier:
+        minted = session.scalars(
+            select(ApiToken).where(
+                ApiToken.issued_by_id.in_(frontier), ApiToken.issued_via_external_id.is_(None)
+            )
+        ).all()
+        frontier = set()
+        for token in minted:
+            found[token.id] = token
+            if token.actor_id not in holders:
+                holders.add(token.actor_id)
+                frontier.add(token.actor_id)
+    return list(found.values())
+
+
 def _revoke_bootstrap_token(session: Session) -> None:
-    live = session.scalars(
-        select(ApiToken).where(ApiToken.issued_by_id.is_(None), ApiToken.revoked.is_(False))
-    ).all()
-    for token in live:
+    admin = bootstrap_admin(session)
+    held_by_admin = ApiToken.actor_id == admin.id if admin is not None else false()
+    live = {
+        t.id: t
+        for t in session.scalars(
+            select(ApiToken).where(
+                or_(ApiToken.issued_by_id.is_(None), held_by_admin), ApiToken.revoked.is_(False)
+            )
+        )
+    }
+    if admin is not None:
+        live |= {t.id: t for t in _minted_with_bootstrap_token(session, admin) if not t.revoked}
+    for token in live.values():
         token.revoked = True
+    # Lock the token rows before the evidence head, in the order rotating a token takes them.
+    session.flush()
+    for token in live.values():
         evidence.record(
             session,
             "token.revoked",
             actor_id=token.actor_id,
             payload={"reason": "bootstrap token unset"},
         )
+    if admin is not None and admin.external_id not in (None, BOOTSTRAP_EXTERNAL_ID):
+        unlinked = admin.external_id
+        admin.external_id = None
+        evidence.record(
+            session,
+            "actor.updated",
+            actor_id=admin.id,
+            payload={
+                "actor": admin.id,
+                "changes": {"external_id": None},
+                "reason": "bootstrap token unset",
+                "sign_in_tokens_revoked": revoke_sign_in_tokens(session, unlinked),
+            },
+        )
     session.commit()
+
+
+def _why_no_admin_can_sign_in(session: Session, oidc: bool) -> str | None:
+    """Why no admin but the bootstrap admin can sign in with OIDC, or None if one can."""
+    if not oidc:
+        return "OIDC sign-in is not configured (WEIRKEY_OIDC_ISSUER, WEIRKEY_OIDC_CLIENT_ID)"
+    root = bootstrap_admin(session)
+    linked = session.scalars(
+        select(Actor.id).where(
+            Actor.is_admin.is_(True),
+            Actor.disabled.is_(False),
+            Actor.kind == ActorKind.HUMAN,
+            Actor.external_id.startswith("oidc:"),
+            Actor.id != (root.id if root is not None else ""),
+        )
+    ).first()
+    return None if linked is not None else "no enabled admin is linked to an OIDC sign-in"

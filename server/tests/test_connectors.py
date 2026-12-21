@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.conftest import ADMIN_TOKEN, auth
+from tests.conftest import ADMIN_TOKEN, auth, seed_root_admin
 from weirkey_server import cli, connectors
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
@@ -37,6 +37,8 @@ def serve(settings: Settings, spec: str | None) -> Iterator[TestClient]:
 def make_app(settings: Settings, spec: str | None) -> FastAPI:
     app = create_app(settings.model_copy(update={"connectors": spec}))
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     return app
 
 
@@ -129,6 +131,41 @@ def test_systems_of_disabled_terraform_runners_are_refused(settings: Settings) -
         assert client.post("/v1/systems", json=gh).status_code == 201
 
 
+def test_systems_with_non_list_allowlists_are_refused(settings: Settings) -> None:
+    with serve(settings, "kubernetes terraform:github-actions") as client:
+        client.headers.update(ADMIN)
+        k8s = {"kind": "kubernetes", "environment": "staging"}
+        tf = {"kind": "terraform", "environment": "staging"}
+        cases = [
+            (k8s, {"namespace": "shop-apps", "namespaces": "shop-apps"}, "namespaces"),
+            (k8s, {"namespaces": ["shop-apps", 1]}, "namespaces"),
+            (tf, {"workspace": "payments-staging", "workspaces": "payments-staging"}, "workspaces"),
+            (tf, {"workspaces": {"payments-staging": True}}, "workspaces"),
+        ]
+        for i, (body, config, key) in enumerate(cases):
+            r = client.post(
+                "/v1/systems", json={**body, "name": f"allowlist-bad{i}", "config": config}
+            )
+            assert r.status_code == 422
+            assert r.json()["detail"].startswith(f"config.{key} must be a list of names")
+        names = {s["name"] for s in client.get("/v1/systems").json()}
+        assert not names & {f"allowlist-bad{i}" for i in range(len(cases))}
+        ok = {"namespace": "shop-apps", "namespaces": ["shop-apps"]}
+        assert (
+            client.post(
+                "/v1/systems", json={**k8s, "name": "allowlist-k8s", "config": ok}
+            ).status_code
+            == 201
+        )
+        ws = {"runner": "github-actions", "workspaces": ["payments-staging"]}
+        assert (
+            client.post(
+                "/v1/systems", json={**tf, "name": "allowlist-tf", "config": ws}
+            ).status_code
+            == 201
+        )
+
+
 def test_terraform_routes_are_off_without_terraform(settings: Settings) -> None:
     with serve(settings, "kubernetes") as client:
         r = client.post("/v1/terraform/runs/claim", json={}, headers={"Authorization": "Bearer x"})
@@ -153,7 +190,8 @@ def test_disabled_connector_modules_are_not_imported() -> None:
         "import sys\n"
         "from weirkey_server.api.app import create_app\n"
         "from weirkey_server.config import Settings\n"
-        "create_app(Settings(database_url='sqlite://', connectors='kubernetes'))\n"
+        "create_app(Settings(database_url='sqlite://', connectors='kubernetes',"
+        " allow_unkeyed_evidence=True))\n"
         "print(' '.join(sorted(sys.modules)))\n"
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("WEIRKEY_")}

@@ -51,14 +51,20 @@ ask (text) ──► scope ──► policy decision ──► approval (if requ
 
 ## Try it
 
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl` and `openssl`.
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [GitHub CLI](https://cli.github.com/) (`gh`), `curl` and `openssl`.
 
 ```bash
 cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uvx weirkey-server > weirkey.log 2>&1 &
-curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
+WEIRKEY_VERSION=0.4.0
+curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt   # exact, hashed versions
+gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
+    --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$WEIRKEY_VERSION" \
+  && uv venv -q --python '>=3.12' && uv pip install -q --require-hashes -r weirkey-server-requirements.txt
+.venv/bin/weirkey-server > weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
 uvx weirkey ask "restart the payments deployment in staging"

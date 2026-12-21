@@ -19,6 +19,24 @@ change. Read this before upgrading a 0.1 deployment.
   use the bootstrap token only to create the first admins, have a second admin set up
   approvers, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`
   ([Configuration](reference/configuration.md)).
+- **Approvals need the bootstrap token unset first.** While `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` is
+  set, the bootstrap admin counts as having set up everything it set up through the admins it
+  created, so a request can't be approved, run or collected when it set up, directly or through
+  them, both the request's credential and the approver's. Since it creates the first admins,
+  that is almost every request. Unset it and restart once the first admins exist.
+- **Breaking: unsetting the bootstrap token revokes every token it minted,** directly or with a
+  token it minted, such as those its admins issued with the tokens it created for them; tokens
+  minted through a sign-in are kept. Before, only the bootstrap admin's own tokens were revoked,
+  so whoever held the bootstrap token kept working credentials for everything it set up. If the
+  token is already unset, the next start revokes them. Admins then get credentials only by
+  signing in, so first configure [OIDC](guides/oidc.md), create the admins with the bootstrap
+  token, link their sign-ins (`--external-id oidc:<sub>`), then unset it and sign in. With no
+  OIDC or no linked admin, the server warns that nobody can sign in; set the token again (a new
+  value) to recover. Have the admins reissue tokens set up through bootstrap-issued ones.
+- **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
+  A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
+  whoever set up the credential it used; tokens minted that way before upgrading count as set
+  up by everyone who could act as that admin.
 - **Sign-ins linked before 0.2** count as linked by any admin, where the evidence log doesn't
   show who linked them. Nothing can be approved through such a link until an admin the request
   doesn't involve re-sends the actor's `external_id` (`PATCH /v1/actors/{id}`). Requests
@@ -52,6 +70,14 @@ change. Read this before upgrading a 0.1 deployment.
   reporting its outcome all need it, so update Weirkey's steps in your pipelines to 0.2 (the
   `actions/terraform` step, the `weirkey` package and the example pipeline templates) together
   with the server.
+- **Applies need a one-time apply ticket.** Once Weirkey accepts a plan, the run key works no
+  more: the plan step leaves an apply ticket, bound to the plan file's digest, for the apply step.
+  A step older than 0.2 sends no digest and its plan is refused, so upgrade the `weirkey` on your
+  runners and Atlantis servers with the server.
+- **Atlantis servers that plan pull requests can't run Weirkey's runs.** When Weirkey's step
+  runs for a pull request with the Atlantis runner token, Weirkey refuses it and fails the
+  repository's open Atlantis runs. Run a separate Atlantis server and OS user for pull requests'
+  plans ([Terraform](guides/terraform.md#atlantis)).
 - **Atlantis has its own runner token.** Set `WEIRKEY_ATLANTIS_RUNNER_TOKEN` on the server and
   give the same value to the Weirkey step on Atlantis as `WEIRKEY_RUNNER_TOKEN`.
 - **Runners must not run as root.** Run Weirkey's Terraform jobs only on customer-owned,
@@ -61,6 +87,17 @@ change. Read this before upgrading a 0.1 deployment.
 
 ## Cloud resources
 
+- **Existing Config Connector systems refuse more requests.** Applies that name a service account
+  anywhere in the spec, even one in the system's own project, or that use a newly gated kind
+  (Compute Engine VMs and instance templates, Cloud Run, Cloud Functions, Cloud Scheduler,
+  Workflows, Cloud Build triggers, Dataproc) are refused until the system's config sets
+  `allow_service_accounts` or `allow_job_kinds`. A system's config can't be edited, so that
+  requests already approved keep the config they were approved under. To restore them, register
+  a new system under a new name with `allow_service_accounts` and `allow_job_kinds` set. List
+  only accounts whose rights stay inside the project, never Config Connector's own. Name them by
+  email: `{"serviceAccountRef": {"external": "<email>"}}`, not by `name` or account ID. Then point
+  agents and pipelines at the new name and stop using the old one
+  ([Cloud resources](guides/cloud-controllers.md)).
 - **Config Connector** refuses other projects' service accounts anywhere in a spec, and bare
   names (`{"external": "default"}`) in references. Use the in-project form, or list a field
   whose bare name resolves in the resource's own project in the system's

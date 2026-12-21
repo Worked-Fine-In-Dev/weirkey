@@ -1,5 +1,6 @@
 import asyncio
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ pytest.importorskip("airflow.sdk")
 from airflow.sdk.exceptions import AirflowFailException, TaskDeferred  # noqa: E402
 from airflow.triggers.base import TriggerEvent  # noqa: E402
 
-from weirkey import Client  # noqa: E402
+from weirkey import Client, WeirkeyError  # noqa: E402
 from weirkey.airflow import (  # noqa: E402
     WeirkeyDecisionTrigger,
     WeirkeyHook,
@@ -60,8 +61,22 @@ def lead(connect, people) -> Client:  # type: ignore[no-untyped-def]
     return connect(people["lead"]["token"])
 
 
-def op(**kw: Any) -> WeirkeyRequestOperator:
-    return WeirkeyRequestOperator(task_id="gpus", text="restart the payments pods in staging", **kw)
+Op = Callable[..., WeirkeyRequestOperator]
+
+
+@pytest.fixture
+def op(staging: dict[str, Any]) -> Op:
+    def _op(**kw: Any) -> WeirkeyRequestOperator:
+        return WeirkeyRequestOperator(
+            task_id="gpus",
+            text="restart the payments pods in staging",
+            system=staging["id"],
+            action="kubernetes.rollout_restart",
+            scope_resources=["deployment/payments"],
+            **kw,
+        )
+
+    return _op
 
 
 def first(trigger: WeirkeyDecisionTrigger) -> TriggerEvent:
@@ -77,7 +92,7 @@ def deferred(task: WeirkeyRequestOperator) -> TaskDeferred:
     return exc.value
 
 
-def test_a_pending_request_defers_until_approved(dev: Client, lead: Client) -> None:
+def test_a_pending_request_defers_until_approved(dev: Client, lead: Client, op: Op) -> None:
     task = op(poll_interval=0)
     defer = deferred(task)
     trigger = defer.trigger
@@ -93,14 +108,14 @@ def test_a_pending_request_defers_until_approved(dev: Client, lead: Client) -> N
     assert out == {"id": trigger.request_id, "status": "approved"}
 
 
-def test_the_trigger_survives_serialization(dev: Client) -> None:
+def test_the_trigger_survives_serialization(dev: Client, op: Op) -> None:
     trigger = deferred(op()).trigger
     path, kwargs = trigger.serialize()
     assert path == "weirkey.airflow.WeirkeyDecisionTrigger"
     assert WeirkeyDecisionTrigger(**kwargs).serialize() == (path, kwargs)
 
 
-def test_a_denied_request_fails_the_task(dev: Client, lead: Client) -> None:
+def test_a_denied_request_fails_the_task(dev: Client, lead: Client, op: Op) -> None:
     task = op(poll_interval=0)
     trigger = deferred(task).trigger
     lead.deny(trigger.request_id)
@@ -109,7 +124,7 @@ def test_a_denied_request_fails_the_task(dev: Client, lead: Client) -> None:
         task.execute_complete(CONTEXT, event.payload)
 
 
-def test_no_decision_in_time_cancels_the_request(dev: Client) -> None:
+def test_no_decision_in_time_cancels_the_request(dev: Client, op: Op) -> None:
     task = op(decision_timeout=0, poll_interval=0)
     trigger = deferred(task).trigger
     event = first(trigger)
@@ -119,7 +134,7 @@ def test_no_decision_in_time_cancels_the_request(dev: Client) -> None:
     assert dev.get(trigger.request_id)["status"] == "cancelled"
 
 
-def test_an_approval_after_the_deadline_is_cancelled(dev: Client, lead: Client) -> None:
+def test_an_approval_after_the_deadline_is_cancelled(dev: Client, lead: Client, op: Op) -> None:
     task = op(decision_timeout=0, poll_interval=0)
     trigger = deferred(task).trigger
     event = first(trigger)
@@ -131,7 +146,7 @@ def test_an_approval_after_the_deadline_is_cancelled(dev: Client, lead: Client) 
 
 
 def test_an_approval_before_the_deadline_counts(
-    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch
+    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch, op: Op
 ) -> None:
     task = op(poll_interval=0)
     trigger = deferred(task).trigger
@@ -153,7 +168,9 @@ def test_an_approval_before_the_deadline_counts(
     assert event.payload["status"] == "approved"
 
 
-def test_an_approval_seen_after_the_deadline_is_a_timeout(dev: Client, lead: Client) -> None:
+def test_an_approval_seen_after_the_deadline_is_a_timeout(
+    dev: Client, lead: Client, op: Op
+) -> None:
     task = op(poll_interval=0)
     trigger = deferred(task).trigger
     trigger.deadline = time.time() - 1
@@ -165,13 +182,13 @@ def test_an_approval_seen_after_the_deadline_is_a_timeout(dev: Client, lead: Cli
     assert dev.get(trigger.request_id)["status"] == "cancelled"
 
 
-def test_killing_the_deferred_task_cancels_the_request(dev: Client) -> None:
+def test_killing_the_deferred_task_cancels_the_request(dev: Client, op: Op) -> None:
     trigger = deferred(op()).trigger
     asyncio.run(trigger.on_kill())
     assert dev.get(trigger.request_id)["status"] == "cancelled"
 
 
-def test_killing_after_a_decision_leaves_the_request(dev: Client, lead: Client) -> None:
+def test_killing_after_a_decision_leaves_the_request(dev: Client, lead: Client, op: Op) -> None:
     trigger = deferred(op()).trigger
     lead.approve(trigger.request_id)
     asyncio.run(trigger.on_kill())
@@ -202,7 +219,7 @@ def test_explicit_scope_approved_by_policy_needs_no_wait(
 
 
 def test_without_a_triggerer_it_waits_in_the_worker(
-    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch
+    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch, op: Op
 ) -> None:
     def approve(_: float) -> None:
         lead.approve(dev.list_requests("pending_approval")[0]["id"])
@@ -212,13 +229,13 @@ def test_without_a_triggerer_it_waits_in_the_worker(
     assert out["status"] == "approved"
 
 
-def test_without_a_triggerer_a_timeout_cancels(dev: Client) -> None:
+def test_without_a_triggerer_a_timeout_cancels(dev: Client, op: Op) -> None:
     with pytest.raises(AirflowFailException, match="cancelled"):
         op(deferrable=False, decision_timeout=0).execute(CONTEXT)
     assert dev.list_requests("cancelled")
 
 
-def test_a_killed_task_cancels_its_pending_request(dev: Client) -> None:
+def test_a_killed_task_cancels_its_pending_request(dev: Client, op: Op) -> None:
     task = op()
     deferred(task)
     task.on_kill()
@@ -226,7 +243,7 @@ def test_a_killed_task_cancels_its_pending_request(dev: Client) -> None:
 
 
 def test_execute_change_requires_completion(
-    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch
+    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch, op: Op
 ) -> None:
     task = op(execute_change=True, poll_interval=0)
     trigger = deferred(task).trigger
@@ -245,8 +262,63 @@ def test_execute_change_requires_completion(
 
 def test_an_unscoped_request_says_what_to_add(dev: Client) -> None:
     with pytest.raises(AirflowFailException, match="give system, action and scope_resources"):
-        WeirkeyRequestOperator(task_id="x", text="do something vague").execute(CONTEXT)
+        WeirkeyRequestOperator(task_id="x", text="do something vague", execute_change=True).execute(
+            CONTEXT
+        )
     assert [r["status"] for r in dev.list_requests(mine=True)] == ["cancelled"]
+
+
+def test_text_alone_needs_execute_change() -> None:
+    # The DAG makes the change itself, so a scope proposed from the text could approve a
+    # different change than the one it makes.
+    with pytest.raises(ValueError, match="without execute_change, give system, action"):
+        WeirkeyRequestOperator(task_id="x", text="deploy web to production")
+
+
+def test_an_approval_for_a_different_scope_fails_and_cancels(
+    dev: Client, lead: Client, monkeypatch: pytest.MonkeyPatch, op: Op
+) -> None:
+    task = op(poll_interval=0)
+    trigger = deferred(task).trigger
+    lead.approve(trigger.request_id)
+    event = first(trigger)
+    get = Client.get
+
+    def other_scope(self: Client, request_id: str) -> dict[str, Any]:
+        req = get(self, request_id)
+        return {**req, "scope": {**req["scope"], "resources": ["deployment/web"]}}
+
+    monkeypatch.setattr(Client, "get", other_scope)
+    with pytest.raises(AirflowFailException, match="approved scope differs"):
+        task.execute_complete(CONTEXT, event.payload)
+    assert get(dev, trigger.request_id)["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"system_id": "another-system"},
+        {"scope": {"action": "kubernetes.scale"}},
+        {"scope": {"params": {"replicas": 50}}},
+    ],
+)
+def test_an_auto_approval_for_a_different_scope_fails_and_cancels(
+    dev: Client, app: Any, monkeypatch: pytest.MonkeyPatch, op: Op, change: dict[str, Any]
+) -> None:
+    app.state.policy = FixedPolicy("allow")
+    request = Client.request
+    executed: list[str] = []
+
+    def other_scope(self: Client, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        req = request(self, *args, **kwargs)
+        return {**req, **change, "scope": {**req["scope"], **change.get("scope", {})}}
+
+    monkeypatch.setattr(Client, "request", other_scope)
+    monkeypatch.setattr(Client, "execute", lambda self, request_id: executed.append(request_id))
+    with pytest.raises(AirflowFailException, match="approved scope differs"):
+        op(execute_change=True).execute(CONTEXT)
+    (req,) = dev.list_requests(mine=True)
+    assert req["status"] == "cancelled" and executed == []
 
 
 def test_operator_arguments_are_checked() -> None:
@@ -285,13 +357,18 @@ class Conn:
     [
         (Conn(host="https://wk.example.com/"), "https://wk.example.com"),
         (Conn(host="wk.example.com"), "https://wk.example.com"),
-        (Conn(host="weirkey", schema="http", port=8000), "http://weirkey:8000"),
+        (Conn(host="localhost", schema="http", port=8000), "http://localhost:8000"),
     ],
 )
 def test_connection_to_client(conn: Conn, url: str) -> None:
     with _client(conn) as client:
         assert str(client._http.base_url).rstrip("/") == url
         assert bearer(client) == "Bearer t"
+
+
+def test_a_plain_http_connection_is_refused() -> None:
+    with pytest.raises(WeirkeyError, match="refusing to send"):
+        _client(Conn(host="weirkey", schema="http", port=8000))
 
 
 @pytest.mark.parametrize(

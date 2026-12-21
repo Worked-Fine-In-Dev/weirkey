@@ -23,39 +23,41 @@ function client(responses: Response[]) {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-test("calls Weirkey through the proxy endpoint", async () => {
+test("calls Weirkey through the backend plugin", async () => {
   const { api, calls } = client([json({ id: "a1" }), json([])]);
   assert.deepEqual(await api.me(), { id: "a1" });
   await api.requests({ status: "pending_approval", mine: true });
-  assert.equal(calls[0]?.url, "https://backstage.example.com/api/proxy/weirkey/v1/actors/me");
+  assert.equal(calls[0]?.url, "https://backstage.example.com/api/weirkey/v1/actors/me");
   assert.equal(
     calls[1]?.url,
-    "https://backstage.example.com/api/proxy/weirkey/v1/requests?status=pending_approval&mine=true",
+    "https://backstage.example.com/api/weirkey/v1/requests?status=pending_approval&mine=true",
   );
   assert.equal(calls[0]?.init.redirect, "manual");
 });
 
-test("sends API field names and encodes IDs", async () => {
-  const { api, calls } = client([json({}), json({})]);
+test("sends API field names", async () => {
+  const { api, calls } = client([json({})]);
   await api.request({ text: "read logs", systemId: "s1" });
+  assert.equal(calls[0]?.url, "https://backstage.example.com/api/weirkey/v1/requests");
   assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
     text: "read logs",
     system_id: "s1",
     justification: null,
   });
-  await api.decide("../r1/execute?", "approve");
-  assert.equal(
-    calls[1]?.url,
-    "https://backstage.example.com/api/proxy/weirkey/v1/requests/..%2Fr1%2Fexecute%3F/approvals",
-  );
-  assert.deepEqual(JSON.parse(String(calls[1]?.init.body)), { verdict: "approve", comment: null });
+});
+
+test("offers no way to approve, run or cancel", () => {
+  const { api } = client([]);
+  for (const name of ["decide", "execute", "cancel"]) {
+    assert.equal((api as unknown as Record<string, unknown>)[name], undefined, name);
+  }
 });
 
 test("errors carry the status and the API detail", async () => {
-  const { api } = client([json({ detail: "segregation of duties" }, 403)]);
-  await assert.rejects(api.decide("r1", "approve"), (err: WeirkeyError) => {
-    assert.equal(err.status, 403);
-    assert.equal(err.message, "403: segregation of duties");
+  const { api } = client([json({ detail: "no such system" }, 404)]);
+  await assert.rejects(api.request({ text: "read logs", systemId: "s9" }), (err: WeirkeyError) => {
+    assert.equal(err.status, 404);
+    assert.equal(err.message, "404: no such system");
     return true;
   });
 });

@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text as sa_text
 
-from tests.conftest import ADMIN_TOKEN, auth
+from tests.conftest import ADMIN_TOKEN, auth, seed_root_admin
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
@@ -171,6 +171,9 @@ def test_rules_propose_terraform_scope(text: str, expected: tuple[Any, ...]) -> 
         "terraform destroy aws_instance.* in staging",
         "terraform destroy aws_instance.web[team/aws_instance.db] in staging",
         "terraform destroy aws_instance.web[x aws_instance.db] in staging",
+        # A key with a line break or other hidden character is not a valid scope resource.
+        'terraform destroy aws_instance.web["a\nb"] in staging',
+        'terraform destroy aws_instance.web["a\u200bb"] in staging',
         # A mistyped project name must not be read as a shorter, other project.
         "terraform apply aws_instance.web in staging workspace teams/payments..v2",
         "terraform apply aws_instance.web in staging workspace /teams",
@@ -355,6 +358,8 @@ def _client(settings: Settings, proposer: Proposer) -> Iterator[TestClient]:
     app = create_app(settings, proposer=proposer)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     with TestClient(app) as c:
         c.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
         yield c

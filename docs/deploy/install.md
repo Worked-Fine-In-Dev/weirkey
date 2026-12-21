@@ -1,17 +1,56 @@
 # Install
 
 Every option needs two secrets of at least 32 characters: the bootstrap admin token and the
-evidence key. Keep the evidence key: changing it makes the existing evidence fail verification.
+evidence key. The server refuses to start without the evidence key. Keep it: changing it makes
+the existing evidence fail verification. Use the bootstrap admin token only to create the first
+admins, in this order:
+
+1. Configure [OIDC sign-in](../guides/oidc.md) (`WEIRKEY_OIDC_ISSUER`, `WEIRKEY_OIDC_CLIENT_ID`).
+2. Create the first admins with the bootstrap token.
+3. Link each to their sign-in: `weirkey actors add ops --admin --external-id oidc:<their sub>`.
+4. Unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` and restart. With Docker Compose, run
+   `docker compose up -d` again without it; with Helm, `helm upgrade` with
+   `--reuse-values --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=`.
+5. The admins sign in with `weirkey login`.
+
+While the token is set, nothing it set up on both the request's and the approver's side can be
+approved. Unsetting it revokes every token it minted, directly or through the admins it
+created, so from then on admins get credentials only by signing in. If OIDC isn't configured or
+no admin is linked to a sign-in, nobody can: the server logs a warning on every start, and you
+recover by setting the token again (a new value), linking the admins and unsetting it
+([Security](../security.md)).
 
 ## From PyPI
 
-Requires Python 3.12 or newer. `weirkey-server` applies migrations, then serves on port 8000,
-with SQLite at `./weirkey.db`:
+Requires Python 3.12 or newer and the [GitHub CLI](https://cli.github.com/) (`gh`). For production, use the [container image](#docker) or the
+[Helm chart](#helm): both install the exact dependency versions the release was tested with.
+
+To install from PyPI with those same versions, use the hashed requirements file each release
+publishes. It pins `weirkey-server` and every dependency to one version and lists their
+SHA-256 hashes, so pip refuses any file that isn't the one the release was built and tested with:
+
+```bash
+WEIRKEY_VERSION=0.4.0
+curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt
+gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
+    --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$WEIRKEY_VERSION" \
+  && python3 -m venv weirkey-server \
+  && weirkey-server/bin/pip install --require-hashes --no-deps -r weirkey-server-requirements.txt
+```
+
+`gh attestation verify` checks that `release.yml` made the file on the version's tag, and the
+install runs only if it did. Set `WEIRKEY_VERSION` to the release you want (0.4.0 and later).
+
+`weirkey-server` applies migrations, then serves on port 8000, with SQLite at `./weirkey.db`:
 
 ```bash
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32) WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uvx weirkey-server        # or: pip install weirkey-server && weirkey-server
+weirkey-server/bin/weirkey-server
 ```
+
+A plain `pip install` or `uvx` of `weirkey-server` ignores that file and installs the newest
+release of every dependency on the day you run it, so keep it to throwaway trials.
 
 The CLI, Python SDK and MCP server are a separate, lightweight package: `pip install weirkey`.
 
@@ -29,11 +68,18 @@ docker run -p 8000:8000 -e WEIRKEY_BOOTSTRAP_ADMIN_TOKEN -e WEIRKEY_EVIDENCE_KEY
 
 ## Docker Compose
 
-From a checkout, with Postgres and OPA, using the same two variables:
+From a checkout, with Postgres and OPA, using the same two variables plus a Postgres password:
 
 ```bash
+export WEIRKEY_POSTGRES_PASSWORD=$(openssl rand -hex 32)
 docker compose up --build
 ```
+
+Only the API is published, on `127.0.0.1:8000`. OPA listens on `127.0.0.1` inside the API
+container, because its API is unauthenticated and can replace policies, and Postgres is on an
+internal network that only the API joins. A stack whose `pgdata19` volume was created with the
+old fixed password keeps that password; set the new one with
+`docker compose exec postgres psql -U weirkey -c "ALTER USER weirkey PASSWORD '$WEIRKEY_POSTGRES_PASSWORD'"`.
 
 The Postgres data lives in the `pgdata19` volume. Stacks created before Postgres 19 used
 `pgdata` or `pgdata18`, which this release leaves untouched; to keep that data, dump it with the
@@ -85,6 +131,7 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
+export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 uv run alembic -c server/alembic.ini upgrade head
 uv run uvicorn weirkey_server.main:app --reload
 ```

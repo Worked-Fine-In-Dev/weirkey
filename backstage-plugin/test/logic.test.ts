@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Actor, WeirkeyRequest } from "../src/api.ts";
-import { canCancel, canDecide, canExecute, describeScope, policyReasons } from "../src/logic.ts";
+import { canDecide, describeScope, policyReasons } from "../src/logic.ts";
 
 const lee: Actor = { id: "lee", kind: "human", name: "lee", is_admin: false, is_approver: true };
 const dev: Actor = { id: "dev", kind: "human", name: "dev", is_admin: false, is_approver: false };
@@ -35,18 +35,6 @@ test("approvers can decide others' pending requests only", () => {
   assert.equal(canDecide(req(), { ...lee, kind: "agent" }), false, "agents never approve");
 });
 
-test("the requester can cancel and run their own requests", () => {
-  assert.equal(canCancel(req(), dev), true);
-  assert.equal(canCancel(req(), lee), false);
-  assert.equal(canCancel(req(), { ...lee, is_admin: true }), true);
-  assert.equal(canCancel(req({ status: "completed" }), dev), false);
-  assert.equal(canExecute(req(), dev), false);
-  assert.equal(canExecute(req({ status: "approved" }), dev), true);
-  assert.equal(canExecute(req({ status: "approved" }), lee), false);
-  const logs = { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 600 };
-  assert.equal(canExecute(req({ status: "approved", scope: logs }), dev), false, "credentials");
-});
-
 test("describes the scope and policy reasons", () => {
   assert.equal(describeScope(req()), "kubernetes.rollout_restart on deployment/payments for 30 min");
   assert.equal(
@@ -66,4 +54,23 @@ test("describes the scope and policy reasons", () => {
   );
   assert.deepEqual(policyReasons(req()), ["production"]);
   assert.deepEqual(policyReasons(req({ decisions: [] })), []);
+});
+
+test("the scope line quotes string params and shows hidden characters as escapes", () => {
+  const tricky = req({
+    scope: {
+      action: "kubernetes.scale",
+      resources: ["deployment/a"],
+      duration_seconds: 3600,
+      params: { note: "\u202e x\u2066", replicas: 50, "k\u2028": ["\u200b"] },
+    },
+  });
+  const line = describeScope(tricky);
+  assert.equal(
+    line,
+    'kubernetes.scale on deployment/a for 1 h (note="\\u202e x\\u2066", replicas=50, k\\u2028=["\\u200b"])',
+  );
+  assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
+  const looksLikeTwo = req({ scope: { ...tricky.scope!, params: { workspace: "dev, replicas=1" } } });
+  assert.match(describeScope(looksLikeTwo), /\(workspace="dev, replicas=1"\)$/);
 });

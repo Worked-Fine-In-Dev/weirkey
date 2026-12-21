@@ -3,11 +3,13 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The composite actions pin setup-uv too, so their bumps arrive with the workflows'.
+    directories: [/, /actions/gate, /actions/terraform]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups:
       github-actions: {patterns: ["*"]}
+  # Also updates build-constraints.txt, the hashed build backend pins, from build-constraints.in.
   - package-ecosystem: uv
     directory: /
     schedule: {interval: weekly}
@@ -15,7 +17,7 @@ updates:
     groups:
       python: {patterns: ["*"]}
   - package-ecosystem: docker
-    directory: /server
+    directories: [/server, /.github/build-images]
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
     groups:
@@ -48,6 +50,16 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/react-dom"
         update-types: ["version-update:semver-major"]
+      # A TypeScript major is reviewed on its own, not in the weekly group.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /backstage-plugin-backend
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      npm: {patterns: ["*"]}
+    ignore:
       # A TypeScript major is reviewed on its own, not in the weekly group.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]

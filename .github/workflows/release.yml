@@ -28,6 +28,7 @@ jobs:
           for found in \
             "$(jq -r .version sdk-typescript/package.json)" \
             "$(jq -r .version backstage-plugin/package.json)" \
+            "$(jq -r .version backstage-plugin-backend/package.json)" \
             "$(grep -m1 '^version' sdk-python/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version' server/pyproject.toml | cut -d'"' -f2)" \
             "$(grep -m1 '^version:' charts/weirkey/Chart.yaml | awk '{print $2}')" \
@@ -35,43 +36,32 @@ jobs:
             "$(grep -m1 'image: ghcr.io/worked-fine-in-dev/weirkey-server:' charts/weirkey/Chart.yaml | cut -d: -f3)" \
             "$(grep -m1 'default: weirkey==' examples/argo-workflows/weirkey-request-access.yaml | cut -d= -f3)" \
             "$(jq -r .version server.json)" \
-            "$(jq -r '.packages[0].version' server.json)"; do
+            "$(jq -r '.packages[0].version' server.json)" \
+            "$(grep -m1 '^WEIRKEY_VERSION=' README.md | cut -d= -f2)"; do
             [[ $found == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME but found version $found"; exit 1; }
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Shown on the run page while the publishing jobs wait for approval: an approved run
       # executes this commit's workflows, so review what changed in them since the last release.
       - name: Changes since the last release
-        run: |
-          prev=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$GITHUB_SHA^" 2>/dev/null) || exit 0
-          {
-            echo "## Changes since $prev"
-            echo
-            echo "$(git rev-list --count "$prev..$GITHUB_SHA") commits:" \
-              "[full diff](https://github.com/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA)"
-            echo
-            echo '### Changed under `.github/` and `actions/`'
-            echo
-            if git diff --quiet "$prev" "$GITHUB_SHA" -- .github actions; then
-              echo "None."
-            else
-              echo '~~~diff'
-              git diff "$prev" "$GITHUB_SHA" -- .github actions | head -c 200000
-              echo '~~~'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/release-changes.sh >> "$GITHUB_STEP_SUMMARY"
 
   # Published (not a draft: anyone with write access can list and publish drafts) as a
   # prerelease before any approval, so only one release can exist for this tag and it is this
-  # workflow's. github-release fills it in at the end.
+  # workflow's. It is created with weirkey-server-requirements.txt attached, so the release
+  # never changes its files afterwards; github-release fills in only the title and notes.
   release-page:
-    needs: check
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       id: ${{ steps.page.outputs.id }}
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-requirements
+          path: requirements/
       - id: page
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,30 +71,43 @@ jobs:
             echo "::error::a $GITHUB_REF_NAME release already exists (by $existing). If an earlier attempt of this run made it, re-run only the failed jobs; otherwise find out who made it before approving anything."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)" \
+          gh release create "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME (publishing)" \
             --notes "Still publishing. This page gets its release notes when every package is out."
           id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id)
           [[ -n $id ]] || { echo "::error::could not read back the $GITHUB_REF_NAME release id"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [check, release-page]
+    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
+      - name: Install the uv pinned in server/Dockerfile
+        run: |
+          scripts/install-uv.sh "$RUNNER_TEMP/uv"
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
+      # The build backend comes only from build-constraints.txt, pinned by hash.
       - run: |
-          uv build --package weirkey --out-dir dist
-          uv build --package weirkey-server --out-dir dist
+          uv build --package weirkey --out-dir dist --build-constraints build-constraints.txt --require-hashes
+          uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
+      # Published with the release, outside dist/ so the PyPI upload doesn't see it:
+      # `pip install --require-hashes -r` installs the server with exactly the uv.lock versions.
+      - name: Hashed requirements file for weirkey-server
+        run: |
+          mkdir -p "$RUNNER_TEMP/requirements"
+          scripts/server-requirements.sh dist "$RUNNER_TEMP/requirements/weirkey-server-requirements.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist
           path: dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-requirements
+          path: ${{ runner.temp }}/requirements/weirkey-server-requirements.txt
 
   # Packs the npm packages here, outside the `release` environment, so their dependencies and
   # build scripts never run next to a token that can publish.
@@ -113,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        package: [sdk-typescript, backstage-plugin]
+        package: [sdk-typescript, backstage-plugin, backstage-plugin-backend]
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -138,7 +141,7 @@ jobs:
   # required reviewer approves the run. These jobs wait at the same time and are approved together.
   # Only this job can mint the PyPI identity, so it runs no build code and checks out nothing.
   pypi:
-    needs: build
+    needs: [build, release-page]
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -194,7 +197,7 @@ jobs:
           done
 
   image-and-chart:
-    needs: [check, build]
+    needs: [check, build, release-page]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.image.outputs.digest }}
@@ -216,8 +219,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: QEMU and BuildKit images pinned in .github/build-images/Dockerfile
+        id: build-images
+        run: |
+          for stage in binfmt buildkit; do
+            image=$(awk -v stage="$stage" '$1 == "FROM" && $NF == stage {print $2}' .github/build-images/Dockerfile)
+            [[ $image == *@sha256:* ]] \
+              || { echo "::error::the $stage stage in .github/build-images/Dockerfile needs an @sha256: digest"; exit 1; }
+            echo "$stage=$image" >> "$GITHUB_OUTPUT"
+          done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: ${{ steps.build-images.outputs.binfmt }}
+          cache-image: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=${{ steps.build-images.outputs.buildkit }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -275,7 +292,11 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GHCR_TOKEN }}
           REGISTRY_USER: ${{ vars.GHCR_USERNAME || github.actor }}
           VERSION: ${{ needs.check.outputs.version }}
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
+          # The chart pulls the image just pushed by its digest.
+          sed -i "s|^  weirkey.dev/image-digest: .*|  weirkey.dev/image-digest: $DIGEST|" charts/weirkey/Chart.yaml
+          grep -qx "  weirkey.dev/image-digest: $DIGEST" charts/weirkey/Chart.yaml
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           helm package charts/weirkey --destination dist
           helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts
@@ -297,9 +318,15 @@ jobs:
         with:
           name: python-dist
           path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-requirements
+          path: requirements/
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*
+          subject-path: |
+            dist/*
+            requirements/weirkey-server-requirements.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/worked-fine-in-dev/weirkey-server

@@ -5,6 +5,7 @@ from weirkey_server import evidence
 from weirkey_server.api.deps import ActorDep, AdminDep, ExecutorsDep, SessionDep
 from weirkey_server.connectors import RUNNERS
 from weirkey_server.errors import ConflictError, InvalidInputError
+from weirkey_server.execution import is_name_list
 from weirkey_server.models import System
 from weirkey_server.schemas import SystemCreate, SystemOut
 
@@ -29,6 +30,9 @@ def create_system(
     runners = next((c.runners for c in request.app.state.connectors if c.name == "terraform"), ())
     if isinstance(runner, str) and runner in RUNNERS and runner not in (runners or ()):
         raise InvalidInputError(f"the Terraform runner {runner} is not enabled on this server")
+    for key in ("namespaces", "workspaces"):
+        if body.config.get(key) is not None and not is_name_list(body.config[key]):
+            raise InvalidInputError(f'config.{key} must be a list of names, e.g. ["staging"]')
     if session.scalars(select(System).where(System.name == body.name)).first():
         raise ConflictError(f"system {body.name} already exists")
     system = System(**body.model_dump())

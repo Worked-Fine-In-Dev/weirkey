@@ -84,11 +84,19 @@ TokenDep = Annotated[ApiToken, Depends(current_token)]
 class Caller:
     actor: Actor
     token: ApiToken | None  # None when signed in with a Backstage or OIDC token
+    via_backstage: bool = False
 
     @property
     def sign_in(self) -> str | None:
         """The sign-in this call came through, directly or with a token minted through one."""
         return self.actor.external_id if self.token is None else self.token.issued_via_external_id
+
+
+def api_path(request: Request) -> str:
+    """The request path below the app's root path, as a Backstage assertion names it."""
+    path: str = request.scope["path"]
+    root: str = request.scope.get("root_path", "")
+    return path[len(root) :] if root and path.startswith(root) else path
 
 
 def current_caller(
@@ -105,7 +113,7 @@ def current_caller(
         ref = sub = None
         if not cred.startswith(TOKEN_PREFIX):
             if backstage is not None:
-                ref = backstage.user_ref(cred)
+                ref = backstage.user_ref(cred, request.method, api_path(request))
             if ref is None and oidc is not None:
                 try:
                     sub = oidc.subject(cred)
@@ -118,7 +126,7 @@ def current_caller(
         if backstage is not None and ref is not None:
             actor = backstage.actor_for(session, ref)
             if actor is not None:
-                return Caller(actor, None)
+                return Caller(actor, None, via_backstage=True)
         elif oidc is not None and sub is not None:
             actor = oidc.actor_for(session, sub)
             if actor is not None:
@@ -135,6 +143,26 @@ def current_caller(
 
 
 CallerDep = Annotated[Caller, Depends(current_caller)]
+
+
+def deciding_caller(caller: CallerDep) -> Caller:
+    """A caller who may change a request that was already asked: decide, re-scope, run, cancel
+    or collect it.
+
+    Not a Backstage sign-in: the backend plugin signs an assertion for whoever presents the
+    user's Backstage token, and Backstage forwards that token to every proxy endpoint with
+    `credentials: forward` and to other backend plugins. A Backstage sign-in views and asks.
+    """
+    if caller.via_backstage:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "a Backstage sign-in can only view and ask for access; approve, deny, run or cancel "
+            "in the Weirkey web UI, Slack or the CLI",
+        )
+    return caller
+
+
+DecidingCallerDep = Annotated[Caller, Depends(deciding_caller)]
 
 
 def current_actor(caller: CallerDep) -> Actor:

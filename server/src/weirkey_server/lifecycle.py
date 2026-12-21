@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID
+from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID, bootstrap_admin
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
@@ -174,13 +174,28 @@ def _identity_controllers(session: Session, actor: Actor) -> set[str]:
     return {c for c in found if c is not None and c != actor.id}
 
 
+def _live_bootstrap_admin_id(session: Session) -> str | None:
+    """The bootstrap admin's id while it holds a token that still works, else None."""
+    root = bootstrap_admin(session)
+    if root is None:
+        return None
+    now = utcnow()
+    live = session.scalars(
+        select(ApiToken.expires_at).where(ApiToken.actor_id == root.id, ApiToken.revoked.is_(False))
+    ).all()
+    return root.id if any(e is None or e > now for e in live) else None
+
+
 def controller_closure(session: Session, direct: Iterable[str | None]) -> set[str]:
     """Everyone who could use a credential whose direct controllers are ``direct``.
 
     Follows control recursively: whoever could act as a controller could have minted or linked
-    the credential as them. The bootstrap admin, which nobody else controls and which created
-    every first admin, is the root of trust: it counts only as a direct controller.
+    the credential as them. An actor nobody else controls, such as the bootstrap admin that
+    created every first admin, is a root of trust and counts only as a direct controller. The
+    bootstrap admin stops being one while it holds a live token: whoever holds that token could
+    act as every admin it set up, so it counts like any other controller until it is unset.
     """
+    live_root = _live_bootstrap_admin_id(session)
     found = {c for c in direct if c is not None}
     queue = list(found)
     while queue:
@@ -192,7 +207,11 @@ def controller_closure(session: Session, direct: Iterable[str | None]) -> set[st
             if c in found:
                 continue
             upstream = session.get(Actor, c) if c != ANY_ADMIN else None
-            if upstream is not None and not _identity_controllers(session, upstream):
+            if (
+                upstream is not None
+                and upstream.id != live_root
+                and not _identity_controllers(session, upstream)
+            ):
                 continue  # the root of trust, reached through an admin it set up
             found.add(c)
             queue.append(c)
@@ -475,8 +494,20 @@ def approve(
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
         raise ForbiddenError("only humans can approve requests")
+    # The root of trust can act as every admin it created, so control isn't traced to it.
+    root = bootstrap_admin(session)
+    if root is not None and root.id == approver.id:
+        raise ForbiddenError(
+            "the bootstrap admin can't approve requests; approve as an admin you created"
+        )
     requester = session.get(Actor, req.requester_id)
     involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
+    if root is not None and root.id in involved and verdict is ApprovalVerdict.APPROVE:
+        raise ForbiddenError(
+            "segregation of duties: requests the bootstrap admin makes, or its agents make, can't "
+            "be approved, since it can act as every admin it set up; make the request as an "
+            "admin you created"
+        )
     if approver.id in involved:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
     # None: made before controllers were recorded, so assume any admin could have made it.
@@ -491,7 +522,13 @@ def approve(
             "Weirkey recorded who linked it)"
         )
     request_side |= {i for i in involved if i is not None}
-    approver_side = controller_closure(session, [controlled_by]) - {approver.id}
+    # A token you minted or a sign-in you linked yourself: whoever could act as you could have.
+    direct = (
+        _identity_controllers(session, approver)
+        if controlled_by == approver.id
+        else {controlled_by}
+    )
+    approver_side = controller_closure(session, direct) - {approver.id}
     if _overlap(session, request_side, approver_side):
         raise ForbiddenError(
             "segregation of duties: someone who could have made this request also issued your "
@@ -503,7 +540,13 @@ def approve(
         raise ForbiddenError("only approvers can approve requests; an admin can make you one")
 
     session.add(
-        Approval(request_id=req.id, approver_id=approver.id, verdict=verdict, comment=comment)
+        Approval(
+            request_id=req.id,
+            approver_id=approver.id,
+            verdict=verdict,
+            comment=comment,
+            credential_controller_ids=[controlled_by] if controlled_by is not None else [],
+        )
     )
     evidence.record(
         session,

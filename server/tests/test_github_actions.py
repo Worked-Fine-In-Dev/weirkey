@@ -1,5 +1,7 @@
+import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import timedelta
@@ -13,7 +15,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import auth
-from tests.test_atlantis import FAKE_TERRAFORM, RUNNER_TOKEN, _Step, events
+from tests.test_atlantis import (
+    FAKE_TERRAFORM,
+    RUNNER_TOKEN,
+    _Step,
+    events,
+    replay_the_dispatched_key,
+)
 from tests.test_atlantis import settings as settings  # noqa: F401
 from weirkey import terraform_step
 from weirkey_server.errors import ExecutorError, InvalidInputError
@@ -226,8 +234,13 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, clock) 
     def plan_then_start_apply(run_id: str, run_key: str) -> None:
         fake.command = "plan"
         assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        # The plan step left the apply ticket its accepted plan gave, nothing else, for the apply.
+        saved = terraform_step._saved_ticket(fake.env["PLANFILE"], run_id)
+        assert saved and saved[1] != run_key
+        planfile = Path(fake.env["PLANFILE"]).read_bytes()
         step = _Step(fake.app, headers=auth(RUNNER_TOKEN))
-        body = {"commit": "abc123", "run_key": run_key}
+        digest = hashlib.sha256(planfile).hexdigest()
+        body = {"commit": "abc123", "apply_ticket": saved[1], "plan_digest": digest}
         r = step.post(f"/v1/terraform/runs/{run_id}/apply", json=body)
         assert r.status_code == 200, r.text
 
@@ -348,3 +361,85 @@ def test_the_gate_action_installs_only_locked_wheels() -> None:
         assert flag in sync, flag
     run = code[code.index("uv run") :]
     assert "--no-sync" in run and "--frozen" in run and "python -P -m weirkey" in run
+
+
+def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The key the build was started with only claims the run once: replayed, it fails the run.
+    replayed = replay_the_dispatched_key(monkeypatch, app)
+    r = ask.execute(ask())
+    assert replayed == [404, 404]
+    assert r.status_code == 502 and "second step" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()
+
+
+def test_separate_plan_and_apply_steps_keep_the_run_key_from_terraform(  # type: ignore[no-untyped-def]
+    client, fake, ask, monkeypatch
+) -> None:
+    key_file = Path(fake.env["PLANFILE"] + ".weirkey-ticket")
+    real = subprocess.run
+    seen: list[tuple[str, bool]] = []
+
+    def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((Path(args[0]).name + " " + args[1], key_file.exists()))
+        return real(args, **kwargs)  # noqa: S603
+
+    def plan_then_apply(run_id: str, run_key: str) -> None:
+        fake.command = "plan"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        assert key_file.exists()  # left for the apply step, once Terraform exited
+        fake.command = "apply"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+
+    monkeypatch.setattr(terraform_step.subprocess, "run", run)
+    fake.idle, fake.before_step = True, plan_then_apply
+    r = ask.execute(ask())
+    assert r.json()["status"] == "completed", r.text
+    assert [c for c, _ in seen] == ["terraform plan", "terraform show", "terraform apply"]
+    assert not any(exists for _, exists in seen), seen
+    assert not key_file.exists()
+
+
+# The newest uv each setup-uv commit bundles a checksum for (its known-checksums.json).
+SETUP_UV_NEWEST_CHECKSUMMED = {"36300bab3f61b84e19f32b6bd26b7897f3c7e951": "0.13.12"}
+
+
+def _semver(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+@pytest.mark.parametrize("path", ["actions/gate/action.yml", "actions/terraform/action.yml"])
+def test_actions_pin_a_checksummed_uv(path: str) -> None:
+    # Their uv runs next to a Weirkey token: never the caller's or the newest uv, only a fixed
+    # one whose checksum ships with the pinned setup-uv, kept at the image's uv.
+    action = yaml.safe_load((ROOT / path).read_text())
+    setup = next(s for s in action["runs"]["steps"] if "astral-sh/setup-uv@" in s.get("uses", ""))
+    sha = setup["uses"].split("@", 1)[1]
+    with_ = setup["with"]
+    assert with_.get("require-checksums") == "true"
+    assert "version-file" not in with_ and "checksum" not in with_
+    version = with_.get("version")
+    assert isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), version
+    dockerfile = (ROOT / "server/Dockerfile").read_text()
+    image_uv = re.search(r"^FROM ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)@", dockerfile, re.M)
+    assert image_uv, "server/Dockerfile names no uv tag"
+    # A new setup-uv commit needs its newest checksummed uv recorded above.
+    assert sha in SETUP_UV_NEWEST_CHECKSUMMED, f"record the newest uv setup-uv {sha} bundles"
+    newest = SETUP_UV_NEWEST_CHECKSUMMED[sha]
+    expected = min(image_uv[1], newest, key=_semver)
+    assert version == expected, f"pin uv {expected}: the image's uv, or the newest checksummed"
+
+
+def test_an_apply_step_applies_only_the_plan_weirkey_checked(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def plan_change_apply(run_id: str, run_key: str) -> None:
+        fake.command = "plan"
+        assert fake.step(run_id, run_key=run_key) == 0, fake.outputs[-1]
+        # Something swaps the plan file between the plan and apply steps.
+        Path(fake.env["PLANFILE"]).write_text('{"resource_changes": []}')
+        fake.command = "apply"
+        assert fake.step(run_id, run_key=run_key) == 1
+        assert "isn't the plan Weirkey checked" in fake.outputs[-1]
+
+    fake.idle, fake.before_step = True, plan_change_apply
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "isn't the plan Weirkey checked" in r.json()["detail"], r.text
+    assert fake.terraform_calls() == ["plan", "show"]

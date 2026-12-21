@@ -1,9 +1,9 @@
 services:
   postgres:
-    image: postgres:19-alpine
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: weirkey
-      POSTGRES_PASSWORD: weirkey
+      POSTGRES_PASSWORD: ${WEIRKEY_POSTGRES_PASSWORD:?set WEIRKEY_POSTGRES_PASSWORD}
       POSTGRES_DB: weirkey
     volumes:
       - pgdata19:/var/lib/postgresql
@@ -12,10 +12,14 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+    networks: [db]
 
+  # Localhost only, inside the api container's network namespace: OPA's API is
+  # unauthenticated and can replace policies.
   opa:
-    image: openpolicyagent/opa:1.23.2
-    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+    image: openpolicyagent/opa:1.23.2@sha256:f57f4160734681b7214bc24d9f39492de30aef329159fda6fed053b5b0ad8363
+    command: ["run", "--server", "--addr=127.0.0.1:8181", "/policies"]
+    network_mode: "service:api"
     volumes:
       - ./policies:/policies:ro
 
@@ -24,17 +28,26 @@ services:
       context: .
       dockerfile: server/Dockerfile
     environment:
-      WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey:weirkey@postgres:5432/weirkey
-      WEIRKEY_OPA_URL: http://opa:8181
-      WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ${WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:?set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN}
+      # libpq reads PGPASSWORD, so the password needs no URL escaping.
+      WEIRKEY_DATABASE_URL: postgresql+psycopg://weirkey@postgres:5432/weirkey
+      PGPASSWORD: ${WEIRKEY_POSTGRES_PASSWORD:?set WEIRKEY_POSTGRES_PASSWORD}
+      WEIRKEY_OPA_URL: http://127.0.0.1:8181
+      # Passed on only while set: unset it once the first admins exist and are linked to their
+      # OIDC sign-ins, or approvals are refused. Unsetting it revokes every token it minted.
+      WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:
+      WEIRKEY_OIDC_ISSUER:
+      WEIRKEY_OIDC_CLIENT_ID:
       WEIRKEY_EVIDENCE_KEY: ${WEIRKEY_EVIDENCE_KEY:?set WEIRKEY_EVIDENCE_KEY}
     ports:
       - "127.0.0.1:8000:8000"
+    networks: [default, db]
     depends_on:
       postgres:
         condition: service_healthy
-      opa:
-        condition: service_started
+
+networks:
+  db:
+    internal: true
 
 volumes:
   pgdata19:

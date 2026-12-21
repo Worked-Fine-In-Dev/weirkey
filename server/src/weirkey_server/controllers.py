@@ -690,6 +690,54 @@ KCC_IMAGE = re.compile(r"(?:^|/)projects/([^/\s]+)/global/images/(?:family/)?[^/
 KCC_ACCOUNT = re.compile(r"([a-z0-9][a-z0-9._-]*)@([a-z0-9.-]*)\.gserviceaccount\.com", re.I)
 KCC_ACCOUNT_NUMBER = re.compile(r"(?:service-|bq-|p)?(\d+)(?:-|$)")
 KCC_WORKLOAD_POOL = re.compile(r"([a-z0-9.-]+)\.svc\.id\.goog", re.I)
+# Fields that hold a bare project ID or number, such as BigQuery access entries' `projectId`.
+# Compared with `_` removed and in lower case, so `project_id` counts too.
+KCC_PROJECT_KEYS = frozenset({"project", "projectid", "projectnumber"})
+# Fields that hold BigQuery table names, `<project>.<dataset>.<table>` or `<project>:<dataset>...`:
+# a Pub/Sub subscription's `bigqueryConfig.table`, or SQL in a BigQuery kind's `query`.
+KCC_TABLE_KEYS = frozenset({"table"})
+KCC_SQL_KEYS = frozenset({"query"})
+# A table name with backticks removed: three or more parts, or two whose first holds `-` or `:`,
+# which only a project can (datasets can't). `example.com:proj` is a domain-scoped project.
+# Project IDs and a domain's last label start with a letter (other labels needn't); a number
+# counts only as `<n>.<b>.<c>`, so `-1.5`, `12:30:00` and `2.0:1.0` aren't names.
+KCC_TABLE_NAME = re.compile(
+    r"(?<![\w.$:-])((?:(?:[\w-]+\.)+[a-z][\w-]*:)?(?:[a-z][\w-]*|\d+))([.:])([\w$-]+)(\.[\w$*-]+)?",
+    re.I,
+)
+# Kinds that run SQL, a job or code from the spec as Config Connector's identity or a service
+# account (a default one when the spec names none), so they reach whatever that account can;
+# queries can build table names no check can see, and code can call any Google API.
+KCC_JOB_KINDS = frozenset(
+    {
+        "bigqueryjobs.bigquery.cnrm.cloud.google.com",
+        "bigquerydatatransferconfigs.bigquerydatatransfer.cnrm.cloud.google.com",
+        "dataflowjobs.dataflow.cnrm.cloud.google.com",
+        "dataflowflextemplatejobs.dataflow.cnrm.cloud.google.com",
+        "computeinstances.compute.cnrm.cloud.google.com",
+        "computeinstancetemplates.compute.cnrm.cloud.google.com",
+        "computeregioninstancetemplates.compute.cnrm.cloud.google.com",
+        "runservices.run.cnrm.cloud.google.com",
+        "runjobs.run.cnrm.cloud.google.com",
+        "cloudfunctionsfunctions.cloudfunctions.cnrm.cloud.google.com",
+        "cloudfunctions2functions.cloudfunctions2.cnrm.cloud.google.com",
+        "cloudschedulerjobs.cloudscheduler.cnrm.cloud.google.com",
+        "workflowsworkflows.workflows.cnrm.cloud.google.com",
+        "cloudbuildtriggers.cloudbuild.cnrm.cloud.google.com",
+        "dataprocclusters.dataproc.cnrm.cloud.google.com",
+        "dataprocworkflowtemplates.dataproc.cnrm.cloud.google.com",
+    }
+)
+# Anything a service account email could be written in: text between separators such as `:` in
+# `serviceAccount:x@...` or `/` in `projects/p/serviceAccounts/x@...`.
+KCC_ACCOUNT_TOKEN = re.compile(r"[^\s:/,;=\"'`()\[\]{}<>]+")
+# Where text names a service account in some form other than its email, such as its numeric
+# ID: an IAM member `serviceAccount:<x>` or a path `serviceAccounts/<x>`, in lower case.
+# An account's email or ID starts with a letter or digit; `serviceAccount:%` in SQL names none.
+KCC_ACCOUNT_MENTION = re.compile(r"serviceaccount(?::|s/)([a-z0-9][^\s/:,;\"'`()\]{}<>?#&]*)")
+KCC_FIELD_NAME = re.compile(r"[a-z0-9_]+")
+# A service account's resource name, before its email or ID.
+KCC_ACCOUNT_PATH = re.compile(r"^projects/[^/]+/serviceaccounts/")
 # Google-owned service agent domains that name the project only by number.
 KCC_AGENT_DOMAINS = frozenset(
     {
@@ -782,13 +830,49 @@ class KccExecutor(ControllerExecutor):
                 "config.allow_bare_refs must list reference fields other than resourceRef, "
                 'e.g. ["networkRef"]'
             )
+        jobs = grant.system_config.get("allow_job_kinds") or []
+        if not isinstance(jobs, list) or not all(isinstance(k, str) for k in jobs):
+            raise InvalidInputError(
+                "config.allow_job_kinds must list resource types, "
+                'e.g. ["bigqueryjobs.bigquery.cnrm.cloud.google.com"]'
+            )
+        accounts = grant.system_config.get("allow_service_accounts") or []
+        if not isinstance(accounts, list) or not all(
+            isinstance(a, str) and KCC_ACCOUNT.fullmatch(a) for a in accounts
+        ):
+            raise InvalidInputError(
+                "config.allow_service_accounts must list service account emails, "
+                'e.g. ["app@my-project.iam.gserviceaccount.com"]'
+            )
+        kinds = set()
+        for ref in plan["resources"]:
+            plural, group, _ = parse_resource(ref, self.group_suffix, self.example)
+            kinds.add((plural, group))
+        if "spec" in plan:
+            for plural, group in sorted(kinds):
+                kind = f"{plural}.{group}"
+                if kind in KCC_JOB_KINDS and kind not in jobs:
+                    raise InvalidInputError(
+                        f"{kind} runs the SQL, job or code in its spec as Config Connector's "
+                        "identity or a service account, which may reach other projects; list it "
+                        "in config.allow_job_kinds only if those accounts reach nothing outside "
+                        f"{project}"
+                    )
+        sql = any(group.startswith("bigquery") for _, group in kinds)
         spec = plan.get("spec") or {}
-        scope = _KccScope(projects, images, plan["namespace"], frozenset(bare))
+        scope = _KccScope(projects, images, plan["namespace"], frozenset(bare), sql)
         named = _kcc_escapes(spec, "", scope, ref=None)
         if named:
             raise InvalidInputError(
                 f"spec can't set {', '.join(named)}: {grant.system_name} creates resources "
                 f"only in project {project}"
+            )
+        unlisted = _kcc_unlisted_accounts(spec, "", frozenset(a.lower() for a in accounts))
+        if unlisted:
+            raise InvalidInputError(
+                f"spec can't set {', '.join(dict.fromkeys(unlisted))}: {grant.system_name} lets "
+                "requests name only the service accounts in config.allow_service_accounts, by "
+                'email, e.g. {"serviceAccountRef": {"external": "<listed email>"}}'
             )
         if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
             # Names the cloud resource apart from the object, so a create could adopt any of them.
@@ -814,6 +898,7 @@ class _KccScope(NamedTuple):
     images: frozenset[str]
     ns: str
     bare_refs: frozenset[str]
+    sql: bool = False  # whether `query` fields hold BigQuery SQL
 
 
 def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> list[str]:
@@ -824,7 +909,9 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
     labels, are free-form, so they are skipped. Any other string naming `projects/<id>`,
     `folders/<id>` or `organizations/<id>` (a KafkaConnect secret path, say), or a service account
     or workload identity pool, must name this project, by ID or by `config.project_number`, unless
-    it is an image from a project in `images`.
+    it is an image from a project in `images`. A field named for a project (`projectId`,
+    `project`, `projectNumber`) at any depth must hold this project, and BigQuery table names in
+    `table` fields, or in `query` fields of BigQuery kinds, must be in it.
     """
     found: list[str] = []
     if isinstance(node, str):
@@ -841,14 +928,100 @@ def _kcc_escapes(node: Any, path: str, scope: _KccScope, ref: str | None) -> lis
             return [path if escape is True else f"{path} ({escape})"]
     for k, v in node.items():
         here = f"{path}.{k}" if path else k
-        if k.lower() in FREE_FORM:
+        low = k.lower()
+        if low in FREE_FORM:
             continue
         if k in KCC_SCOPE_FIELDS and isinstance(v, dict | list):
+            found.append(here)
+        elif low.replace("_", "") in KCC_PROJECT_KEYS:
+            if not _kcc_is_own_project(v, scope.projects):
+                found.append(here)
+        elif (
+            isinstance(v, str)
+            and (low in KCC_TABLE_KEYS or (scope.sql and low in KCC_SQL_KEYS))
+            and _kcc_names_other_table(v, scope.projects)
+        ):
             found.append(here)
         else:
             field = k if k.endswith(("Ref", "Refs")) else None
             found += _kcc_escapes(v, here, scope, field)
     return found
+
+
+def _kcc_unlisted_accounts(
+    node: Any, path: str, allowed: frozenset[str], ref: str | None = None
+) -> list[str]:
+    """Where a spec names a service account not in `allowed`, outside labels, tags and
+    annotations. A service account picks whose access a resource's code runs with, so even one
+    in the system's project, such as Config Connector's own, must be listed.
+
+    Only a listed email counts as naming a listed account. So a reference to a service account
+    (a `...serviceAccountRef(s)` field, or one of kind `IAMServiceAccount`) must carry
+    `external` with a listed email, alone or as `projects/<p>/serviceAccounts/<email>`: a `name`
+    stands for whatever account an object in the namespace has, and a numeric ID for any account;
+    neither can be checked here. Fields named for a service account must hold a listed email,
+    and so must every `serviceAccount:` member and `serviceAccounts/` path, even percent-encoded.
+    Anything naming `gserviceaccount.com` that isn't exactly a listed email, say
+    `x%40p.iam...`, counts too."""
+    if isinstance(node, str):
+        return [path] if _kcc_names_unlisted_account(node, allowed) else []
+    found: list[str] = []
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            found += _kcc_unlisted_accounts(v, f"{path}[{i}]", allowed, ref)
+    elif isinstance(node, dict):
+        if _kcc_is_account_ref(node, ref) and not _kcc_is_listed_account_ref(node, allowed):
+            return [path]
+        for k, v in node.items():
+            here = f"{path}.{k}" if path else str(k)
+            low = str(k).lower()
+            if low in FREE_FORM:
+                continue
+            field = str(k) if low.endswith(("ref", "refs")) else None
+            if field is None and "serviceaccount" in low and KCC_FIELD_NAME.fullmatch(low):
+                values = v if isinstance(v, list) else [v]
+                if any(_kcc_is_unlisted_account_value(x, allowed) for x in values):
+                    found.append(here)
+            found += _kcc_unlisted_accounts(k, here, allowed)
+            found += _kcc_unlisted_accounts(v, here, allowed, field)
+    return found
+
+
+def _kcc_is_account_ref(node: dict[str, Any], ref: str | None) -> bool:
+    kind = node.get("kind")
+    if isinstance(kind, str) and "serviceaccount" in kind.lower():
+        return True
+    return ref is not None and "serviceaccount" in ref.lower()
+
+
+def _kcc_is_listed_account_ref(node: dict[str, Any], allowed: frozenset[str]) -> bool:
+    if set(node) - {"external", "kind", "namespace", "apiVersion"}:
+        return False
+    external = node.get("external")
+    if not isinstance(external, str):
+        return False
+    account = KCC_ACCOUNT_PATH.sub("", external.lower(), count=1)
+    return account in allowed
+
+
+def _kcc_is_unlisted_account_value(value: Any, allowed: frozenset[str]) -> bool:
+    """Whether a field named for a service account holds anything but a listed email."""
+    if isinstance(value, dict | list | bool) or value is None:
+        return False  # maps and lists are checked as references and fields inside them
+    return not (isinstance(value, str) and value.lower() in allowed)
+
+
+def _kcc_names_unlisted_account(value: str, allowed: frozenset[str]) -> bool:
+    for text in {value.lower(), _decoded(value).lower()}:
+        tokens = KCC_ACCOUNT_TOKEN.findall(text)
+        if any("gserviceaccount.com" in t and t not in allowed for t in tokens):
+            return True
+        for account in KCC_ACCOUNT_MENTION.findall(text):
+            if account not in allowed and not KCC_WORKLOAD_POOL.fullmatch(
+                account.partition("[")[0]
+            ):
+                return True
+    return False
 
 
 def _kcc_named_projects(value: str) -> list[str]:
@@ -877,6 +1050,25 @@ def _kcc_names_other_scope(value: str, projects: tuple[str, ...], images: frozen
     # Emails and pool domains write `example.com:proj` as `proj.example.com`.
     own = set(projects) | {".".join(reversed(p.split(":", 1))) for p in projects if ":" in p}
     return any(p not in own for p in _kcc_named_projects(value))
+
+
+def _kcc_is_own_project(value: Any, projects: tuple[str, ...]) -> bool:
+    if isinstance(value, bool) or not isinstance(value, str | int):
+        return False
+    return any(str(value) in (p, f"projects/{p}") for p in projects)
+
+
+def _kcc_names_other_table(value: str, projects: tuple[str, ...]) -> bool:
+    """Whether `value` (a table name or SQL) names a BigQuery table or dataset in another
+    project. Anything that reads as `<a>.<b>.<c>` counts, so a struct field reached through a
+    table alias (`t.a.b`) is refused too; write `(t.a).b`."""
+    for m in KCC_TABLE_NAME.finditer(value.replace("`", "")):
+        first, sep, _, third = m.groups()
+        if first.isdigit() and (sep != "." or not third):
+            continue
+        if (third or sep == ":" or "-" in first or ":" in first) and first not in projects:
+            return True
+    return False
 
 
 def _kcc_ref_escapes(ref: dict[str, Any], field: str, scope: _KccScope) -> bool | str:

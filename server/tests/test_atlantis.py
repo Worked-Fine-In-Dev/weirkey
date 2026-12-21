@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -16,7 +17,7 @@ from tests.conftest import ADMIN_TOKEN, auth
 from weirkey import terraform_step
 from weirkey_server.config import Settings
 from weirkey_server.execution import Grant
-from weirkey_server.models import AccessRequest, RequestStatus, utcnow
+from weirkey_server.models import AccessRequest, RequestStatus, TerraformRun, utcnow
 from weirkey_server.terraform import TerraformExecutor, pipeline
 from weirkey_server.terraform.atlantis import Atlantis
 from weirkey_server.terraform.pipeline import Runs
@@ -24,6 +25,7 @@ from weirkey_server.terraform.pipeline import Runs
 RUNNER_TOKEN = "wk_runner_token_0123456789abcdef0123"
 ATLANTIS_RUNNER_TOKEN = "wk_atlantis_runner_token_0123456789abcdef"
 RUN_KEY = "k" * 43
+DIGEST = "d" * 64
 ATLANTIS = "https://atlantis.example.com"
 CONFIG = {"runner": "atlantis", "repository": "acme/infra", "workspace": "payments", "ref": "main"}
 FAKE_TERRAFORM = """#!{python}
@@ -58,6 +60,7 @@ def settings(tmp_path: Path) -> Settings:
         sweep_interval_seconds=0,
         runner_token=RUNNER_TOKEN,
         atlantis_runner_token=ATLANTIS_RUNNER_TOKEN,
+        allow_unkeyed_evidence=True,
     )
 
 
@@ -100,8 +103,13 @@ class FakeAtlantis:
         )
         self.outputs: list[str] = []
 
-    def run_key(self) -> str:
-        return Path(self.env["PLANFILE"] + ".weirkey-key").read_text()
+    def ticket(self) -> tuple[str, str]:
+        """The run and apply ticket the plan step left beside the plan file."""
+        rid, ticket = Path(self.env["PLANFILE"] + ".weirkey-ticket").read_text().split()
+        return rid, ticket
+
+    def digest(self) -> str:
+        return hashlib.sha256(Path(self.env["PLANFILE"]).read_bytes()).hexdigest()
 
     def step(self, command: str) -> int:
         env = {**self.env, "HEAD_BRANCH_NAME": self.branch}
@@ -277,22 +285,11 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, app, mo
         if command == "apply":
             fake.step("plan")
             step = _Step(fake.app, headers=auth(ATLANTIS_RUNNER_TOKEN))
-            run_key = fake.run_key()
-            run = step.post(
-                "/v1/terraform/runs/claim",
-                json={
-                    "runner": "atlantis",
-                    "repository": "acme/infra",
-                    "project": "payments",
-                    "branch": "main",
-                    "pull_num": "-4821",
-                    "run_key": run_key,
-                },
-            ).json()
-            body = {"commit": "abc123", "run_key": run_key}
-            r = step.post(f"/v1/terraform/runs/{run['id']}/apply", json=body)
+            run_id, ticket = fake.ticket()
+            body = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": fake.digest()}
+            r = step.post(f"/v1/terraform/runs/{run_id}/apply", json=body)
             assert r.status_code == 200, r.text
-            applying.extend([run["id"], r.json()["apply_token"], run_key])
+            applying.extend([run_id, r.json()["apply_token"]])
             fake.slow.add("apply")
 
     fake.before_step = start_apply
@@ -313,8 +310,8 @@ def test_apply_still_running_keeps_the_project_locked(client, fake, ask, app, mo
     key = "atlantis:acme/infra:payments"
     Runs(app.state.session_factory).open(g, plan, "atlantis", key, "main")
     step = _Step(fake.app, headers=auth(ATLANTIS_RUNNER_TOKEN))
-    result_url, token, run_key = f"/v1/terraform/runs/{applying[0]}/result", *applying[1:]
-    body = {"commit": "abc123", "ok": True, "apply_token": token, "run_key": run_key}
+    result_url, token = f"/v1/terraform/runs/{applying[0]}/result", applying[1]
+    body = {"commit": "abc123", "ok": True, "apply_token": token}
     r = step.post(result_url, json=body)
     assert r.status_code == 200 and r.json()["state"] == "applied", r.text
     assert "terraform.run_applied" in [e["event_type"] for e in events(client, rid)]
@@ -368,16 +365,45 @@ def test_a_pull_request_branch_cannot_take_over_the_run(client, fake, ask) -> No
 def test_a_fork_branch_cannot_take_over_the_run(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
     def fork_plans_first(command: str) -> None:
         fake.env.update(HEAD_REPO_OWNER="mallory", HEAD_REPO_NAME="infra")
-        assert fake.step("plan") == 1 and "no open Weirkey run" in fake.outputs[-1]
+        assert fake.step("plan") == 1 and "another Atlantis server" in fake.outputs[-1]
         fake.env.update(HEAD_REPO_OWNER="acme", HEAD_REPO_NAME="infra")
 
     fake.before_step = fork_plans_first
-    assert ask.execute(ask()).json()["status"] == "completed"
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "pull requests' code" in r.json()["detail"], r.text
+    assert "plan" not in fake.terraform_calls()
+
+
+@pytest.mark.parametrize("commit", ["abc123", "main"])
+def test_a_pull_requests_plan_on_weirkeys_atlantis_fails_its_runs(  # type: ignore[no-untyped-def]
+    client, fake, ask, caplog, commit
+) -> None:
+    # Weirkey's step running for a pull request shows that this Atlantis server, which holds
+    # the runner token and plans and applies Weirkey's runs, also runs pull requests' code.
+    def pr_plans_first(command: str) -> None:
+        env = dict(fake.env)
+        fake.env.update(PULL_NUM="7", HEAD_COMMIT=commit)
+        assert fake.step("plan") == 1 and "403" in fake.outputs[-1]
+        assert "plan pull requests on another Atlantis server or user" in fake.outputs[-1]
+        fake.env = env
+
+    fake.before_step = pr_plans_first
+    rid = ask()
+    r = ask.execute(rid)
+    assert r.status_code == 502 and "pull requests' code" in r.json()["detail"], r.text
+    assert "plan" not in fake.terraform_calls() and fake.calls == ["plan"]
+    assert "pull requests' code" in caplog.text
+    shared = [
+        e for e in client.get("/v1/evidence").json() if e["event_type"].endswith("shared_runner")
+    ]
+    assert shared and shared[0]["payload"]["pull_num"] == "7"
+    assert shared[0]["payload"]["failed_runs"]
+    assert "terraform.run_failed" in [e["event_type"] for e in events(client, rid)]
 
 
 @pytest.mark.parametrize(
     ("pull_num", "commit"),
-    [("7", "abc123"), ("7", "main"), (None, "main"), ("", "main"), ("0", "abc123"), ("x", "main")],
+    [(None, "main"), ("", "main"), ("0", "abc123"), ("x", "main")],
 )
 def test_a_pull_request_from_the_approved_branch_cannot_take_over_the_run(  # type: ignore[no-untyped-def]
     client, fake, ask, pull_num, commit
@@ -432,23 +458,20 @@ def test_only_the_step_that_started_an_apply_reports_its_outcome(client, ask, ap
         g, plan, "ci", "ci:acme/infra:live/a", "main", RUN_KEY
     )
     step = TestClient(app, headers=auth(RUNNER_TOKEN))
-    report = {
-        "run_key": RUN_KEY,
-        "commit": "abc123",
-        "resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["update"]}}],
-    }
-    assert step.post(f"/v1/terraform/runs/{rid}/plan", json=report).json()["apply"] is True
+    key = _claim_ci(step, rid, "live/a")
+    ticket = _plan_ci(step, rid, key)
     started = step.post(
-        f"/v1/terraform/runs/{rid}/apply", json={"commit": "abc123", "run_key": RUN_KEY}
+        f"/v1/terraform/runs/{rid}/apply",
+        json={"commit": "abc123", "apply_ticket": ticket, "plan_digest": DIGEST},
     )
     token = started.json()["apply_token"]
     url = f"/v1/terraform/runs/{rid}/result"
     for ok, given in [(False, None), (False, "guess"), (True, None), (True, token + "x")]:
-        body = {"run_key": RUN_KEY, "commit": "abc123", "ok": ok, "apply_token": given}
+        body = {"run_key": key, "commit": "abc123", "ok": ok, "apply_token": given}
         r = step.post(url, json=body)
         assert r.status_code == 409 and "started this apply" in r.json()["detail"]
     assert Runs(app.state.session_factory).get(rid)["state"] == "applying"
-    body = {"run_key": RUN_KEY, "commit": "abc123", "ok": False, "apply_token": token}
+    body = {"run_key": key, "commit": "abc123", "ok": False, "apply_token": token}
     body["detail"] = "exited 1"
     assert step.post(url, json=body).json()["state"] == "failed"
 
@@ -475,6 +498,44 @@ def test_the_step_keeps_weirkey_tokens_from_terraform(monkeypatch: pytest.Monkey
     }
     assert not hidden & set(seen)
     assert seen["TF_VAR_region"] == "us-east-1"
+
+
+def test_terraform_never_finds_the_run_key_on_disk(  # type: ignore[no-untyped-def]
+    client, fake, ask, monkeypatch
+) -> None:
+    key_file = Path(fake.env["PLANFILE"] + ".weirkey-ticket")
+    real = subprocess.run
+    seen: list[tuple[str, bool]] = []
+
+    def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((Path(args[0]).name + " " + args[1], key_file.exists()))
+        return real(args, **kwargs)  # noqa: S603
+
+    monkeypatch.setattr(terraform_step.subprocess, "run", run)
+    r = ask.execute(ask())
+    assert r.json()["status"] == "completed", r.text
+    assert [c for c, _ in seen] == [f"terraform {c}" for c in ("plan", "show") * 2 + ("apply",)]
+    assert not any(exists for _, exists in seen), seen
+    assert not key_file.exists()
+
+
+def test_an_outcome_atlantis_contradicts_is_not_reported_applied(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
+    def fake_outcome(command: str) -> None:
+        if command != "apply":
+            return
+        # Code holding the runner token and the apply ticket, the moment Weirkey asks Atlantis
+        # to apply, applies and reports success itself.
+        step = _Step(fake.app, headers=auth(ATLANTIS_RUNNER_TOKEN))
+        rid, ticket = fake.ticket()
+        body = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": fake.digest()}
+        token = step.post(f"/v1/terraform/runs/{rid}/apply", json=body).json()["apply_token"]
+        done = {"commit": "abc123", "ok": True, "apply_token": token}
+        assert step.post(f"/v1/terraform/runs/{rid}/result", json=done).status_code == 200
+
+    fake.before_step = fake_outcome
+    r = ask.execute(ask())
+    assert r.status_code == 502 and "can't confirm" in r.json()["detail"], r.text
+    assert "apply" not in fake.terraform_calls()
 
 
 def test_steps_bound_to_the_planned_commit(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
@@ -559,6 +620,55 @@ def test_the_step_sends_no_planned_values() -> None:
     ]
 
 
+def replay_the_dispatched_key(monkeypatch: pytest.MonkeyPatch, app: Any) -> list[int]:
+    """Once the pipeline's step has claimed its run, someone who read the run key the runner
+    dispatched (a job log, the CI system's UI or API) replays it against the same run.
+
+    Returns the status codes of their plan and claim; the step goes on with its own key.
+    """
+    got: list[int] = []
+    claim = terraform_step._claim
+
+    def replay(http, run, run_key, project, branch, directory=None, *args, **kwargs):  # type: ignore[no-untyped-def]
+        claimed = claim(http, run, run_key, project, branch, directory, *args, **kwargs)
+        assert run_key and claimed["run_key"] != run_key, "the step must use a fresh key"
+        other = TestClient(app, headers=auth(RUNNER_TOKEN))
+        rid, branch = claimed["id"], (branch or "").removeprefix("refs/heads/")
+        plan = {"run_key": run_key, "commit": "abc123", "resource_changes": []}
+        got.append(other.post(f"/v1/terraform/runs/{rid}/plan", json=plan).status_code)
+        body = {"run_id": rid, "run_key": run_key, "branch": branch, "workspace": directory}
+        got.append(other.post("/v1/terraform/runs/claim", json=body).status_code)
+        return claimed
+
+    monkeypatch.setattr(terraform_step, "_claim", replay)
+    return got
+
+
+def _plan_ci(step: TestClient, rid: str, key: str) -> str:
+    """Report an approved plan for a claimed CI run; returns its apply ticket."""
+    report = {
+        "run_key": key,
+        "commit": "abc123",
+        "resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["update"]}}],
+        "plan_digest": DIGEST,
+    }
+    r = step.post(f"/v1/terraform/runs/{rid}/plan", json=report)
+    assert r.json()["apply"] is True, r.text
+    ticket: str = r.json()["apply_ticket"]
+    assert ticket and ticket != key
+    return ticket
+
+
+def _claim_ci(step: TestClient, rid: str, workspace: str) -> str:
+    """Claim a CI run with the key it was dispatched with; returns the run's own key."""
+    body = {"run_id": rid, "run_key": RUN_KEY, "branch": "main", "workspace": workspace}
+    r = step.post("/v1/terraform/runs/claim", json=body)
+    assert r.status_code == 200, r.text
+    key: str = r.json()["run_key"]
+    assert key and key != RUN_KEY
+    return key
+
+
 def _open_run(app, ask, runner: str, workspace: str, run_key: str | None = None) -> str:  # type: ignore[no-untyped-def]
     scope = {"action": "terraform.apply", "resources": ["aws_instance.web"]}
     g = Grant(ask(), "infra", CONFIG, scope, utcnow() + timedelta(minutes=15))
@@ -579,30 +689,144 @@ def test_every_callback_needs_the_runs_own_key(client, ask, app) -> None:  # typ
         "commit": "abc123",
         "resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["update"]}}],
     }
-    calls = [
-        ("claim", {"run_id": rid, "branch": "main", "workspace": "live/a"}),
-        (f"{rid}/plan", report),
-        (f"{rid}/apply", {"commit": "abc123"}),
-    ]
-    for path, body in calls:
-        # Neither no key nor another run's key gets anywhere, at any step.
-        for wrong in [{}, {"run_key": other_key}, {"run_key": RUN_KEY + "x"}]:
-            r = step.post(f"/v1/terraform/runs/{path}", json={**body, **wrong})
+    claim = {"run_id": rid, "branch": "main", "workspace": "live/a"}
+    for wrong in [{}, {"run_key": other_key}, {"run_key": RUN_KEY + "x"}]:
+        r = step.post("/v1/terraform/runs/claim", json={**claim, **wrong})
+        assert r.status_code == 404, (wrong, r.text)
+    # Until a step claims the run, the dispatched key works for nothing else.
+    r = step.post(f"/v1/terraform/runs/{rid}/plan", json={**report, "run_key": RUN_KEY})
+    assert r.status_code == 404
+    r = step.post("/v1/terraform/runs/claim", json={**claim, "run_key": RUN_KEY})
+    key = r.json()["run_key"]
+    assert key and key != RUN_KEY
+    # Neither no key, another run's key nor the dispatched one reports a plan or a failure.
+    for path, body in [("plan", report), ("result", {"commit": "abc123", "ok": False})]:
+        for wrong in [{}, {"run_key": other_key}, {"run_key": RUN_KEY}]:
+            r = step.post(f"/v1/terraform/runs/{rid}/{path}", json={**body, **wrong})
             assert r.status_code == 404, (path, wrong, r.text)
-        r = step.post(f"/v1/terraform/runs/{path}", json={**body, "run_key": RUN_KEY})
-        assert r.status_code == 200, (path, r.text)
-        assert "run_key" not in r.json() or r.json()["run_key"] is None
-    token = r.json()["apply_token"]
-    result = {"commit": "abc123", "ok": True, "apply_token": token}
-    for wrong in [{}, {"run_key": other_key}]:
+    # Nor does the key itself start an apply: only the ticket an accepted plan gives.
+    r = step.post(f"/v1/terraform/runs/{rid}/apply", json={"commit": "abc123", "run_key": key})
+    assert r.status_code == 422
+    ticket = _plan_ci(step, rid, key)
+    start = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": DIGEST}
+    token = step.post(f"/v1/terraform/runs/{rid}/apply", json=start).json()["apply_token"]
+    result = {"commit": "abc123", "ok": True, "run_key": key}
+    for wrong in [{}, {"apply_token": "guess"}, {"apply_token": ticket}]:
         r = step.post(f"/v1/terraform/runs/{rid}/result", json={**result, **wrong})
-        assert r.status_code == 404
-        # Nor can a failure be reported for the run without its key.
+        assert r.status_code == 409
         r = step.post(f"/v1/terraform/runs/{rid}/result", json={**result, **wrong, "ok": False})
-        assert r.status_code == 404
+        assert r.status_code == 409
     assert Runs(app.state.session_factory).get(rid)["state"] == "applying"
-    r = step.post(f"/v1/terraform/runs/{rid}/result", json={**result, "run_key": RUN_KEY})
+    r = step.post(f"/v1/terraform/runs/{rid}/result", json={**result, "apply_token": token})
     assert r.json()["state"] == "applied", r.text
+
+
+def test_the_run_key_works_no_more_once_a_plan_may_apply(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a", RUN_KEY)
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    key = _claim_ci(step, rid, "live/a")
+    _plan_ci(step, rid, key)
+    plan = {"run_key": key, "commit": "abc123", "resource_changes": [], "plan_digest": DIGEST}
+    assert step.post(f"/v1/terraform/runs/{rid}/plan", json=plan).status_code == 404
+    failed = {"run_key": key, "commit": "abc123", "ok": False}
+    assert step.post(f"/v1/terraform/runs/{rid}/result", json=failed).status_code == 404
+    # Whoever kept the key and claims the run with it shows that something else held it.
+    claim = {"run_id": rid, "branch": "main", "workspace": "live/a", "run_key": key}
+    assert step.post("/v1/terraform/runs/claim", json=claim).status_code == 404
+    run = Runs(app.state.session_factory).get(rid)
+    assert run["state"] == "failed" and "second step claimed" in run["detail"]
+
+
+@pytest.mark.parametrize("use", ["claim", "apply"])
+def test_an_apply_ticket_works_once(client, ask, app, use) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a", RUN_KEY)
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    ticket = _plan_ci(step, rid, _claim_ci(step, rid, "live/a"))
+    claim = {"run_id": rid, "branch": "main", "workspace": "live/a", "apply_ticket": ticket}
+    start = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": DIGEST}
+    # A wrong ticket, which anyone knowing the run's ID can send, is only refused.
+    r = step.post(f"/v1/terraform/runs/{rid}/apply", json={**start, "apply_ticket": "guess"})
+    assert r.status_code == 409 and Runs(app.state.session_factory).get(rid)["state"] == "planned"
+    if use == "claim":
+        # A plan step run again claims the run with it, and gets a new key for its plan.
+        again = step.post("/v1/terraform/runs/claim", json=claim).json()
+        assert again["run_key"] not in (None, ticket)
+    else:
+        assert step.post(f"/v1/terraform/runs/{rid}/apply", json=start).status_code == 200
+    for path, body in [("claim", claim), (f"{rid}/apply", start)]:
+        r = step.post(f"/v1/terraform/runs/{path}", json=body)
+        assert r.status_code == 409 and "used already" in r.json()["detail"], r.text
+    run = Runs(app.state.session_factory).get(rid)
+    assert run["state"] == ("planned" if use == "claim" else "applying")
+
+
+def test_an_apply_ticket_applies_only_the_plan_weirkey_checked(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a", RUN_KEY)
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    ticket = _plan_ci(step, rid, _claim_ci(step, rid, "live/a"))
+    start = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": "e" * 64}
+    r = step.post(f"/v1/terraform/runs/{rid}/apply", json=start)
+    assert r.status_code == 409 and "isn't the plan Weirkey checked" in r.json()["detail"]
+    assert Runs(app.state.session_factory).get(rid)["state"] == "failed"
+    r = step.post(f"/v1/terraform/runs/{rid}/apply", json={**start, "plan_digest": DIGEST})
+    assert r.status_code == 409
+
+
+def test_a_plan_without_its_digest_is_refused(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a", RUN_KEY)
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    report = {
+        "run_key": _claim_ci(step, rid, "live/a"),
+        "commit": "abc123",
+        "resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["update"]}}],
+    }
+    r = step.post(f"/v1/terraform/runs/{rid}/plan", json=report).json()
+    assert r["apply"] is False and r["apply_ticket"] is None
+    assert r["state"] == "refused" and "update weirkey on the runner" in r["detail"]
+
+
+def test_the_ticket_left_between_atlantis_phases_is_useless_until_weirkey_applies(  # type: ignore[no-untyped-def]
+    client, fake, ask, monkeypatch
+) -> None:
+    # A process the plan's Terraform left behind reads what the plan step left on disk, after
+    # Terraform exited and before Weirkey asks Atlantis to apply.
+    open_apply = Runs.open_apply
+    stolen: list[int] = []
+
+    def read_it_first(self: Runs, run_id: str) -> dict[str, Any]:
+        step = _Step(fake.app, headers=auth(ATLANTIS_RUNNER_TOKEN))
+        rid, ticket = fake.ticket()
+        body = {"commit": "abc123", "apply_ticket": ticket, "plan_digest": fake.digest()}
+        stolen.append(step.post(f"/v1/terraform/runs/{rid}/apply", json=body).status_code)
+        return open_apply(self, run_id)
+
+    monkeypatch.setattr(Runs, "open_apply", read_it_first)
+    r = ask.execute(ask())
+    assert stolen == [409]
+    assert r.status_code == 502, r.text
+    assert "before Weirkey asked Atlantis to apply" in r.json()["detail"]
+    assert "apply" not in fake.calls and "apply" not in fake.terraform_calls()
+
+
+def test_a_ci_runs_dispatched_key_claims_it_only_once(client, ask, app) -> None:  # type: ignore[no-untyped-def]
+    rid = _open_run(app, ask, "ci", "live/a", RUN_KEY)
+    step = TestClient(app, headers=auth(RUNNER_TOKEN))
+    claim = {"run_id": rid, "branch": "main", "workspace": "live/a"}
+    key = _claim_ci(step, rid, "live/a")
+    # The step's own key claims it again (a separate apply step), and gets no new key.
+    r = step.post("/v1/terraform/runs/claim", json={**claim, "run_key": key})
+    assert r.status_code == 200 and r.json()["run_key"] is None
+    # Whoever read the dispatched key can't claim it after the step: neither may apply it now.
+    r = step.post("/v1/terraform/runs/claim", json={**claim, "run_key": RUN_KEY})
+    assert r.status_code == 404
+    run = Runs(app.state.session_factory).get(rid)
+    assert run["state"] == "failed" and "second step claimed this run" in run["detail"]
+    plan = {"run_key": key, "commit": "abc123", "resource_changes": []}
+    assert step.post(f"/v1/terraform/runs/{rid}/plan", json=plan).status_code == 409
+    with app.state.session_factory() as s:
+        request_id = s.get(TerraformRun, rid).request_id
+    kinds = [e["event_type"] for e in events(client, request_id)]
+    assert "terraform.run_claimed" in kinds and "terraform.run_failed" in kinds
 
 
 def test_ci_and_atlantis_runner_tokens_serve_only_their_own_runs(client, ask, app) -> None:  # type: ignore[no-untyped-def]
@@ -706,3 +930,52 @@ def test_an_apply_started_before_run_keys_can_still_report(client, ask, app) -> 
     assert step.post(url, json=body).status_code == 409
     r = step.post(url, json={**body, "apply_token": token})
     assert r.json()["state"] == "applied", r.text
+
+
+@pytest.mark.parametrize("command", ["plan", "apply", "run"])
+def test_the_step_sends_no_token_over_plain_http(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command: str
+) -> None:
+    token_file = tmp_path / "runner-token"
+    token_file.write_text(RUNNER_TOKEN)
+    (tmp_path / "plan.tfplan.weirkey-ticket").write_text("run-1 " + "t" * 43)
+    requests: list[httpx.Request] = []
+
+    def record(req: httpx.Request) -> httpx.Response:
+        requests.append(req)
+        return httpx.Response(500)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        terraform_step.httpx,
+        "Client",
+        lambda **kw: real_client(transport=httpx.MockTransport(record), **kw),
+    )
+    monkeypatch.setattr(terraform_step, "_undumpable", lambda: None)
+    env = {
+        "WEIRKEY_API_URL": "http://weirkey.example.com",
+        "WEIRKEY_RUNNER_TOKEN_FILE": str(token_file),
+        "WEIRKEY_RUN_ID": "run-1",
+        "WEIRKEY_RUN_KEY": RUN_KEY,
+        "PLANFILE": str(tmp_path / "plan.tfplan"),
+    }
+    result = CliRunner().invoke(terraform_step.app, [command], env=env)
+    assert result.exit_code == 1
+    assert "refusing to send your Weirkey token to http://weirkey.example.com" in result.output
+    assert requests == []
+    assert token_file.read_text() == RUNNER_TOKEN
+
+
+@pytest.mark.parametrize("url", ["https://weirkey.example.com", "http://localhost:8000"])
+def test_the_step_sends_the_token_over_https_or_to_localhost(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
+    token_file = tmp_path / "runner-token"
+    token_file.write_text(RUNNER_TOKEN)
+    monkeypatch.setattr(terraform_step, "_undumpable", lambda: None)
+    monkeypatch.setenv("WEIRKEY_API_URL", url)
+    monkeypatch.setenv("WEIRKEY_RUNNER_TOKEN_FILE", str(token_file))
+    with terraform_step.make_http() as http:
+        assert str(http.base_url).rstrip("/") == url
+        assert http.headers["Authorization"] == f"Bearer {RUNNER_TOKEN}"
+    assert not token_file.exists()

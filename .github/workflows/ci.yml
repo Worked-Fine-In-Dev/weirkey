@@ -25,6 +25,7 @@ jobs:
       policy: ${{ steps.filter.outputs.policy }}
       gate-action: ${{ steps.filter.outputs.gate-action }}
       backstage-plugin: ${{ steps.filter.outputs.backstage-plugin }}
+      backstage-plugin-backend: ${{ steps.filter.outputs.backstage-plugin-backend }}
       typescript: ${{ steps.filter.outputs.typescript }}
       kubernetes: ${{ steps.filter.outputs.kubernetes }}
       helm: ${{ steps.filter.outputs.helm }}
@@ -49,13 +50,18 @@ jobs:
               - pyproject.toml
               - uv.lock
               - .python-version
+              - build-constraints.*
             lint:
               - *server
               - "**/*.py"
+              - scripts/server-requirements.sh
             test:
               - *server
               - examples/**
               - actions/**
+              - scripts/server-requirements.sh
+              - README.md
+              - docs/**/*.md
             prefect:
               - *sdk
               - examples/prefect/**
@@ -76,13 +82,21 @@ jobs:
               - policies/**
               - actions/gate/**
             backstage-plugin:
+              - *workflow
+              - backstage-plugin/**
+            backstage-plugin-backend:
               - *server
               - policies/**
               - backstage-plugin/**
+              - backstage-plugin-backend/**
+              - scripts/e2e-server.sh
+              - scripts/dev-oidc.py
             typescript:
               - *server
               - policies/**
               - sdk-typescript/**
+              - scripts/e2e-server.sh
+              - scripts/dev-oidc.py
             kubernetes:
               - *server
             helm:
@@ -90,6 +104,7 @@ jobs:
               - policies/**
               - charts/**
               - scripts/helm-smoke.sh
+              - docker-compose.yml
               - .dockerignore
             docker:
               - *server
@@ -114,15 +129,38 @@ jobs:
       - run: uv run mypy server/src sdk-python/src
       - name: SDK installs and runs without the server
         run: |
-          uv build --package weirkey --out-dir dist
+          uv build --package weirkey --out-dir dist --build-constraints build-constraints.txt --require-hashes
           uv run --isolated --no-project --with dist/weirkey-*.whl weirkey --help
           uv run --isolated --no-project --with dist/weirkey-*.whl weirkey mcp 2>&1 | grep -F "pip install 'weirkey[mcp]'"
       - name: Server wheel bundles its migrations
         run: |
-          uv build --package weirkey-server --out-dir dist
+          uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
           WEIRKEY_DATABASE_URL=sqlite:///$RUNNER_TEMP/wheel.db uv run --isolated --no-project \
             --with dist/weirkey_server-*.whl python -c "from weirkey_server.cli import upgrade; upgrade()"
           uv run --isolated --no-project --with dist/weirkey_server-*.whl weirkey-server --help
+      # Offline from PyPI, so pip can only pick this build of weirkey-server, even when the same
+      # version is already published.
+      - name: Server installs from the hashed requirements file, and only from it
+        run: |
+          scripts/server-requirements.sh dist "$RUNNER_TEMP/server-requirements.txt"
+          python3 -m venv "$RUNNER_TEMP/hashed"
+          pip=$RUNNER_TEMP/hashed/bin/pip
+          uv export --frozen --no-dev --no-emit-workspace --package weirkey-server \
+            --format requirements-txt --quiet -o "$RUNNER_TEMP/dependencies.txt"
+          "$pip" download --quiet --require-hashes --no-deps -d "$RUNNER_TEMP/wheels" \
+            -r "$RUNNER_TEMP/dependencies.txt"
+          offline=(--quiet --require-hashes --no-deps --no-index --find-links dist
+            --find-links "$RUNNER_TEMP/wheels" -r "$RUNNER_TEMP/server-requirements.txt")
+          "$pip" install "${offline[@]}"
+          "$RUNNER_TEMP/hashed/bin/weirkey-server" --help
+          # A wheel whose contents changed after the file was written must be refused.
+          rm dist/weirkey_server-*.tar.gz
+          printf 'changed' >> dist/weirkey_server-*.whl
+          python3 -m venv "$RUNNER_TEMP/changed"
+          if "$RUNNER_TEMP/changed/bin/pip" install "${offline[@]}"; then
+            echo "::error::pip installed a weirkey-server wheel whose hash is not in the requirements file"
+            exit 1
+          fi
 
   test:
     needs: changes
@@ -336,14 +374,24 @@ jobs:
           action: kubernetes.rollout_restart
           resources: deployment/web
           timeout: "3"
+      - name: Free text without execute is refused
+        id: unbound
+        continue-on-error: true
+        uses: $/actions/gate
+        with:
+          api-url: http://127.0.0.1:8000
+          token: ${{ steps.setup.outputs.token }}
+          request: Show me the logs of the web pods in staging
       - name: Each step ended as expected
         env:
           ALLOWED: ${{ steps.allowed.outputs.status }}
           DENIED: ${{ steps.denied.outcome }}/${{ steps.denied.outputs.status }}
           UNDECIDED: ${{ steps.undecided.outcome }}/${{ steps.undecided.outputs.status }}
+          UNBOUND: ${{ steps.unbound.outcome }}/${{ steps.unbound.outputs.status }}
         run: |
-          echo "allowed=$ALLOWED denied=$DENIED undecided=$UNDECIDED"
+          echo "allowed=$ALLOWED denied=$DENIED undecided=$UNDECIDED unbound=$UNBOUND"
           [[ $ALLOWED == approved && $DENIED == failure/denied && $UNDECIDED == failure/cancelled ]]
+          [[ $UNBOUND == failure/ ]]
 
   backstage-plugin:
     needs: changes
@@ -353,16 +401,40 @@ jobs:
       fail-fast: false
       matrix:
         node: ["22", "24"]
+    defaults:
+      run:
+        working-directory: backstage-plugin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --omit=dev
+      - run: npm test
+
+  backstage-plugin-backend:
+    needs: changes
+    if: needs.changes.outputs.backstage-plugin-backend == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # @backstage/backend-plugin-api needs Node 24.15 or later.
+        node: ["24", "26"]
     env:
       WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ci-bootstrap-token-0123456789abcdef0123456789abcdef
       WEIRKEY_EVIDENCE_KEY: ci-evidence-key-0123456789abcdef0123456789abcdef
       WEIRKEY_DATABASE_URL: sqlite:////tmp/backstage.db
       WEIRKEY_OPA_URL: http://127.0.0.1:8181
-      # The test serves Backstage signing keys here, as Backstage's auth backend would.
-      WEIRKEY_BACKSTAGE_AUTH_URL: http://127.0.0.1:7007/api/auth
+      WEIRKEY_TEST_PRIVATE_KEY_FILE: /tmp/weirkey-backstage.pem
     defaults:
       run:
-        working-directory: backstage-plugin
+        working-directory: backstage-plugin-backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -374,22 +446,28 @@ jobs:
         with:
           version: 1.23.2
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The end-to-end test drives the frontend plugin's client through this plugin.
+      - run: npm ci
+        working-directory: backstage-plugin
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
       - run: npm audit --omit=dev
-      - name: Start OPA and Weirkey
+      - name: Start OPA and Weirkey with a fresh signing key
+        id: server
         working-directory: .
         run: |
           uv sync --frozen
+          openssl genpkey -algorithm ed25519 -out "$WEIRKEY_TEST_PRIVATE_KEY_FILE"
           opa run --server --addr=127.0.0.1:8181 policies &
           uv run alembic -c server/alembic.ini upgrade head
-          uv run uvicorn weirkey_server.main:app --port 8000 &
-          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+          WEIRKEY_BACKSTAGE_PUBLIC_KEY="$(openssl pkey -in "$WEIRKEY_TEST_PRIVATE_KEY_FILE" -pubout)" \
+            scripts/e2e-server.sh
       - run: npm test
         env:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
-          WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+          WEIRKEY_TEST_TOKEN: ${{ steps.server.outputs.admin }}
+          WEIRKEY_TEST_OPS_TOKEN: ${{ steps.server.outputs.ops }}
 
   typescript:
     needs: changes
@@ -424,17 +502,18 @@ jobs:
         run: npm run generate && git diff --exit-code src/schema.ts
       - run: npm run build
       - name: Start OPA and Weirkey
+        id: server
         working-directory: .
         run: |
           uv sync --frozen
           opa run --server --addr=127.0.0.1:8181 policies &
           uv run alembic -c server/alembic.ini upgrade head
-          uv run uvicorn weirkey_server.main:app --port 8000 &
-          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+          scripts/e2e-server.sh
       - run: npm test
         env:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
-          WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+          WEIRKEY_TEST_TOKEN: ${{ steps.server.outputs.admin }}
+          WEIRKEY_TEST_OPS_TOKEN: ${{ steps.server.outputs.ops }}
 
   web-ui:
     needs: changes
@@ -516,6 +595,8 @@ jobs:
           cluster_name: weirkey
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --frozen
+      - name: Chart and compose images are pinned; only the api container gets a token
+        run: uv run pytest -q server/tests/test_chart.py
       - name: Install the chart and walk a request end to end
         run: scripts/helm-smoke.sh weirkey
 

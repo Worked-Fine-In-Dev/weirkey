@@ -87,10 +87,20 @@ class Atlantis:
                 raise ExecutorError(
                     "the window ended before Weirkey could start the apply; nothing was applied"
                 )
+            # Only now can the apply ticket the plan step left be used.
+            opened = runs.open_apply(rid)
+            if opened["state"] != "planned":
+                raise ExecutorError(f"{opened['detail']}")
             said = self._call("apply", body, grant.expires_at + RUN_GRACE - MARGIN - utcnow())
         finally:
             final = runs.close(rid)
         state = final["state"]
+        if state == "applied" and said:
+            # The run says applied, but the workflow running Weirkey's step failed.
+            raise ExecutorError(
+                "a Weirkey step reported the apply as done, but Atlantis's apply failed, so "
+                f"Weirkey can't confirm the change: {said}"
+            )
         if state == "applied":
             return {**result, "changes": final["changes"], "applied": True}
         if state == "applying":

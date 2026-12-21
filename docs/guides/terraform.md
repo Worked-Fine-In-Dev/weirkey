@@ -104,19 +104,39 @@ workspace, adds `env/<workspace>.tfvars` when it exists, and runs the Terraform 
 version Atlantis set for the project (set `WEIRKEY_TERRAFORM` to override). Weirkey asks Atlantis to plan first and asks it to apply only after its
 step accepted a plan, so a project on another workflow never applies. Only Atlantis's run for
 Weirkey's API call can claim a Weirkey run: the step sends `PULL_NUM`, and a pull request's
-plan (a positive number) can't take it over, even from the branch in `ref`; nor can a fork.
+plan (a positive number) or a fork's can't take it over, even from the branch in `ref`.
 Only the step that started an apply can report how it ended. Plans and applies that Weirkey
 didn't start fail at the Weirkey step, so change these projects through Weirkey only. One
 request runs per project at a time. Atlantis marks its API experimental.
 
-**Run keys.** The runner token only says which kind of runner is calling. Each run also has its
-own key, and Weirkey stores only its hash: claiming the run, reporting its plan, starting its
-apply and reporting its outcome all need it. Weirkey makes a pipeline's key when it opens the
-run and sends it with the dispatch (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each
-runner below). Atlantis's API can't carry it, so the first Weirkey step to claim an Atlantis run
-gets its key, and the step keeps it beside the saved plan for the apply. If another claim of the
-run comes without it, the run fails. A step that holds the runner token therefore can't touch
-another pipeline's run, even knowing its ID or project.
+**HTTPS only.** The step sends the runner token, run keys and apply tickets only to an `https://`
+`WEIRKEY_API_URL`, or to `http://` on localhost, `127.0.0.1` or `::1`. With a plain `http://` URL
+to another host it fails before it reads the token or sends any request, since anyone on the
+network path could read the token and rewrite the approved targets and Weirkey's verdict.
+
+**Run keys and apply tickets.** The runner token only says which kind of runner is calling.
+Each run also has its own key, and Weirkey stores only its hash: reporting its plan needs it.
+Weirkey mints the key for the first Weirkey step that claims the run and gives it only in the
+claim's response; the step keeps it in memory. A CI pipeline is started with a one-time claim
+code (`weirkey_run_key`, `WEIRKEY_RUN_KEY` or the like; see each runner below), which most CI
+systems show to anyone who can see the build: it claims the run once and works for nothing else.
+Atlantis's API can't carry a code, so the first step to claim an Atlantis run gets its key.
+
+Once Weirkey accepts a plan it may apply, the key works no more. Instead the plan step gets a
+one-time apply ticket, bound to the run and to the SHA-256 digest of the saved plan file, and
+leaves only that beside the plan for the apply phase (a CI job's separate `weirkey terraform
+apply` step, or Atlantis's apply). The apply step removes the file, then trades the ticket and
+the plan file's digest for the apply and the token its outcome is reported with; a plan file
+that isn't the one Weirkey checked is refused. Atlantis's apply plans again first: that step
+uses the ticket to claim the run once more and gets a new key, and Weirkey gives the new plan a
+new ticket. On Atlantis a ticket works only once Weirkey has asked Atlantis to apply. An early
+ticket, or a claim with the key or claim code once the run is claimed, shows that something else
+holds it: the run fails and nothing is applied. A wrong or used ticket is refused. Terraform runs as the step's user,
+so the step removes the ticket file before it starts Terraform and writes it only after
+Terraform exits. If Atlantis reports that the apply failed while the run says applied, Weirkey
+reports the request failed instead of applied. A step that holds the runner token therefore can't
+touch another pipeline's run, even knowing its ID or project. Where the CI system has secret
+parameters, Weirkey sends the claim code as one (TeamCity and Azure DevOps).
 
 **Keeping the runner token from Terraform.** Terraform's providers, modules and `external`
 programs run as the step's user, which can read the environment of the step and of every
@@ -129,8 +149,26 @@ secrets only as variables (`WEIRKEY_RUNNER_TOKEN`), they stay in the environment
 agent's processes, which Terraform can read; there the run key still limits the token to the
 step's own run, but run such pipelines only for Weirkey, on runners no untrusted code shares.
 On Atlantis, the token is in the server's environment, which every project's Terraform can
-read: keep it out of any environment untrusted code shares, such as Atlantis's own `init` step
-with `--checkout-strategy=merge`, and give Atlantis its own runner token, as above.
+read: give Atlantis its own runner token, as above, and keep it apart from untrusted code, as
+below.
+
+**One Atlantis server per trust level.** Every plan Atlantis runs, including a pull request's,
+runs its Terraform code (providers, modules, `external` programs) as the Atlantis server's
+user. That user can read the runner token, the server's other secrets and cloud credentials,
+and what Weirkey's step leaves between plan and apply. The apply ticket keeps that from being
+used before Weirkey asks Atlantis to apply, but code still running then could race the real
+step, and with the cloud credentials it needs no Weirkey at all. So untrusted pull requests'
+plans must never run on the Atlantis server, or as the OS user, that holds Weirkey's runner
+token, the apply credentials or Weirkey's tickets. Run one Atlantis server, under its own OS user
+and on its own host or pod, per trust level: one for Weirkey's runs, with the runner token and
+the apply credentials and no pull request plans (no webhooks from the repository, or
+`--disable-autoplan` and only Weirkey's workflow allowed), and a separate one, without them, for
+pull requests' plans. Don't share the data directory, the home directory or the cloud
+credentials between them. Weirkey's step checks what it can: when it runs for a pull request or
+a fork with the Atlantis runner token, which happens only on a shared server, Weirkey refuses
+it, fails the repository's open Atlantis runs, logs a warning and records a
+`terraform.shared_runner` evidence event. It can't see pull requests' plans that don't run its
+step, so keep the servers apart even then.
 
 **Runners without root.** Run Weirkey's Terraform jobs only on runners where the job's user is
 not root and can't become root: no passwordless `sudo`, no `docker` group, no privileged
@@ -218,8 +256,10 @@ principal's Entra token with the Build (Read & execute) scope that may run that 
 `WEIRKEY_RUNNER_TOKEN`; `WEIRKEY_AZURE_DEVOPS_URL` points at Azure DevOps Server, where
 `organization` is the collection.
 
-Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run`, `weirkey_run_key`
-and `workspace`.
+Weirkey runs the pipeline on `ref` with the runtime parameters `weirkey_run` and `workspace`, and
+the secret variable `weirkey_run_key`. In the pipeline's Variables, add `weirkey_run_key` with an
+empty value, and check "Keep this value secret" and "Let users override this value when running
+this pipeline"; don't define it in the YAML, which can't be overridden at queue time.
 Its job runs `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions.
 Start from
 [`examples/azure-devops/weirkey.azure-pipelines.yml`](https://github.com/Worked-Fine-In-Dev/weirkey/blob/main/examples/azure-devops/weirkey.azure-pipelines.yml)
@@ -382,7 +422,8 @@ could use them.
 
 `build_configuration` is the build configuration's full ID, shown in its General settings; TeamCity
 prefixes the example's `Weirkey` with the project ID. Weirkey queues a build of it on `ref`, with the
-build parameters `env.WEIRKEY_RUN_ID`, `env.WEIRKEY_RUN_KEY` and `env.WEIRKEY_WORKSPACE`. Its
+build parameters `env.WEIRKEY_RUN_ID`, `env.WEIRKEY_RUN_KEY` (a password parameter) and
+`env.WEIRKEY_WORKSPACE`. Its
 step runs
 `terraform init`, then `weirkey terraform run`, which works as on GitHub Actions. Start from
 [`examples/teamcity/`](https://github.com/Worked-Fine-In-Dev/weirkey/tree/main/examples/teamcity): put both files in `.teamcity/`, set `WEIRKEY_API_URL`
@@ -498,9 +539,11 @@ be `workspace`. The object needs `spec.storeReadablePlan: json` and no `approveP
    the apply ends, so no later plan at the same revision can reuse the approval. It also clears
    it when it stops watching first or a request fails, but an apply the controller already
    started goes on, so the request then fails with "outcome unknown" and says to check the
-   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand. If
-   the Weirkey server stops while watching, the approval stays until the next request for that
-   system clears it.
+   object's status. If clearing fails, the error says to remove `spec.approvePlan` by hand, and
+   the sweeper keeps trying. Weirkey records each approval in its database before making it, so
+   if the server stops while watching (a pod restart), the sweeper or the next server start
+   clears an approval no run has watched for 90 seconds, unless the object holds another plan
+   by then, and logs `terraform.approval_withdrawn` in the evidence log.
 
 The controller keeps the state, the runner pods and the cloud credentials. Weirkey may only get
 and patch that one object and get its JSON plan Secret (the Helm chart's `rbac.fluxTerraforms`).

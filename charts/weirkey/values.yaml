@@ -1,7 +1,11 @@
 image:
   repository: ghcr.io/worked-fine-in-dev/weirkey-server
-  # Defaults to the chart's appVersion.
+  # Defaults to the chart's appVersion, pulled by the digest the release recorded in Chart.yaml
+  # (weirkey.dev/image-digest), so a moved tag can't change what runs. A tag set here is pulled
+  # by tag unless you also set digest.
   tag: ""
+  # Pulls repository@digest, whatever tag says.
+  digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
@@ -11,7 +15,8 @@ imagePullSecrets: []
 # (e.g. by GitOps tools) don't, so run `kubectl rollout restart` after changing them there.
 secrets:
   # Creates an admin actor with this token on first start; 32+ characters (openssl rand -hex 32).
-  # Remove it once you have created your own admin: unsetting it revokes the token.
+  # Remove it once your own admins exist and are linked to their OIDC sign-ins: unsetting it
+  # revokes every token it minted, directly or through the admins it created.
   WEIRKEY_BOOTSTRAP_ADMIN_TOKEN: ""
   # Required. Keys the evidence hash chain; 32+ characters, keep it stable and out of the database.
   # Save it: the volume survives `helm uninstall`, and a reinstall must reuse the same key.
@@ -62,7 +67,10 @@ existingSecret: ""
 # Other settings as environment variables (see the README's Configuration table), e.g.
 #   WEIRKEY_SLACK_APPROVAL_CHANNEL: C0123ABCD
 #   WEIRKEY_LLM_URL: https://api.openai.com/v1
-#   WEIRKEY_BACKSTAGE_AUTH_URL: https://backstage.example.com/api/auth
+#   WEIRKEY_BACKSTAGE_PUBLIC_KEY: |
+#     -----BEGIN PUBLIC KEY-----
+#     ...the Backstage backend plugin's Ed25519 public key...
+#     -----END PUBLIC KEY-----
 #   WEIRKEY_OIDC_ISSUER: https://acme.okta.com/oauth2/default
 #   WEIRKEY_OIDC_CLIENT_ID: 0oa1abcd
 config: {}
@@ -79,6 +87,9 @@ opa:
   image:
     repository: openpolicyagent/opa
     tag: 1.23.2
+    # Pulls repository@digest, whatever tag says. Unset, the chart's default repository and tag
+    # are pulled by the digest in Chart.yaml (weirkey.dev/opa-image); any other tag by tag.
+    digest: ""
   # Name of a ConfigMap of .rego files to load instead of the starter policies. OPA reloads
   # edits to its files when the ConfigMap changes (after the kubelet syncs the volume, about a
   # minute). If an update removes or renames files, OPA can keep the old ones loaded (it logs

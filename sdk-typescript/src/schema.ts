@@ -518,6 +518,21 @@ export interface components {
             token_expires_at: string | null;
         };
         /**
+         * ApplyStart
+         * @description The apply ticket the accepted plan gave, and the digest of the plan about to be applied.
+         */
+        ApplyStart: {
+            /** Apply Ticket */
+            apply_ticket: string;
+            /** Commit */
+            commit?: string | null;
+            /**
+             * Plan Digest
+             * @description SHA-256 of the saved plan file, in hex.
+             */
+            plan_digest: string;
+        };
+        /**
          * ApplyStarted
          * @description The apply may start; report its outcome with `apply_token`.
          */
@@ -576,8 +591,9 @@ export interface components {
         };
         /**
          * ClaimedRun
-         * @description The run this step serves. `run_key` is set only for the Atlantis step that claimed it
-         *     first: send it with every later call for this run, including the apply phase's claim.
+         * @description The run this step serves. `run_key` is set for the step that claimed it first, or with an
+         *     apply ticket: send it with this step's plan and failure reports. The key a CI pipeline was
+         *     started with, and the ticket, work no more.
          */
         ClaimedRun: {
             /** Action */
@@ -699,6 +715,8 @@ export interface components {
         PlanReport: {
             /** Commit */
             commit?: string | null;
+            /** Plan Digest */
+            plan_digest?: string | null;
             /** Resource Changes */
             resource_changes?: components["schemas"]["PlannedResource"][];
             /**
@@ -712,12 +730,18 @@ export interface components {
              */
             url?: string | null;
         };
-        /** PlanVerdict */
+        /**
+         * PlanVerdict
+         * @description Whether the step may apply the plan. If so, `apply_ticket` starts that apply once, for
+         *     this plan file only; the run key works no more.
+         */
         PlanVerdict: {
             /** Action */
             action: string;
             /** Apply */
             apply: boolean;
+            /** Apply Ticket */
+            apply_ticket?: string | null;
             /** Changes */
             changes: {
                 [key: string]: unknown;
@@ -841,6 +865,11 @@ export interface components {
          *     Either way the step's branch must be the one Weirkey ran the pipeline on.
          */
         RunClaim: {
+            /**
+             * Apply Ticket
+             * @description The apply ticket an accepted plan gave, which claims the run again once (Atlantis's apply phase plans again).
+             */
+            apply_ticket?: string | null;
             /** Branch */
             branch?: string | null;
             /** Commit */
@@ -857,7 +886,7 @@ export interface components {
             run_id?: string | null;
             /**
              * Run Key
-             * @description The run key Weirkey started the pipeline with, or an Atlantis plan step got when it claimed the run.
+             * @description The key Weirkey started the pipeline with, which claims the run once, or the run key the claim gave.
              */
             run_key?: string | null;
             /** Runner */
@@ -916,16 +945,6 @@ export interface components {
             scope: components["schemas"]["Scope"];
             /** System Id */
             system_id: string;
-        };
-        /** StepReport */
-        StepReport: {
-            /** Commit */
-            commit?: string | null;
-            /**
-             * Run Key
-             * @description The run key; required.
-             */
-            run_key?: string | null;
         };
         /** StepResult */
         StepResult: {
@@ -1790,7 +1809,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StepReport"];
+                "application/json": components["schemas"]["ApplyStart"];
             };
         };
         responses: {

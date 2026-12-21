@@ -178,6 +178,8 @@ class Approval(Base):
     approver_id: Mapped[str] = mapped_column(ForeignKey("actors.id"))
     verdict: Mapped[ApprovalVerdict] = mapped_column(_enum(ApprovalVerdict))
     comment: Mapped[str | None] = mapped_column(Text)
+    # Who minted the token (or linked the sign-in) the approver used; None: made before recording.
+    credential_controller_ids: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -214,9 +216,12 @@ class TerraformRun(Base):
     """A run handed to a pipeline (Atlantis, CI) whose Weirkey step reports its plan here.
 
     `lock_key` is held while the run is open, so one pipeline project serves one request at a
-    time; `key_hash` binds it to the one pipeline step that holds its run key, `commit` to the
-    commit its first plan came from, and `apply_token_hash` its outcome to the step that
-    started its apply.
+    time; `key_hash` binds it to the one pipeline step that holds its run key, minted when
+    the step claimed it (`claimed_at`), `commit` to the commit its first plan came from, and
+    `apply_token_hash` its outcome to the step that started its apply. Once a plan that may
+    apply is accepted, the key works no more: `ticket_hash` is a one-time apply ticket for the
+    plan whose digest is `plan_digest`, usable on Atlantis only once Weirkey asked Atlantis to
+    apply (`apply_opened`).
     """
 
     __tablename__ = "terraform_runs"
@@ -232,9 +237,34 @@ class TerraformRun(Base):
     workspace: Mapped[str | None] = mapped_column(String(200))
     commit: Mapped[str | None] = mapped_column(String(64))
     key_hash: Mapped[str | None] = mapped_column(String(64))
+    claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     apply_token_hash: Mapped[str | None] = mapped_column(String(64))
+    ticket_hash: Mapped[str | None] = mapped_column(String(64))
+    plan_digest: Mapped[str | None] = mapped_column(String(64))
+    apply_opened: Mapped[bool] = mapped_column(Boolean, default=False)
     changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     detail: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
+
+
+class FluxApproval(Base):
+    """A plan Weirkey approved on a Tofu Controller `Terraform` object, until it withdraws it.
+
+    Written before the approval and deleted once it's withdrawn, so an approval a stopped pod
+    left on the object is found and withdrawn after a restart. `seen_at` is moved on while a
+    run watches the apply; a row it stopped moving is left over.
+    """
+
+    __tablename__ = "flux_approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    request_id: Mapped[str] = mapped_column(ForeignKey("requests.id"), index=True)
+    namespace: Mapped[str] = mapped_column(String(63))
+    terraform: Mapped[str] = mapped_column(String(253))
+    in_cluster: Mapped[bool] = mapped_column(Boolean, default=False)
+    context: Mapped[str | None] = mapped_column(String(253))
+    plan: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)

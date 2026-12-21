@@ -4,7 +4,7 @@ You'll run Weirkey, let an AI agent ask for a restart in plain language, watch p
 a human, have a second person approve it, and read the evidence. The last step makes the change
 on a local Kubernetes cluster.
 
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), `curl`, `openssl` and `jq`.
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [GitHub CLI](https://cli.github.com/) (`gh`), `curl`, `openssl` and `jq`.
 The last step also needs Docker, [kind](https://kind.sigs.k8s.io/) and `kubectl`.
 
 ## 1. Start the server
@@ -13,29 +13,57 @@ The last step also needs Docker, [kind](https://kind.sigs.k8s.io/) and `kubectl`
 cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-uvx weirkey-server > weirkey.log 2>&1 &
-curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log   # the first run downloads it
+WEIRKEY_VERSION=0.4.0
+curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt   # exact, hashed versions
+gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
+    --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$WEIRKEY_VERSION" \
+  && uv venv -q --python '>=3.12' && uv pip install -q --require-hashes -r weirkey-server-requirements.txt
+# A throwaway OpenID Connect issuer, so admins can sign in once the bootstrap token is gone
+curl -fsSLO https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/v$WEIRKEY_VERSION/scripts/dev-oidc.py
+.venv/bin/python dev-oidc.py serve oidc 2> oidc.log &
+export WEIRKEY_OIDC_ISSUER=https://localhost:8443 WEIRKEY_OIDC_CLIENT_ID=weirkey-dev
+SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server > weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
 export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8000
 ```
 
-`uvx` downloads and runs the server; it keeps its data in `weirkey.db` in that new directory. API docs are at
-<http://localhost:8000/docs>.
+The requirements file pins the server and every dependency to the versions the release was
+tested with, and their hashes. The server keeps its data in `weirkey.db` in that new directory. API docs are at
+<http://localhost:8000/docs>. `dev-oidc.py` stands in for your identity provider: it signs an
+ID token for anyone you name, so use it only for a trial like this one, and point
+`WEIRKEY_OIDC_ISSUER` at your real provider anywhere else ([OIDC sign-in](guides/oidc.md)).
 
-## 2. Add a system, two people, an agent and an admin
+## 2. Add a system, two admins, two people and an agent
+
+The bootstrap token only creates the first admins, each linked to their sign-in:
 
 ```bash
 uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
+uvx weirkey actors add ops --admin --external-id oidc:ops
+uvx weirkey actors add sec --admin --external-id oidc:sec
+```
+
+Now retire the bootstrap admin. Whoever holds its token could act as every admin it set up, so
+while it is set, nothing can be approved that it set up on both sides. Restart the server
+without it. Weirkey revokes every token the bootstrap token minted, directly or through the
+admins it created, including the ones the commands above printed, so `ops` and `sec` sign in:
+
+```bash
+kill %2; wait %2; unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
+SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server >> weirkey.log 2>&1 &
+curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
+export WEIRKEY_TOKEN=$(.venv/bin/python dev-oidc.py token oidc ops)   # ops signs in
 DANA=$(uvx weirkey actors add dana --json)
 BOT=$(uvx weirkey actors add dana-bot --kind agent --owner $(jq -r .id <<<"$DANA") --json | jq -r .token)
 DANA=$(jq -r .token <<<"$DANA")
-OPS=$(uvx weirkey actors add ops --admin --json | jq -r .token)
-LEE=$(WEIRKEY_TOKEN=$OPS uvx weirkey actors add lee --approver --json | jq -r .token)
+LEE=$(WEIRKEY_TOKEN=$(.venv/bin/python dev-oidc.py token oidc sec) uvx weirkey actors add lee --approver --json | jq -r .token)
 ```
 
 Dana is a developer, Lee may approve other people's requests, and `dana-bot` is an AI agent that
 acts for Dana. Every agent has a human owner. Whoever issues a token could use it, so Lee's comes
-from a second admin, `ops`: had the bootstrap token issued both Lee's and the bot's, Lee couldn't
-approve the bot's requests.
+from a second admin, `sec`: had `ops` issued both Lee's and the bot's, Lee couldn't approve the
+bot's requests. With your own provider, admins sign in with `weirkey login` instead.
 
 ## 3. The agent asks in plain language
 
@@ -73,7 +101,7 @@ Dana can't approve what her own agent asked for, and agents can't approve anythi
 
 ```bash
 uvx weirkey evidence --request $REQ
-uvx weirkey verify      # valid: 13 events checked
+uvx weirkey verify      # valid: 17 events checked
 ```
 
 Every step, from the text to the AI proposal, the policy decision and the approval, is a
@@ -95,7 +123,7 @@ WEIRKEY_TOKEN=$BOT uvx weirkey execute $REQ    # status: completed
 kubectl --context kind-weirkey get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'
 ```
 
-Clean up with `kill %1` and `kind delete cluster --name weirkey`.
+Clean up with `kill %1 %2` and `kind delete cluster --name weirkey`.
 
 ## Troubleshooting
 

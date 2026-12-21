@@ -13,7 +13,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import auth
-from tests.test_atlantis import FAKE_TERRAFORM, RUNNER_TOKEN, _Step, events
+from tests.test_atlantis import (
+    FAKE_TERRAFORM,
+    RUNNER_TOKEN,
+    _Step,
+    events,
+    replay_the_dispatched_key,
+)
 from tests.test_atlantis import settings as settings  # noqa: F401
 from tests.test_circleci import NOT_CIRCLECI
 from weirkey import terraform_step
@@ -274,3 +280,12 @@ def test_the_example_buildspec() -> None:
     for name in ["live/pay", "teams/aws_net.v2", "."]:
         assert pattern.fullmatch(name) and WORKSPACE.match(name)
     assert not pattern.fullmatch("/etc")
+
+
+def test_a_replayed_dispatch_key_fails_the_run(client, fake, ask, app, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The key the build was started with only claims the run once: replayed, it fails the run.
+    replayed = replay_the_dispatched_key(monkeypatch, app)
+    r = ask.execute(ask())
+    assert replayed == [404, 404]
+    assert r.status_code == 502 and "second step" in r.json()["detail"]
+    assert "apply" not in fake.terraform_calls()

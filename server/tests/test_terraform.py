@@ -193,6 +193,21 @@ def test_workspace_must_be_set_and_allowed() -> None:
         workspace_for(grant(system_config={"runner": "hcp-terraform", "organization": "acme"}))
 
 
+def test_workspaces_must_be_a_list_of_names() -> None:
+    # A string would make the allowlist a substring match: "payments" is in "payments-staging".
+    for bad in ("payments-staging", ("payments-staging",), ["payments-staging", None]):
+        cfg = {**CONFIG, "workspace": "payments-staging", "workspaces": bad}
+        for ws in ("payments", "payments-staging"):
+            with pytest.raises(InvalidInputError, match="must be a list of names"):
+                workspace_for(grant(params={"workspace": ws}, system_config=cfg))
+    listed = {**CONFIG, "workspace": "payments-staging", "workspaces": ["payments-staging"]}
+    assert workspace_for(grant(params={"workspace": "payments-staging"}, system_config=listed)) == (
+        "payments-staging"
+    )
+    with pytest.raises(InvalidInputError, match="not allowed"):
+        workspace_for(grant(params={"workspace": "payments"}, system_config=listed))
+
+
 def test_plan_describes_the_run() -> None:
     g = grant(resources=["aws_instance.web", "aws_instance.db", "aws_instance.web"])
     assert executor(FakeHcp()).plan(g) == {

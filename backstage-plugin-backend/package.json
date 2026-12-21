@@ -1,0 +1,51 @@
+{
+  "name": "backstage-plugin-weirkey-backend",
+  "version": "0.3.0",
+  "description": "Backstage backend plugin for Weirkey: signs Weirkey calls for the signed-in user, so Weirkey never sees their Backstage token.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Worked-Fine-In-Dev/weirkey.git",
+    "directory": "backstage-plugin-backend"
+  },
+  "keywords": [
+    "backstage",
+    "backstage-plugin",
+    "weirkey",
+    "access",
+    "approval"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "config.d.ts"
+  ],
+  "configSchema": "config.d.ts",
+  "sideEffects": false,
+  "backstage": {
+    "role": "backend-plugin",
+    "pluginId": "weirkey"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@backstage/backend-plugin-api": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3"
+  }
+}

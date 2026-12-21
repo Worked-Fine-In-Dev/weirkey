@@ -13,7 +13,7 @@ import os
 import time
 from collections.abc import Callable, Generator
 from typing import Any, Literal, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -21,6 +21,7 @@ Request = dict[str, Any]
 """A request as the API returns it: `id`, `status`, `scope`, `decisions`, `approvals`, ..."""
 
 DEFAULT_URL = "http://localhost:8000"
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # A request in one of these states is waiting on someone else's decision.
 WAITING = frozenset({"scoped", "pending_approval"})
@@ -50,6 +51,22 @@ class WeirkeyError(Exception):
         self.detail = detail
 
 
+def is_safe_url(url: str) -> bool:
+    """True for https://, or http:// to this machine: the only URLs a token may be sent to."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK)
+
+
+def unsafe_url_message(url: str) -> str:
+    return (
+        f"refusing to send your Weirkey token to {url}: "
+        "WEIRKEY_API_URL must be https://, or http:// to localhost"
+    )
+
+
 def scope(
     action: str,
     resources: list[str],
@@ -63,6 +80,20 @@ def scope(
         "duration_seconds": duration_seconds,
         "params": params or {},
     }
+
+
+def scope_differs(req: Request, system: str | None, wanted: dict[str, Any]) -> bool:
+    """Whether a request's system, action, resources or params differ from `wanted`.
+
+    A pipeline that makes the change itself must check this before relying on an approval.
+    """
+    got = req.get("scope") or {}
+    return (
+        req.get("system_id") != system
+        or got.get("action") != wanted["action"]
+        or sorted(got.get("resources") or []) != sorted(wanted["resources"])
+        or (got.get("params") or {}) != (wanted.get("params") or {})
+    )
 
 
 class _Bearer(httpx.Auth):
@@ -93,6 +124,8 @@ class Client:
     ):
         if http is None:
             url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+            if not is_safe_url(url):
+                raise WeirkeyError(unsafe_url_message(url))
             token = token or os.environ.get("WEIRKEY_TOKEN")
             if not token and (ref := os.environ.get("WEIRKEY_TOKEN_SECRET")):
                 from weirkey.secrets import read_secret

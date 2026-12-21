@@ -46,6 +46,8 @@ test("approvers decide others' pending requests, never their own or twice", () =
   const voted = req({ approvals: [{ approver_id: "lee", verdict: "approve", comment: null, created_at: "" }] });
   assert.equal(canDecide(voted, lee), false);
   assert.equal(canDecide(req({ status: "approved" }), lee), false);
+  const bootstrap: Actor = { ...lee, id: "root", is_admin: true, external_id: "weirkey:bootstrap-admin" };
+  assert.equal(canDecide(req(), bootstrap), false);
 });
 
 test("requesters cancel open requests and run approved changes", () => {
@@ -70,6 +72,25 @@ test("scopes and reasons read plainly", () => {
   assert.equal(describeScope(odd), "kubernetes.logs on pod/x for 3629 s");
   assert.equal(describeScope(req({ scope: null })), "Scope not proposed yet");
   assert.deepEqual(policyReasons(req()), ["prod needs a human"]);
+});
+
+test("the scope line quotes string params and shows hidden characters as escapes", () => {
+  const tricky = req({
+    scope: {
+      action: "kubernetes.scale",
+      resources: ["deployment/a"],
+      duration_seconds: 3600,
+      params: { note: "\u202e x\u2066", replicas: 50, "k\u2028": ["\u200b"] },
+    },
+  });
+  const line = describeScope(tricky);
+  assert.equal(
+    line,
+    'kubernetes.scale on deployment/a for 1 h (note="\\u202e x\\u2066", replicas=50, k\\u2028=["\\u200b"])',
+  );
+  assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
+  const looksLikeTwo = req({ scope: { ...tricky.scope!, params: { workspace: "dev, replicas=1" } } });
+  assert.match(describeScope(looksLikeTwo), /\(workspace="dev, replicas=1"\)$/);
 });
 
 test("actors show as you, a name, or a short ID", () => {

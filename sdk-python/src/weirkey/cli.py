@@ -15,7 +15,7 @@ import httpx
 import typer
 
 from weirkey import login as signin
-from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError
+from weirkey.client import DEFAULT_URL, UNSET, Client, Unset, WeirkeyError, scope_differs
 from weirkey.client import scope as make_scope
 from weirkey.terraform_step import app as terraform_app
 
@@ -285,6 +285,14 @@ def _await_decision(client: Client, req: dict[str, Any], timeout: float) -> dict
         raise
 
 
+def _check_scope(
+    client: Client, req: dict[str, Any], system: str | None, explicit: dict[str, Any]
+) -> None:
+    if scope_differs(req, system, explicit):
+        client.cancel(req["id"])
+        _fail(f"the approved scope differs from the one asked for; cancelled request {req['id']}")
+
+
 def run_gate(
     text: str,
     *,
@@ -301,6 +309,10 @@ def run_gate(
     if timeout < 0:
         _fail("--timeout must be 0 or more")
     explicit = _explicit_scope(system, action, resource, duration, param)
+    if explicit is None and not execute:
+        # The pipeline makes the change itself, so the approval must name that change: a scope
+        # proposed from the text could be a different one that policy allows.
+        _fail("without --execute, gate needs --system, --action and --resource")
     try:
         with make_client() as client:
             with _signals_held() as caught:
@@ -310,6 +322,8 @@ def run_gate(
             if caught:
                 _cancel_interrupted(client, req["id"])
             req = _await_decision(client, req, timeout)
+            if req["status"] == "approved" and explicit is not None:
+                _check_scope(client, req, system, explicit)
             if execute and req["status"] == "approved":
                 req = client.execute(req["id"])
     except WeirkeyError as exc:
@@ -336,8 +350,9 @@ def gate(
 ) -> None:
     """Submit a request and wait; exit 0 only if it is approved (or done, with --execute).
 
-    For CI pipelines. A request still undecided after --timeout, or when the job is cancelled,
-    is cancelled too.
+    For CI pipelines. Without --execute, give --system, --action and --resource for the change
+    the pipeline makes; the gate fails if the approved scope differs. A request still undecided
+    after --timeout, or when the job is cancelled, is cancelled too.
     """
     req = run_gate(
         text,

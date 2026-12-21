@@ -197,9 +197,12 @@ class RuleBasedProposer:
             if not WORKSPACE.match(name):
                 return NoProposal(f"invalid workspace {name!r}", self.model)
             params["workspace"] = name
-        scope = Scope(
-            action=actions[0], resources=addresses, duration_seconds=_duration(t), params=params
-        )
+        try:
+            scope = Scope(
+                action=actions[0], resources=addresses, duration_seconds=_duration(t), params=params
+            )
+        except ValidationError:
+            return NoProposal("an instance key could not be read", self.model)
         return Proposal(system.id, scope, f"matched '{actions[0]}' on {system.name}", self.model)
 
     @staticmethod

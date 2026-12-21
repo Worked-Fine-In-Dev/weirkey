@@ -24,6 +24,8 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "weirkey.serviceAccountName" . }}
+      # The token is mounted into the api container only (kube-api-access below), never into OPA.
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -36,7 +38,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "weirkey.image" (dict "repository" .Values.image.repository "tag" (.Values.image.tag | default .Chart.AppVersion) "digest" (.Values.image.digest | default (ternary (index .Chart.Annotations "weirkey.dev/image-digest") "" (not .Values.image.tag)))) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
@@ -81,12 +83,17 @@ spec:
               mountPath: /app/data
             - name: tmp
               mountPath: /tmp
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
         {{- if .Values.opa.enabled }}
         - name: opa
-          image: "{{ .Values.opa.image.repository }}:{{ .Values.opa.image.tag }}"
+          {{- $opa := index .Chart.Annotations "weirkey.dev/opa-image" | splitList "@" }}
+          {{- $opaRef := printf "%s:%s" .Values.opa.image.repository .Values.opa.image.tag }}
+          image: {{ include "weirkey.image" (dict "repository" .Values.opa.image.repository "tag" .Values.opa.image.tag "digest" (.Values.opa.image.digest | default (ternary (last $opa) "" (eq $opaRef (first $opa))))) | quote }}
           # Localhost only: OPA's API is unauthenticated and can replace policies.
           # ConfigMap volumes hold each file three times under ..data dirs; load only the top level.
           args: [run, --server, --watch, --addr=127.0.0.1:8181, --skip-version-check, --ignore=.*, /policies]
@@ -113,6 +120,23 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        # What the kubelet would mount into every container, here for the api container only.
+        - name: kube-api-access
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
         {{- if .Values.opa.enabled }}
         - name: policies
           configMap:

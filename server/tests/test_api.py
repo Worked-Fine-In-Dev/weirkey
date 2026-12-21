@@ -309,15 +309,38 @@ def test_oversized_scope_is_rejected(client: TestClient, make_actor, staging) ->
     assert client.get("/v1/requests").json() == []
 
 
+def test_scope_resource_with_control_characters_is_rejected(  # type: ignore[no-untyped-def]
+    client: TestClient, make_actor, staging
+) -> None:
+    dev = make_actor("dev")
+    base = {"action": "kubernetes.rollout_restart", "duration_seconds": 60}
+    for bad in ("\n", "\r", "\t", "\x00", "\x1b", "\x85", "\u2028", "\u2029", "\u202e"):
+        scope = {**base, "resources": [f"deployment/a{bad}Duration: 5 min", "deployment/b"]}
+        r = client.post(
+            "/v1/requests",
+            json={"system_id": staging["id"], "scope": scope},
+            headers=auth(dev["token"]),
+        )
+        assert r.status_code == 422, (repr(bad), r.text)
+    assert client.get("/v1/requests").json() == []
+
+
 def test_admin_minted_token_cannot_approve_admins_request(
     client: TestClient,
     make_actor,
     staging,  # type: ignore[no-untyped-def]
 ) -> None:
     lead = make_actor("lead")
-    req = client.post("/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}).json()
+    boss = _admin(client, "boss")
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(boss["token"]),
+    ).json()
     url = f"/v1/requests/{req['id']}/approvals"
-    minted = client.post(f"/v1/actors/{lead['id']}/tokens").json()["token"]
+    minted = client.post(f"/v1/actors/{lead['id']}/tokens", headers=auth(boss["token"])).json()[
+        "token"
+    ]
     # Rotating keeps the issuer: the admin holding the minted token could rotate it too.
     rotated = client.post("/v1/actors/me/tokens", headers=auth(minted)).json()["token"]
     assert client.get("/v1/actors/me", headers=auth(lead["token"])).status_code == 401

@@ -39,7 +39,7 @@ else:
         from airflow.models import BaseOperator
 from airflow.triggers.base import BaseTrigger, TriggerEvent
 
-from weirkey.client import WAITING, Client, Request, WeirkeyError, scope
+from weirkey.client import WAITING, Client, Request, WeirkeyError, scope, scope_differs
 
 __all__ = ["WeirkeyDecisionTrigger", "WeirkeyHook", "WeirkeyRequestOperator"]
 
@@ -160,10 +160,11 @@ class WeirkeyDecisionTrigger(BaseTrigger):
 class WeirkeyRequestOperator(BaseOperator):
     """Request access from Weirkey and wait; succeed only if the request is approved.
 
-    Ask in plain language with `text`, or give an explicit scope with `system`, `action` and
-    `scope_resources`. With `execute_change`, Weirkey also makes the approved change and the task
-    succeeds only once it completes. A request still undecided after `decision_timeout`
-    seconds, or whose task is killed while waiting, is cancelled.
+    Give the scope of the change the DAG makes with `system`, `action` and `scope_resources`;
+    the task fails if the approved scope differs. With `execute_change`, Weirkey also makes the
+    approved change and the task succeeds only once it completes; only then may `text` alone
+    ask in plain language and let Weirkey propose the scope. A request still undecided after
+    `decision_timeout` seconds, or whose task is killed while waiting, is cancelled.
     """
 
     template_fields: Sequence[str] = (
@@ -199,6 +200,10 @@ class WeirkeyRequestOperator(BaseOperator):
             raise ValueError("an explicit action needs a system and scope_resources")
         if not action and (scope_resources or scope_params):
             raise ValueError("scope_resources and scope_params need an explicit action")
+        if not action and not execute_change:
+            # The DAG makes the change itself, so the approval must name that change: a scope
+            # proposed from the text could be a different one that policy allows.
+            raise ValueError("without execute_change, give system, action and scope_resources")
         self.text = text
         self.system = system
         self.action = action
@@ -216,16 +221,18 @@ class WeirkeyRequestOperator(BaseOperator):
     def _hook(self) -> WeirkeyHook:
         return WeirkeyHook(self.weirkey_conn_id)
 
+    def _explicit_scope(self) -> dict[str, Any] | None:
+        if not self.action:
+            return None
+        resources = list(self.scope_resources or [])
+        return scope(self.action, resources, self.duration_seconds, self.scope_params)
+
     def execute(self, context: Any) -> dict[str, str]:
-        explicit = None
-        if self.action:
-            resources = list(self.scope_resources or [])
-            explicit = scope(self.action, resources, self.duration_seconds, self.scope_params)
         with self._hook().get_conn() as client:
             req = client.request(
                 self.text,
                 system=self.system,
-                scope=explicit,
+                scope=self._explicit_scope(),
                 justification=self.justification or _justification(context),
             )
             self.request_id = req["id"]
@@ -273,6 +280,13 @@ class WeirkeyRequestOperator(BaseOperator):
             raise
 
     def _finish(self, client: Client, req: Request) -> dict[str, str]:
+        explicit = self._explicit_scope()
+        if req["status"] == "approved" and explicit and scope_differs(req, self.system, explicit):
+            _cancel(client, req["id"], self.log)
+            raise AirflowFailException(
+                f"Weirkey request {req['id']} cancelled: the approved scope differs from the one "
+                "asked for"
+            )
         if req["status"] == "approved" and self.execute_change:
             req = client.execute(req["id"])
         want = "completed" if self.execute_change else "approved"

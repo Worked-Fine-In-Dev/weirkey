@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from sqlalchemy import text as sa_text
 from sqlalchemy import update
 
-from tests.conftest import ADMIN_TOKEN, auth
+from tests.conftest import ADMIN_TOKEN, auth, seed_root_admin
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
@@ -79,6 +79,8 @@ def _slack_client(  # type: ignore[no-untyped-def]
     app = create_app(settings, policy=policy, slack_client=client)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     with TestClient(app) as c:
         c.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
         yield c
@@ -212,6 +214,18 @@ def test_card_keeps_requester_text_apart_from_details() -> None:
     assert "iam.admin" not in details["text"]["text"]
     assert "\n*Action:*" not in wrote["text"]["text"]
     assert wrote["text"]["text"].startswith("*Requester wrote:*\n> restart payments *Action:*")
+
+
+def test_card_shows_each_resource_on_its_line() -> None:
+    fake = "deployment/a\n*Duration:* 5 min\r\n\u2028\u2029\x85" + "\n" * 30
+    scope = {**SCOPE, "resources": [fake, "deployment/everything"]}
+    details = ApprovalCard("r1", "dev", None, None, "s (staging)", scope, []).blocks()[0]
+    lines = details["text"]["text"].splitlines()
+    assert not [line for line in lines if line.startswith("*Duration:* 5 min")]
+    assert not [line for line in lines if not line.strip()]
+    action = next(line for line in lines if line.startswith("*Action:*"))
+    assert "deployment/a\\n*Duration:* 5 min\\r\\n\\u2028\\u2029\\x85" in action
+    assert action.endswith(", deployment/everything")
 
 
 def test_card_fits_slack_section_limit() -> None:

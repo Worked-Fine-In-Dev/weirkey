@@ -9,13 +9,16 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from jwt.algorithms import RSAAlgorithm
+from sqlalchemy.orm import Session
 
 from weirkey_server.api.app import create_app
+from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth
 
-from .conftest import ADMIN_TOKEN, auth
+from .conftest import ADMIN_TOKEN, BOOTSTRAP_TOKEN, auth, seed_root_admin
+from .test_api import SCOPE
 
 ISSUER = "https://acme.okta.com/oauth2/default"
 CLIENT_ID = "0oa-weirkey"
@@ -48,6 +51,8 @@ def make_app(settings: Settings, oidc: OidcAuth | None):  # type: ignore[no-unty
     app = create_app(settings, oidc=oidc)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     return app
 
 
@@ -122,7 +127,8 @@ def test_admin_cannot_approve_a_request_from_a_login_they_linked(
     client: TestClient,
     make_actor,  # type: ignore[no-untyped-def]
 ) -> None:
-    link(client, make_actor("dev"), "00u-dev")
+    ops = client.post("/v1/actors", json={"kind": "human", "name": "ops", "is_admin": True}).json()
+    link(client, make_actor("dev"), "00u-dev", by=ops["token"])
     prod = client.post(
         "/v1/systems", json={"name": "prod", "kind": "kubernetes", "environment": "production"}
     ).json()
@@ -132,7 +138,11 @@ def test_admin_cannot_approve_a_request_from_a_login_they_linked(
         headers=auth(id_token("00u-dev")),
     ).json()
     assert req["status"] == "pending_approval"
-    r = client.post(f"/v1/requests/{req['id']}/approvals", json={"verdict": "approve"})
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(ops["token"]),
+    )
     assert r.status_code == 403, r.text
     assert "linked the sign-in" in r.json()["detail"]
 
@@ -353,3 +363,47 @@ def test_tokens_get_a_retry_while_the_provider_is_unavailable(
         assert c.get("/v1/actors/me", headers=auth(ADMIN_TOKEN)).status_code == 200
     assert len(calls) == 1
     Base.metadata.drop_all(app.state.engine)
+
+
+def test_first_admins_sign_in_once_the_bootstrap_token_is_unset(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Its tokens stop working; what the admins it created set up through sign-ins keeps going."""
+    boot = auth(BOOTSTRAP_TOKEN)
+    admins = {}
+    for name in ("c", "carol"):
+        r = client.post(
+            "/v1/actors", json={"kind": "human", "name": name, "is_admin": True}, headers=boot
+        )
+        assert r.status_code == 201, r.text
+        admins[name] = r.json()
+        link(client, admins[name], f"00u-{name}", by=BOOTSTRAP_TOKEN)
+    c, carol = (auth(id_token(f"00u-{n}")) for n in ("c", "carol"))
+    approver = client.post(
+        "/v1/actors", json={"kind": "human", "name": "b", "is_approver": True}, headers=c
+    ).json()
+    requester = client.post("/v1/actors", json={"kind": "human", "name": "a"}, headers=carol).json()
+    staging = client.post(
+        "/v1/systems", json={"name": "stg", "kind": "kubernetes", "environment": "staging"}
+    ).json()
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(requester["token"]),
+    ).json()
+    approve = f"/v1/requests/{req['id']}/approvals"
+    yes = {"verdict": "approve"}
+    assert client.post(approve, json=yes, headers=auth(approver["token"])).status_code == 403
+
+    ensure_bootstrap_admin(
+        session, settings.model_copy(update={"bootstrap_admin_token": None}), oidc=True
+    )
+    assert "no admin can sign in" not in caplog.text
+    for admin in admins.values():
+        assert client.get("/v1/actors/me", headers=auth(admin["token"])).status_code == 401
+    assert client.get("/v1/actors/me", headers=c).json()["id"] == admins["c"]["id"]
+    r = client.post(approve, json=yes, headers=auth(approver["token"]))
+    assert r.status_code == 200 and r.json()["status"] == "approved", r.text

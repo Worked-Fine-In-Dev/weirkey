@@ -60,9 +60,6 @@ export interface WeirkeyApi {
   systems(): Promise<System[]>;
   requests(options?: { status?: RequestStatus; mine?: boolean }): Promise<WeirkeyRequest[]>;
   request(input: NewRequest): Promise<WeirkeyRequest>;
-  decide(id: string, verdict: "approve" | "deny", comment?: string): Promise<WeirkeyRequest>;
-  cancel(id: string): Promise<WeirkeyRequest>;
-  execute(id: string): Promise<WeirkeyRequest>;
 }
 
 export const weirkeyApiRef = createApiRef<WeirkeyApi>({ id: "plugin.weirkey" });
@@ -77,25 +74,23 @@ export class WeirkeyError extends Error {
   }
 }
 
-const seg = encodeURIComponent;
-
 /**
- * Calls Weirkey through the Backstage proxy as the signed-in user. The proxy endpoint must use
- * `credentials: forward`, so Weirkey receives the user's Backstage token and acts as their actor.
+ * Calls Weirkey as the signed-in user through the Weirkey backend plugin
+ * (`backstage-plugin-weirkey-backend`). The backend plugin checks the user's Backstage token and
+ * calls Weirkey with its own signed assertion, so Weirkey never receives the Backstage token.
+ * It can view and ask only: approving, running and cancelling happen in Weirkey's web UI, Slack
+ * or the CLI, since Backstage forwards the user's token to other services that could replay it.
  */
 export class WeirkeyClient implements WeirkeyApi {
   readonly #discovery: Pick<DiscoveryApi, "getBaseUrl">;
   readonly #fetch: Pick<FetchApi, "fetch">;
-  readonly #proxyPath: string;
 
   constructor(options: {
     discoveryApi: Pick<DiscoveryApi, "getBaseUrl">;
     fetchApi: Pick<FetchApi, "fetch">;
-    proxyPath?: string;
   }) {
     this.#discovery = options.discoveryApi;
     this.#fetch = options.fetchApi;
-    this.#proxyPath = options.proxyPath ?? "/weirkey";
   }
 
   me(): Promise<Actor> {
@@ -122,28 +117,13 @@ export class WeirkeyClient implements WeirkeyApi {
     });
   }
 
-  decide(id: string, verdict: "approve" | "deny", comment?: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/approvals`, {
-      verdict,
-      comment: comment ?? null,
-    });
-  }
-
-  cancel(id: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/cancel`);
-  }
-
-  execute(id: string): Promise<WeirkeyRequest> {
-    return this.#call("POST", `/v1/requests/${seg(id)}/execute`);
-  }
-
   async #call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const base = await this.#discovery.getBaseUrl("proxy");
+    const base = await this.#discovery.getBaseUrl("weirkey");
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let resp: Response;
     try {
-      resp = await this.#fetch.fetch(`${base}${this.#proxyPath}${path}`, {
+      resp = await this.#fetch.fetch(`${base}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -153,7 +133,7 @@ export class WeirkeyClient implements WeirkeyApi {
       throw new WeirkeyError(`could not reach Weirkey: ${(err as Error).message}`);
     }
     if (resp.type === "opaqueredirect" || (resp.status >= 300 && resp.status < 400)) {
-      throw new WeirkeyError("Weirkey redirected the request; check the proxy target", resp.status);
+      throw new WeirkeyError("Weirkey redirected the request; check weirkey.baseUrl", resp.status);
     }
     if (!resp.ok) throw new WeirkeyError(await detail(resp), resp.status);
     return (await resp.json()) as T;
