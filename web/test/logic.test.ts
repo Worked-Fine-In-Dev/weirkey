@@ -74,6 +74,25 @@ test("scopes and reasons read plainly", () => {
   assert.deepEqual(policyReasons(req()), ["prod needs a human"]);
 });
 
+test("the scope line quotes string params and shows hidden characters as escapes", () => {
+  const tricky = req({
+    scope: {
+      action: "kubernetes.scale",
+      resources: ["deployment/a"],
+      duration_seconds: 3600,
+      params: { note: "\u202e x\u2066", replicas: 50, "k\u2028": ["\u200b"] },
+    },
+  });
+  const line = describeScope(tricky);
+  assert.equal(
+    line,
+    'kubernetes.scale on deployment/a for 1 h (note="\\u202e x\\u2066", replicas=50, k\\u2028=["\\u200b"])',
+  );
+  assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
+  const looksLikeTwo = req({ scope: { ...tricky.scope!, params: { workspace: "dev, replicas=1" } } });
+  assert.match(describeScope(looksLikeTwo), /\(workspace="dev, replicas=1"\)$/);
+});
+
 test("actors show as you, a name, or a short ID", () => {
   const names = new Map([["dana", "Dana"]]);
   assert.equal(actorLabel("lee", lee, names), "you");

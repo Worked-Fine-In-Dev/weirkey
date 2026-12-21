@@ -6,6 +6,9 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- The web UI and the Backstage plugin quote string parameters in the scope line and show
+  control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
+  direction-changing characters can't reorder the scope an approver reads.
 - **Terraform (breaking):** nothing reusable is left on disk between a plan and its apply. Once
   Weirkey accepts a plan it may apply, the run key works no more and the plan step gets a
   one-time apply ticket, bound to the run and the SHA-256 digest of the plan file, which is all it
