@@ -174,13 +174,28 @@ def _identity_controllers(session: Session, actor: Actor) -> set[str]:
     return {c for c in found if c is not None and c != actor.id}
 
 
+def _live_bootstrap_admin_id(session: Session) -> str | None:
+    """The bootstrap admin's id while it holds a token that still works, else None."""
+    root = bootstrap_admin(session)
+    if root is None:
+        return None
+    now = utcnow()
+    live = session.scalars(
+        select(ApiToken.expires_at).where(ApiToken.actor_id == root.id, ApiToken.revoked.is_(False))
+    ).all()
+    return root.id if any(e is None or e > now for e in live) else None
+
+
 def controller_closure(session: Session, direct: Iterable[str | None]) -> set[str]:
     """Everyone who could use a credential whose direct controllers are ``direct``.
 
     Follows control recursively: whoever could act as a controller could have minted or linked
-    the credential as them. The bootstrap admin, which nobody else controls and which created
-    every first admin, is the root of trust: it counts only as a direct controller.
+    the credential as them. An actor nobody else controls, such as the bootstrap admin that
+    created every first admin, is a root of trust and counts only as a direct controller. The
+    bootstrap admin stops being one while it holds a live token: whoever holds that token could
+    act as every admin it set up, so it counts like any other controller until it is unset.
     """
+    live_root = _live_bootstrap_admin_id(session)
     found = {c for c in direct if c is not None}
     queue = list(found)
     while queue:
@@ -192,7 +207,11 @@ def controller_closure(session: Session, direct: Iterable[str | None]) -> set[st
             if c in found:
                 continue
             upstream = session.get(Actor, c) if c != ANY_ADMIN else None
-            if upstream is not None and not _identity_controllers(session, upstream):
+            if (
+                upstream is not None
+                and upstream.id != live_root
+                and not _identity_controllers(session, upstream)
+            ):
                 continue  # the root of trust, reached through an admin it set up
             found.add(c)
             queue.append(c)

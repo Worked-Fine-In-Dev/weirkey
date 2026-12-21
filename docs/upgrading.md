@@ -19,6 +19,11 @@ change. Read this before upgrading a 0.1 deployment.
   use the bootstrap token only to create the first admins, have a second admin set up
   approvers, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`
   ([Configuration](reference/configuration.md)).
+- **Approvals need the bootstrap token unset first.** While `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` is
+  set, the bootstrap admin counts as having set up everything it set up through the admins it
+  created, so a request can't be approved, run or collected when it set up, directly or through
+  them, both the request's credential and the approver's. Since it creates the first admins,
+  that is almost every request. Unset it and restart once the first admins exist.
 - **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
   A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
   whoever set up the credential it used; tokens minted that way before upgrading count as set

@@ -2,7 +2,11 @@
 
 Every option needs two secrets of at least 32 characters: the bootstrap admin token and the
 evidence key. The server refuses to start without the evidence key. Keep it: changing it makes
-the existing evidence fail verification.
+the existing evidence fail verification. Use the bootstrap admin token only to create the first
+admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` and restart: while it is set, nothing it set
+up on both the request's and the approver's side can be approved ([Security](../security.md)).
+With Docker Compose, run `docker compose up -d` again without it; with Helm, `helm upgrade` with
+`--reuse-values --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=`.
 
 ## From PyPI
 

@@ -89,10 +89,12 @@ jobs:
               - policies/**
               - backstage-plugin/**
               - backstage-plugin-backend/**
+              - scripts/e2e-server.sh
             typescript:
               - *server
               - policies/**
               - sdk-typescript/**
+              - scripts/e2e-server.sh
             kubernetes:
               - *server
             helm:
@@ -450,6 +452,7 @@ jobs:
       - run: npm run build
       - run: npm audit --omit=dev
       - name: Start OPA and Weirkey with a fresh signing key
+        id: server
         working-directory: .
         run: |
           uv sync --frozen
@@ -457,12 +460,12 @@ jobs:
           opa run --server --addr=127.0.0.1:8181 policies &
           uv run alembic -c server/alembic.ini upgrade head
           WEIRKEY_BACKSTAGE_PUBLIC_KEY="$(openssl pkey -in "$WEIRKEY_TEST_PRIVATE_KEY_FILE" -pubout)" \
-            uv run uvicorn weirkey_server.main:app --port 8000 &
-          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+            scripts/e2e-server.sh
       - run: npm test
         env:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
-          WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+          WEIRKEY_TEST_TOKEN: ${{ steps.server.outputs.admin }}
+          WEIRKEY_TEST_OPS_TOKEN: ${{ steps.server.outputs.ops }}
 
   typescript:
     needs: changes
@@ -497,17 +500,18 @@ jobs:
         run: npm run generate && git diff --exit-code src/schema.ts
       - run: npm run build
       - name: Start OPA and Weirkey
+        id: server
         working-directory: .
         run: |
           uv sync --frozen
           opa run --server --addr=127.0.0.1:8181 policies &
           uv run alembic -c server/alembic.ini upgrade head
-          uv run uvicorn weirkey_server.main:app --port 8000 &
-          for _ in $(seq 30); do curl -sf http://127.0.0.1:8000/healthz && break; sleep 1; done
+          scripts/e2e-server.sh
       - run: npm test
         env:
           WEIRKEY_TEST_URL: http://127.0.0.1:8000
-          WEIRKEY_TEST_TOKEN: ${{ env.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN }}
+          WEIRKEY_TEST_TOKEN: ${{ steps.server.outputs.admin }}
+          WEIRKEY_TEST_OPS_TOKEN: ${{ steps.server.outputs.ops }}
 
   web-ui:
     needs: changes

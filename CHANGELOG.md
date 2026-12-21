@@ -6,6 +6,14 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- **Breaking, security fix:** approvals need `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` unset first. While
+  the bootstrap admin holds a live token, Weirkey traces control through the admins it created
+  like any other admin's, so a request can't be approved, run or collected when the bootstrap
+  admin set up, directly or through those admins, both the request's credential and the
+  approver's. Before, one admin between the bootstrap admin and the approver hid it, so whoever
+  held the bootstrap token could set up a requester and an approver and approve their own
+  request. Create the first admins, then unset the variable and restart; see
+  [Upgrading](docs/upgrading.md#approvals) and the [quickstart](docs/quickstart.md).
 - **Config Connector (breaking):** a request may name only the service accounts listed in the
   system's `config.allow_service_accounts`, even ones in the system's own project, and only by
   email: a `serviceAccountRef` (or reference of kind `IAMServiceAccount`) by `name` or numeric

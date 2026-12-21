@@ -55,6 +55,10 @@ REQ=$(curl -s -H "$JSON" -H "Authorization: Bearer $DEV" -X POST $API/v1/request
             \"duration_seconds\": 1800, \"params\": {\"namespace\": \"payments\"}}
 }" | jq -r .id)
 
+# Unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN and restart the server: while it is set, the bootstrap
+# admin set up both dev and lead, so lead can't approve. Then ops is the admin.
+ADMIN="Authorization: Bearer $OPS"
+
 # Lead approves (dev cannot approve their own request); evidence shows every step
 curl -s -H "$JSON" -H "Authorization: Bearer $LEAD" -X POST $API/v1/requests/$REQ/approvals -d '{"verdict":"approve"}'
 curl -s -H "$ADMIN" "$API/v1/evidence?request_id=$REQ" | jq '.[].event_type'

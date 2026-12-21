@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.conftest import ADMIN_TOKEN, auth
+from tests.conftest import ADMIN_TOKEN, auth, seed_root_admin
 from weirkey_server import cli, connectors
 from weirkey_server.api.app import create_app
 from weirkey_server.config import Settings
@@ -37,6 +37,8 @@ def serve(settings: Settings, spec: str | None) -> Iterator[TestClient]:
 def make_app(settings: Settings, spec: str | None) -> FastAPI:
     app = create_app(settings.model_copy(update={"connectors": spec}))
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     return app
 
 
