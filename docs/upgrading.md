@@ -24,6 +24,15 @@ change. Read this before upgrading a 0.1 deployment.
   created, so a request can't be approved, run or collected when it set up, directly or through
   them, both the request's credential and the approver's. Since it creates the first admins,
   that is almost every request. Unset it and restart once the first admins exist.
+- **Breaking: unsetting the bootstrap token revokes every token it minted,** directly or with a
+  token it minted, such as those its admins issued with the tokens it created for them; tokens
+  minted through a sign-in are kept. Before, only the bootstrap admin's own tokens were revoked,
+  so whoever held the bootstrap token kept working credentials for everything it set up. If the
+  token is already unset, the next start revokes them. Admins then get credentials only by
+  signing in, so first configure [OIDC](guides/oidc.md), create the admins with the bootstrap
+  token, link their sign-ins (`--external-id oidc:<sub>`), then unset it and sign in. With no
+  OIDC or no linked admin, the server warns that nobody can sign in; set the token again (a new
+  value) to recover. Have the admins reissue tokens set up through bootstrap-issued ones.
 - **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
   A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
   whoever set up the credential it used; tokens minted that way before upgrading count as set

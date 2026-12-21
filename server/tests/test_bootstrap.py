@@ -5,7 +5,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tests.conftest import BOOTSTRAP_TOKEN, auth
+from tests.conftest import ADMIN_TOKEN, BOOTSTRAP_TOKEN, auth
 from tests.test_api import SCOPE
 from tests.test_execution import FakeExecutor
 from weirkey_server.auth import actor_for_token, issue_token
@@ -180,7 +180,7 @@ def test_bootstrap_admin_cannot_approve(
     _refused(client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"])))
     _unset(session, settings)
     r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
-    assert r.status_code == 200, r.text
+    assert r.status_code == 401, "an admin it created minted lead's token with its own"
 
 
 def _refused(r: Response) -> None:
@@ -217,7 +217,7 @@ def test_bootstrap_admin_requests_cant_be_approved(
     _refused(client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"])))
     _unset(session, settings)
     r = client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"]))
-    assert r.status_code == 200 and r.json()["status"] == "denied", r.text
+    assert r.status_code == 401, r.text
 
 
 def test_self_minted_token_keeps_its_issuer(
@@ -358,32 +358,114 @@ def test_live_bootstrap_admin_blocks_approving_and_collecting(
     _refused(_approve(client, rid, lead["token"]))
 
     _unset(session, settings)
-    assert _approve(client, rid, lead["token"]).json()["status"] == "approved"
+    assert _approve(client, rid, lead["token"]).status_code == 401
     ensure_bootstrap_admin(session, _with_token(settings, TWO))  # set again
-    _refused(_collect(client, rid, r["token"]))
+    assert _collect(client, rid, r["token"]).status_code == 401, "set again revives nothing"
 
 
-def test_unsetting_bootstrap_token_lets_its_setups_approve(
+def _revoked_for(session: Session, actor_id: str) -> int:
+    events = session.scalars(
+        select(EvidenceEvent).where(EvidenceEvent.event_type == "token.revoked")
+    ).all()
+    return sum(1 for e in events if e.actor_id == actor_id)
+
+
+def test_unsetting_revokes_what_the_bootstrap_admin_issued(
     client: TestClient,
     session: Session,
     settings: Settings,
-    app,  # type: ignore[no-untyped-def]
     staging,  # type: ignore[no-untyped-def]
 ) -> None:
-    """Once unset, it is a root of trust again: the admins it created set up independently."""
-    app.state.executors = {"kubernetes": FakeExecutor()}
-    c = _admin(client, "ops-c")
-    b = _human(client, "rev-b", headers=auth(c["token"]), approver=True)
-    a = _human(client, "svc-a")
-    carol = _admin(client, "carol")
-    dave = _admin(client, "dave", headers=auth(carol["token"]))
-    bob = _existing(session, "bob")
-    first = _submit(client, staging, a["token"])
-    second = _submit(client, staging, _mint(client, bob))
+    """It creates requester "r" and admin "helper"; helper creates approver "lead"."""
+    r = _human(client, "r")
+    helper = _admin(client, "helper")
+    lead = _human(client, "lead", headers=auth(helper["token"]), approver=True)
+    rid = _submit(client, staging, r["token"])
 
     _unset(session, settings)
-    r = _approve(client, first, b["token"])
-    assert r.status_code == 200 and r.json()["status"] == "approved", r.text
-    assert _collect(client, first, a["token"]).status_code == 201
-    r = _approve(client, second, dave["token"])
-    assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+    for who in (r, helper, lead):
+        me = client.get("/v1/actors/me", headers=auth(who["token"]))
+        assert me.status_code == 401, f"{who['name']}: {me.text}"
+    assert [_revoked_for(session, who["id"]) for who in (r, helper, lead)] == [1, 1, 1]
+    session.rollback()
+    asked = client.post(
+        "/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}, headers=auth(r["token"])
+    )
+    assert asked.status_code == 401, asked.text
+    assert _approve(client, rid, lead["token"]).status_code == 401
+
+
+def test_unsetting_revokes_what_its_admins_issued_with_its_tokens(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Admins "a" and "b" it created set up the requester and the approver with the tokens it
+    was shown, so their chains don't meet once it's unset."""
+    a = _admin(client, "a")
+    b = _admin(client, "b")
+    requester = _human(client, "req", headers=auth(a["token"]))
+    approver = _human(client, "appr", headers=auth(b["token"]), approver=True)
+    bot = client.post(
+        "/v1/actors",
+        json={"kind": "agent", "name": "bot", "owner_id": requester["id"]},
+        headers=auth(a["token"]),
+    ).json()
+
+    _unset(session, settings)
+    for who in (a, b, requester, approver, bot):
+        me = client.get("/v1/actors/me", headers=auth(who["token"]))
+        assert me.status_code == 401, f"{who['name']}: {me.text}"
+
+
+def test_unsetting_keeps_tokens_it_did_not_issue(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+) -> None:
+    other = client.post(
+        "/v1/actors", json={"name": "x", "kind": "human"}, headers=auth(ADMIN_TOKEN)
+    ).json()
+    _unset(session, settings)
+    assert client.get("/v1/actors/me", headers=auth(ADMIN_TOKEN)).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(other["token"])).status_code == 200
+
+
+def test_unsetting_without_oidc_warns_of_lockout(
+    client: TestClient, session: Session, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    _unset(session, settings)
+    assert "OIDC sign-in is not configured" in caplog.text
+    assert "set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN again" in caplog.text
+
+
+def test_unsetting_with_no_admin_linked_to_oidc_warns_of_lockout(
+    client: TestClient, session: Session, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    _admin(client, "ops")
+    ensure_bootstrap_admin(
+        session, settings.model_copy(update={"bootstrap_admin_token": None}), oidc=True
+    )
+    assert "no enabled admin is linked to an OIDC sign-in" in caplog.text
+
+
+def test_unsetting_with_an_admin_linked_to_oidc_does_not_warn(
+    client: TestClient, session: Session, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    linked = client.post(
+        "/v1/actors",
+        json={"name": "ops", "kind": "human", "is_admin": True, "external_id": "oidc:ops"},
+    )
+    assert linked.status_code == 201, linked.text
+    ensure_bootstrap_admin(
+        session, settings.model_copy(update={"bootstrap_admin_token": None}), oidc=True
+    )
+    assert "no admin can sign in" not in caplog.text
+
+
+def test_no_bootstrap_admin_no_lockout_warning(
+    session: Session, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    _unset(session, settings)
+    assert "no admin can sign in" not in caplog.text

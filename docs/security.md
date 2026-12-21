@@ -40,8 +40,11 @@ describes.
   approve requests, its own requests can't be approved, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. While that is
   set, Weirkey counts it as having set up everything the admins it created set up, so nothing
   it set up on both the request's and the approver's side can be approved, run or collected.
-  Use it only to create the first admins, then unset the variable: Weirkey then revokes every
-  token the bootstrap admin holds and unlinks any sign-in it has, and approvals work.
+  Use it only to create the first admins and link them to their OIDC sign-ins, then unset the
+  variable: Weirkey then revokes every token the bootstrap token minted, directly or through
+  the admins it created, since whoever held it saw them, and unlinks any sign-in it has.
+  Admins sign in for new credentials, and approvals work. With no OIDC, or no admin linked,
+  nobody can sign in; the server warns, and setting the token again recovers.
 - **Code that shares a runner with Weirkey's step.** Terraform's providers, modules and
   `external` programs run as the step's OS user, and file permissions don't keep anything from
   that user. A runner that also runs untrusted code, such as an Atlantis server that plans pull
@@ -103,8 +106,8 @@ event and the previous event's hash. The newest event (the chain head) carries i
 
 - Set `WEIRKEY_EVIDENCE_KEY`, keep it out of the database, and copy the chain head somewhere
   write-protected.
-- Create the first admins with the bootstrap token, then unset it. Have them rotate the tokens
-  it created for them (`weirkey token rotate`), since whoever held the bootstrap token saw them.
+- Configure OIDC, create the first admins with the bootstrap token, link their sign-ins, then
+  unset it and have them sign in: unsetting it revokes every token it minted.
 - Set `WEIRKEY_CONNECTORS` to the connectors you use, and grant only the permissions their
   guides list.
 - Put production systems in their own Weirkey systems, so policy can treat them differently,

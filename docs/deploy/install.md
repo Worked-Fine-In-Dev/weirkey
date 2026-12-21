@@ -3,10 +3,22 @@
 Every option needs two secrets of at least 32 characters: the bootstrap admin token and the
 evidence key. The server refuses to start without the evidence key. Keep it: changing it makes
 the existing evidence fail verification. Use the bootstrap admin token only to create the first
-admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` and restart: while it is set, nothing it set
-up on both the request's and the approver's side can be approved ([Security](../security.md)).
-With Docker Compose, run `docker compose up -d` again without it; with Helm, `helm upgrade` with
-`--reuse-values --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=`.
+admins, in this order:
+
+1. Configure [OIDC sign-in](../guides/oidc.md) (`WEIRKEY_OIDC_ISSUER`, `WEIRKEY_OIDC_CLIENT_ID`).
+2. Create the first admins with the bootstrap token.
+3. Link each to their sign-in: `weirkey actors add ops --admin --external-id oidc:<their sub>`.
+4. Unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` and restart. With Docker Compose, run
+   `docker compose up -d` again without it; with Helm, `helm upgrade` with
+   `--reuse-values --set secrets.WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=`.
+5. The admins sign in with `weirkey login`.
+
+While the token is set, nothing it set up on both the request's and the approver's side can be
+approved. Unsetting it revokes every token it minted, directly or through the admins it
+created, so from then on admins get credentials only by signing in. If OIDC isn't configured or
+no admin is linked to a sign-in, nobody can: the server logs a warning on every start, and you
+recover by setting the token again (a new value), linking the admins and unsetting it
+([Security](../security.md)).
 
 ## From PyPI
 
