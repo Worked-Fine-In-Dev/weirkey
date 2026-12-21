@@ -223,3 +223,18 @@ def test_unset_keeps_an_enrolled_token_when_the_bootstrap_admin_minted_another(
     assert "no admin can sign in" not in caplog.text
     assert client.get("/v1/actors/me", headers=auth(token)).status_code == 200
     assert client.get("/v1/actors/me", headers=auth(minted.json()["token"])).status_code == 401
+
+
+def test_add_actor_refuses_a_minted_token_when_enrolling() -> None:
+    import httpx
+
+    from weirkey.client import Client, WeirkeyError
+
+    older = httpx.MockTransport(
+        lambda request: httpx.Response(201, json={"id": "a1", "token": "wk_minted"})
+    )
+    with (
+        Client(http=httpx.Client(base_url="http://localhost", transport=older)) as c,
+        pytest.raises(WeirkeyError, match="doesn't support enrollment"),
+    ):
+        c.add_actor("ops", admin=True, token_sha256="0" * 64)

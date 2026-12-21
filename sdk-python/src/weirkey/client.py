@@ -339,6 +339,11 @@ class Client:
         if token_sha256 is not None:
             body["token_sha256"] = token_sha256
         result: dict[str, Any] = self._call("POST", "/v1/actors", json=body)
+        if token_sha256 is not None and result.get("token") is not None:
+            raise WeirkeyError(
+                f"the server minted a token for {name} instead of enrolling yours: it doesn't "
+                f"support enrollment, so disable actor {result.get('id')} and upgrade it"
+            )
         return result
 
     def update_actor(
