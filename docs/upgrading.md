@@ -19,6 +19,10 @@ change. Read this before upgrading a 0.1 deployment.
   use the bootstrap token only to create the first admins, have a second admin set up
   approvers, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`
   ([Configuration](reference/configuration.md)).
+- **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
+  A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
+  whoever set up the credential it used; tokens minted that way before upgrading count as set
+  up by everyone who could act as that admin.
 - **Sign-ins linked before 0.2** count as linked by any admin, where the evidence log doesn't
   show who linked them. Nothing can be approved through such a link until an admin the request
   doesn't involve re-sends the actor's `external_id` (`PATCH /v1/actors/{id}`). Requests

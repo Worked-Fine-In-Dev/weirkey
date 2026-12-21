@@ -85,15 +85,17 @@ agent's owner, or anyone in the chain behind the token or login it was submitted
 with), nor with a token or sign-in whose chain reaches any of them. For example, if admin A
 creates admin B and B issues Sam's token, A can't approve Sam's requests, and neither can
 anyone whose token B, A, or an admin B created issued. An admin's own request needs an
-approver whose token or link an admin outside its chain set up. The bootstrap admin is the
-root of trust: tokens and links it set up directly count, but control isn't traced through
-the admins it created. So it can't approve requests, rotate its token, mint itself tokens or
-have a sign-in linked: its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the
-variable to rotate it). Since it can act as anyone it set up, use the bootstrap token only to
-create the first admins, then unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey
-revokes every token the bootstrap admin holds and unlinks any sign-in it has. Links made before
-Weirkey recorded who set them, and requests submitted before then, count as set up by any
-admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
+approver whose token or link an admin outside its chain set up. A token an admin mints for
+itself, or a sign-in it links for itself, counts as set up by whoever set up the credential it
+used, as a rotated token does. The bootstrap admin is the root of trust: tokens and links it
+set up directly count, but control isn't traced through the admins it created. So it can't
+approve requests, its requests (and its agents') can't be approved, and it can't rotate its
+token, mint itself tokens or have a sign-in linked: its only credential is
+`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the variable to rotate it). Since it can act as anyone
+it set up, use the bootstrap token only to create the first admins, then unset
+`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey revokes every token the bootstrap
+admin holds and unlinks any sign-in it has. Links made before Weirkey recorded who set them,
+and requests submitted before then, count as set up by any admin; upgrading recovers who set earlier links from the evidence log where it can. Since an
 admin set up every token, nothing can be approved through such a link until an admin the
 request doesn't involve re-sends the actor's current `external_id` (`PATCH /v1/actors/{id}`),
 and such a request can't be approved at all: submit it again. Re-sending fixes the actor's own

@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID, is_bootstrap_admin
+from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID, bootstrap_admin
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
@@ -475,13 +475,20 @@ def approve(
         raise ConflictError(f"request is {req.status}, not pending_approval")
     if approver.kind is not ActorKind.HUMAN:
         raise ForbiddenError("only humans can approve requests")
-    if is_bootstrap_admin(session, approver):
-        # The root of trust can act as every admin it created, so control isn't traced to it.
+    # The root of trust can act as every admin it created, so control isn't traced to it.
+    root = bootstrap_admin(session)
+    if root is not None and root.id == approver.id:
         raise ForbiddenError(
             "the bootstrap admin can't approve requests; approve as an admin you created"
         )
     requester = session.get(Actor, req.requester_id)
     involved = {req.requester_id, req.on_behalf_of_id, requester.owner_id if requester else None}
+    if root is not None and root.id in involved:
+        raise ForbiddenError(
+            "segregation of duties: requests the bootstrap admin makes, or its agents make, can't "
+            "be approved, since it can act as every admin it set up; make the request as an "
+            "admin you created"
+        )
     if approver.id in involved:
         raise ForbiddenError("segregation of duties: you cannot approve your own request")
     # None: made before controllers were recorded, so assume any admin could have made it.
@@ -496,7 +503,13 @@ def approve(
             "Weirkey recorded who linked it)"
         )
     request_side |= {i for i in involved if i is not None}
-    approver_side = controller_closure(session, [controlled_by]) - {approver.id}
+    # A token you minted or a sign-in you linked yourself: whoever could act as you could have.
+    direct = (
+        _identity_controllers(session, approver)
+        if controlled_by == approver.id
+        else {controlled_by}
+    )
+    approver_side = controller_closure(session, direct) - {approver.id}
     if _overlap(session, request_side, approver_side):
         raise ForbiddenError(
             "segregation of duties: someone who could have made this request also issued your "
