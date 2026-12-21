@@ -23,8 +23,9 @@ gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/dev-oidc.py
 gh attestation verify dev-oidc.py --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
-    --source-ref "refs/tags/v$WEIRKEY_VERSION" \
-  && .venv/bin/python dev-oidc.py serve oidc 2> oidc.log &
+    --source-ref "refs/tags/v$WEIRKEY_VERSION" || rm -f dev-oidc.py   # never run one that fails
+.venv/bin/python dev-oidc.py serve oidc 2> oidc.log &
+for _ in $(seq 30); do [ -s oidc/issuer ] && break; sleep 1; done   # its keys and CA bundle are ready
 export WEIRKEY_OIDC_ISSUER=https://localhost:8443 WEIRKEY_OIDC_CLIENT_ID=weirkey-dev
 SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server > weirkey.log 2>&1 &
 curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log

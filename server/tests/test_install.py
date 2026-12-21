@@ -25,11 +25,11 @@ DEV_OIDC_SINCE = (0, 4, 0)
 
 
 def _verified_from_the_release(asset: str) -> str:
-    """The check that ``asset`` was built by release.yml for the documented tag, then ``&&``."""
+    """The check that ``asset`` was built by release.yml for the documented tag."""
     return (
         f"gh attestation verify {asset} --repo Worked-Fine-In-Dev/weirkey"
         " --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml"
-        ' --source-ref "refs/tags/v$WEIRKEY_VERSION" && '
+        ' --source-ref "refs/tags/v$WEIRKEY_VERSION"'
     )
 
 
@@ -94,7 +94,7 @@ def _shell_commands(doc: Path) -> list[str]:
 
 def test_docs_check_the_requirements_file_came_from_the_release_tag() -> None:
     release_version = _release_version()
-    verify = _verified_from_the_release("weirkey-server-requirements.txt")
+    verify = _verified_from_the_release("weirkey-server-requirements.txt") + " && "
     installing = [d for d in INSTALL_DOCS if "-r weirkey-server-requirements.txt" in d.read_text()]
     assert len(installing) >= 4
     for doc in installing:
@@ -115,20 +115,25 @@ def test_docs_check_dev_oidc_came_from_the_release_tag_before_running_it() -> No
     """The server trusts dev-oidc.py's CA and ID tokens, so it is checked like the requirements."""
     release_version = _release_version()
     assert tuple(int(n) for n in release_version.split(".")) >= DEV_OIDC_SINCE
-    download, verify = RELEASE_DOWNLOAD + "dev-oidc.py", _verified_from_the_release("dev-oidc.py")
+    download = RELEASE_DOWNLOAD + "dev-oidc.py"
+    # Deleted when the check fails, so neither `serve` nor `token` can run it later.
+    verify = _verified_from_the_release("dev-oidc.py") + " || rm -f dev-oidc.py"
     running = [d for d in INSTALL_DOCS if RUNS_DEV_OIDC.search(d.read_text())]
     assert running
     for doc in running:
         name = doc.relative_to(ROOT)
         commands = _shell_commands(doc)
         assert f"WEIRKEY_VERSION={release_version}" in commands, name
-        fetches = [c for c in commands if "dev-oidc.py" in c and "://" in c]
+        fetches = [i for i, c in enumerate(commands) if "dev-oidc.py" in c and "://" in c]
         assert fetches, f"{name}: runs dev-oidc.py without downloading it"
-        assert all(c.split()[:3] == download.split() for c in fetches), f"{name}: {fetches}"
+        assert all(commands[i].split()[:3] == download.split() for i in fetches), name
+        checks = [i for i, c in enumerate(commands) if c.split("#")[0].strip() == verify]
         first = next(i for i, c in enumerate(commands) if RUNS_DEV_OIDC.search(c))
-        assert commands.index(fetches[0]) < first, f"{name}: runs dev-oidc.py before downloading it"
-        checked, _, run = commands[first].partition(verify)
-        assert RUNS_DEV_OIDC.search(run) and not checked, f"{name}: {commands[first]}"
+        assert checks, f"{name}: dev-oidc.py is never checked"
+        assert fetches[-1] < checks[0] < first, f"{name}: dev-oidc.py runs unchecked"
+        # The server reads SSL_CERT_FILE at startup, so it waits for dev-oidc.py to write it.
+        server = next(i for i, c in enumerate(commands) if c.startswith("SSL_CERT_FILE="))
+        assert any("[ -s oidc/issuer ]" in c for c in commands[first:server]), name
 
 
 def test_releases_publish_and_attest_dev_oidc() -> None:
