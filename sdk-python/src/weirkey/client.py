@@ -82,6 +82,20 @@ def scope(
     }
 
 
+def scope_differs(req: Request, system: str | None, wanted: dict[str, Any]) -> bool:
+    """Whether a request's system, action, resources or params differ from `wanted`.
+
+    A pipeline that makes the change itself must check this before relying on an approval.
+    """
+    got = req.get("scope") or {}
+    return (
+        req.get("system_id") != system
+        or got.get("action") != wanted["action"]
+        or sorted(got.get("resources") or []) != sorted(wanted["resources"])
+        or (got.get("params") or {}) != (wanted.get("params") or {})
+    )
+
+
 class _Bearer(httpx.Auth):
     def __init__(self, token: str | Callable[[], str]):
         self._token = token

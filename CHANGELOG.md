@@ -53,6 +53,11 @@ changes, which are listed in an upgrade guide.
   from the one asked for. Before, a gate without `--action` passed on an approval for whatever
   scope Weirkey proposed from the text, which could be a different change than the pipeline
   makes. To upgrade, add the scope to free-text gates, or add `--execute`.
+- **Airflow (breaking):** `WeirkeyRequestOperator` now needs `system`, `action` and
+  `scope_resources` unless `execute_change=True`, and cancels the request and fails if the
+  approved scope differs from the one asked for, as `weirkey gate` does. Before, an operator
+  with only `text` succeeded on an approval for whatever scope Weirkey proposed from the text.
+  To upgrade, add the scope to operators that only give `text`, or set `execute_change=True`.
 - Each release publishes `weirkey-server-requirements.txt`, which pins `weirkey-server` and every
   dependency to the tested version with hashes. The install docs use
   `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
