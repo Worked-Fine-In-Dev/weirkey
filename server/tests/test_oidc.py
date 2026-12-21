@@ -15,7 +15,7 @@ from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth
 
-from .conftest import ADMIN_TOKEN, auth
+from .conftest import ADMIN_TOKEN, auth, seed_root_admin
 
 ISSUER = "https://acme.okta.com/oauth2/default"
 CLIENT_ID = "0oa-weirkey"
@@ -48,6 +48,8 @@ def make_app(settings: Settings, oidc: OidcAuth | None):  # type: ignore[no-unty
     app = create_app(settings, oidc=oidc)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     return app
 
 

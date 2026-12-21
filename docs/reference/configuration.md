@@ -88,7 +88,10 @@ anyone whose token B, A, or an admin B created issued. An admin's own request ne
 approver whose token or link an admin outside its chain set up. A token an admin mints for
 itself, or a sign-in it links for itself, counts as set up by whoever set up the credential it
 used, as a rotated token does. The bootstrap admin is the root of trust: tokens and links it
-set up directly count, but control isn't traced through the admins it created. So it can't
+set up directly count, but once `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` is unset, control isn't traced
+through the admins it created. While the variable is set, it is traced like any other admin's,
+so nothing the bootstrap admin set up, directly or through those admins, on both the request's
+and the approver's side can be approved, run or collected: approvals need it unset first. It can't
 approve requests, its requests (and its agents') can't be approved, and it can't rotate its
 token, mint itself tokens or have a sign-in linked: its only credential is
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the variable to rotate it). Since it can act as anyone

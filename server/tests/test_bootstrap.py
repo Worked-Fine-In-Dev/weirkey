@@ -1,11 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tests.conftest import auth
+from tests.conftest import BOOTSTRAP_TOKEN, auth
 from tests.test_api import SCOPE
+from tests.test_execution import FakeExecutor
 from weirkey_server.auth import actor_for_token, issue_token
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings
@@ -13,6 +15,13 @@ from weirkey_server.models import Actor, ActorKind, EvidenceEvent
 
 ONE = "wk_one_" + "1" * 32
 TWO = "wk_two_" + "2" * 32
+
+
+@pytest.fixture
+def client(client: TestClient) -> TestClient:
+    """Signed in as the bootstrap admin, with its token still set."""
+    client.headers["Authorization"] = f"Bearer {BOOTSTRAP_TOKEN}"
+    return client
 
 
 def test_rotating_bootstrap_token_revokes_old(session: Session, settings: Settings) -> None:
@@ -144,6 +153,8 @@ def test_unsetting_unlinks_bootstrap_admin_sign_in(
 
 def test_bootstrap_admin_cannot_approve(
     client: TestClient,
+    session: Session,
+    settings: Settings,
     make_actor,  # type: ignore[no-untyped-def]
     staging,  # type: ignore[no-untyped-def]
 ) -> None:
@@ -166,8 +177,14 @@ def test_bootstrap_admin_cannot_approve(
     r = client.post(url, json={"verdict": "approve"})
     assert r.status_code == 403 and "bootstrap admin" in r.json()["detail"], r.text
     lead = make_actor("lead")
+    _refused(client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"])))
+    _unset(session, settings)
     r = client.post(url, json={"verdict": "approve"}, headers=auth(lead["token"]))
     assert r.status_code == 200, r.text
+
+
+def _refused(r: Response) -> None:
+    assert r.status_code == 403 and "segregation of duties" in r.json()["detail"], r.text
 
 
 def _admin(client: TestClient, name: str, headers: dict[str, str] | None = None) -> dict:  # type: ignore[type-arg]
@@ -180,6 +197,8 @@ def _admin(client: TestClient, name: str, headers: dict[str, str] | None = None)
 
 def test_bootstrap_admin_requests_cant_be_approved(
     client: TestClient,
+    session: Session,
+    settings: Settings,
     staging,  # type: ignore[no-untyped-def]
 ) -> None:
     """Not even by an admin it set up through another admin, or one who minted itself a token."""
@@ -195,6 +214,8 @@ def test_bootstrap_admin_requests_cant_be_approved(
     for token in (helper["token"], own.json()["token"], nested["token"]):
         r = client.post(url, json={"verdict": "approve"}, headers=auth(token))
         assert r.status_code == 403 and "bootstrap admin" in r.json()["detail"], r.text
+    _refused(client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"])))
+    _unset(session, settings)
     r = client.post(url, json={"verdict": "deny"}, headers=auth(nested["token"]))
     assert r.status_code == 200 and r.json()["status"] == "denied", r.text
 
@@ -239,3 +260,130 @@ def test_self_linked_sign_in_keeps_who_set_up_the_caller(
     assert r.status_code == 200, r.text
     linked = session.get(Actor, carol["id"])
     assert linked is not None and linked.external_id_set_by_id == me["id"]
+
+
+def _human(
+    client: TestClient, name: str, headers: dict[str, str] | None = None, approver: bool = False
+) -> dict:  # type: ignore[type-arg]
+    body = {"name": name, "kind": "human", "is_approver": approver}
+    r = client.post("/v1/actors", json=body, headers=headers)
+    assert r.status_code == 201, r.text
+    return r.json()  # type: ignore[no-any-return]
+
+
+def _existing(session: Session, name: str, is_admin: bool = False) -> Actor:
+    """An actor nobody in this test set up, such as one made before the bootstrap admin."""
+    actor = Actor(kind=ActorKind.HUMAN, name=name, is_admin=is_admin)
+    session.add(actor)
+    session.commit()
+    return actor
+
+
+def _mint(client: TestClient, actor: Actor) -> str:
+    """A new token the bootstrap admin mints for an actor it didn't create."""
+    r = client.post(f"/v1/actors/{actor.id}/tokens")
+    assert r.status_code == 201, r.text
+    return str(r.json()["token"])
+
+
+def _submit(client: TestClient, staging: dict, token: str) -> str:  # type: ignore[type-arg]
+    r = client.post(
+        "/v1/requests", json={"system_id": staging["id"], "scope": SCOPE}, headers=auth(token)
+    )
+    assert r.status_code == 201 and r.json()["status"] == "pending_approval", r.text
+    return str(r.json()["id"])
+
+
+def _approve(client: TestClient, rid: str, token: str) -> Response:
+    return client.post(
+        f"/v1/requests/{rid}/approvals", json={"verdict": "approve"}, headers=auth(token)
+    )
+
+
+def _collect(client: TestClient, rid: str, token: str) -> Response:
+    return client.post(f"/v1/requests/{rid}/credentials", headers=auth(token))
+
+
+def test_live_bootstrap_admin_counts_behind_an_admin_it_created(
+    client: TestClient,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Admin C, which it created, sets up the approver; it sets up the requester itself."""
+    c = _admin(client, "ops-c")
+    b = _human(client, "rev-b", headers=auth(c["token"]), approver=True)
+    a = _human(client, "svc-a")
+    rid = _submit(client, staging, a["token"])
+    _refused(_approve(client, rid, b["token"]))
+
+
+def test_live_bootstrap_admin_counts_behind_a_token_it_minted(
+    client: TestClient,
+    session: Session,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """A new token for an existing admin it didn't create hands that admin's setups to it."""
+    ops = _existing(session, "ops", is_admin=True)
+    b = _human(client, "rev-b", headers=auth(_mint(client, ops)), approver=True)
+    a = _human(client, "svc-a")
+    rid = _submit(client, staging, a["token"])
+    _refused(_approve(client, rid, b["token"]))
+
+
+def test_live_bootstrap_admin_counts_behind_two_admins(
+    client: TestClient,
+    session: Session,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """carol, which it created, creates admin dave; it mints a token for bob, who asks."""
+    carol = _admin(client, "carol")
+    dave = _admin(client, "dave", headers=auth(carol["token"]))
+    bob = _existing(session, "bob")
+    rid = _submit(client, staging, _mint(client, bob))
+    _refused(_approve(client, rid, dave["token"]))
+
+
+def test_live_bootstrap_admin_blocks_approving_and_collecting(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+    app,  # type: ignore[no-untyped-def]
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """It creates "r" and admin "helper"; helper creates approver "lead"."""
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    r = _human(client, "r")
+    helper = _admin(client, "helper")
+    lead = _human(client, "lead", headers=auth(helper["token"]), approver=True)
+    rid = _submit(client, staging, r["token"])
+    _refused(_approve(client, rid, lead["token"]))
+
+    _unset(session, settings)
+    assert _approve(client, rid, lead["token"]).json()["status"] == "approved"
+    ensure_bootstrap_admin(session, _with_token(settings, TWO))  # set again
+    _refused(_collect(client, rid, r["token"]))
+
+
+def test_unsetting_bootstrap_token_lets_its_setups_approve(
+    client: TestClient,
+    session: Session,
+    settings: Settings,
+    app,  # type: ignore[no-untyped-def]
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Once unset, it is a root of trust again: the admins it created set up independently."""
+    app.state.executors = {"kubernetes": FakeExecutor()}
+    c = _admin(client, "ops-c")
+    b = _human(client, "rev-b", headers=auth(c["token"]), approver=True)
+    a = _human(client, "svc-a")
+    carol = _admin(client, "carol")
+    dave = _admin(client, "dave", headers=auth(carol["token"]))
+    bob = _existing(session, "bob")
+    first = _submit(client, staging, a["token"])
+    second = _submit(client, staging, _mint(client, bob))
+
+    _unset(session, settings)
+    r = _approve(client, first, b["token"])
+    assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+    assert _collect(client, first, a["token"]).status_code == 201
+    r = _approve(client, second, dave["token"])
+    assert r.status_code == 200 and r.json()["status"] == "approved", r.text

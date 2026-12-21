@@ -9,7 +9,7 @@ from weirkey_server.config import Settings
 from weirkey_server.db import Base
 from weirkey_server.oidc import OidcAuth
 
-from .conftest import ADMIN_TOKEN, auth
+from .conftest import ADMIN_TOKEN, auth, seed_root_admin
 
 ISSUER = "https://accounts.google.com"
 
@@ -18,6 +18,8 @@ def make_app(settings: Settings, oidc: OidcAuth | None = None, **changes: object
     app = create_app(settings.model_copy(update=changes), oidc=oidc)
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
     return app
 
 
