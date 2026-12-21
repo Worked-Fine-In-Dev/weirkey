@@ -38,9 +38,9 @@ subjectAltName = DNS:localhost
 authorityKeyIdentifier = keyid
 EOF
 ec=(-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -config oidc/openssl.cnf)
-openssl req -x509 "${ec[@]}" -extensions ca -days 30 -subj "/CN=Weirkey trial CA" -keyout oidc/ca.key -out oidc/ca.pem
+openssl req -x509 "${ec[@]}" -extensions ca -set_serial 0x$(openssl rand -hex 16) -days 30 -subj "/CN=Weirkey trial CA" -keyout oidc/ca.key -out oidc/ca.pem
 openssl req "${ec[@]}" -subj /CN=localhost -keyout oidc/tls.key -out oidc/tls.csr
-openssl x509 -req -in oidc/tls.csr -CA oidc/ca.pem -CAkey oidc/ca.key -extfile oidc/openssl.cnf -extensions tls -days 30 -out oidc/tls.pem
+openssl x509 -req -in oidc/tls.csr -CA oidc/ca.pem -CAkey oidc/ca.key -extfile oidc/openssl.cnf -extensions tls -set_serial 0x$(openssl rand -hex 16) -days 30 -out oidc/tls.pem
 rm oidc/ca.key && chmod 644 oidc/tls.key   # the CA signs nothing else; Keycloak runs as another user
 cat > oidc/weirkey-realm.json <<'EOF'
 {
