@@ -99,6 +99,24 @@ def test_compose_images_are_pinned_and_match_the_chart() -> None:
     assert images["opa"].split("@")[0] == f"{values['repository']}:{values['tag']}"
 
 
+def test_compose_keeps_opa_and_postgres_private() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    services = compose["services"]
+    opa, api, postgres = services["opa"], services["api"], services["postgres"]
+    assert opa["network_mode"] == "service:api"
+    assert "--addr=127.0.0.1:8181" in opa["command"]
+    assert not [a for a in opa["command"] if a.startswith("--addr") and "127.0.0.1" not in a]
+    assert api["environment"]["WEIRKEY_OPA_URL"] == "http://127.0.0.1:8181"
+
+    required = "${WEIRKEY_POSTGRES_PASSWORD:?"
+    assert postgres["environment"]["POSTGRES_PASSWORD"].startswith(required)
+    url = api["environment"]["WEIRKEY_DATABASE_URL"]
+    assert url.startswith(f"postgresql+psycopg://weirkey:{required}")
+    assert "ports" not in postgres
+    assert postgres["networks"] == ["db"]
+    assert compose["networks"]["db"]["internal"] is True
+
+
 def test_opa_digest_follows_the_tag() -> None:
     def opa(*sets: str) -> str:
         return str(containers(render(*sets))["opa"]["image"])
