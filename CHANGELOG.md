@@ -6,6 +6,13 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- **Config Connector (breaking):** a request may name only the service accounts listed in the
+  system's `config.allow_service_accounts`, even ones in the system's own project. Kinds that run
+  code as a service account, such as Compute Engine VMs and instance templates, Cloud Run,
+  Cloud Functions, Cloud Scheduler, Workflows, Cloud Build triggers and Dataproc, now need
+  `config.allow_job_kinds` like BigQuery and Dataflow jobs. Existing systems need a replacement
+  registered under a new name with these settings; see
+  [Upgrading](docs/upgrading.md#cloud-resources) and [Cloud resources](docs/guides/cloud-controllers.md).
 - The web UI and the Backstage plugin quote string parameters in the scope line and show
   control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
   direction-changing characters can't reorder the scope an approver reads.
