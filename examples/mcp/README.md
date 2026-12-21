@@ -22,6 +22,14 @@ the file in your workspace with the following content:
 
 ```json
 {
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "weirkey-token",
+      "description": "Weirkey agent token",
+      "password": true
+    }
+  ],
   "servers": {
     "weirkey": {
       "type": "stdio",
@@ -29,15 +37,14 @@ the file in your workspace with the following content:
       "args": ["--from", "weirkey[mcp]", "weirkey", "mcp"],
       "env": {
         "WEIRKEY_API_URL": "http://localhost:8000",
-        "WEIRKEY_TOKEN": "<the agent's Weirkey token>"
+        "WEIRKEY_TOKEN": "${input:weirkey-token}"
       }
     }
   }
 }
 ```
 
-Replace the token placeholder with your agent's Weirkey token.
-Do not commit the actual token to version control.
+VS Code prompts for the agent's Weirkey token when needed.
 
 For newer Copilot configurations, see the
 [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
