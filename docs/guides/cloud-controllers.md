@@ -150,9 +150,11 @@ any other text with `gserviceaccount.com` in it is refused. Listing an account n
 from another project. Never list Config Connector's account, or one with rights outside the
 project. If `kinds` includes `iamserviceaccounts.iam.cnrm.cloud.google.com`, a request can take
 over an existing account of the project by creating an object with its name, and then name that
-object in a `serviceAccountRef`; so keep powerful accounts out of the project. A `projectRef`, or a
-reference of kind `Project`, must be `{"external": "<the system's project>"}`. IAM objects'
-`resourceRef` must name an object in the namespace, or carry an `external` with the system's
+object in a `serviceAccountRef`; so keep powerful accounts out of the project. A system's
+config can't be changed, so to add either setting to an existing system, register a new one under
+a new name and move agents and pipelines to it ([Upgrading](../upgrading.md#cloud-resources)).
+A `projectRef`, or a reference of kind `Project`, must be
+`{"external": "<the system's project>"}`. IAM objects' `resourceRef` must name an object in the namespace, or carry an `external` with the system's
 project in it; a bare global name, such as a bucket's, could be in any project. Other
 references with a bare `external` (no project path or service account) are refused too, unless
 the system's config lists the field in `allow_bare_refs`, e.g. `["networkRef"]` for a network

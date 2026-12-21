@@ -73,6 +73,16 @@ change. Read this before upgrading a 0.1 deployment.
 
 ## Cloud resources
 
+- **Existing Config Connector systems refuse more requests.** Applies that name a service account
+  anywhere in the spec, even one in the system's own project, or that use a newly gated kind
+  (Compute Engine VMs and instance templates, Cloud Run, Cloud Functions, Cloud Scheduler,
+  Workflows, Cloud Build triggers, Dataproc) are refused until the system's config sets
+  `allow_service_accounts` or `allow_job_kinds`. A system's config can't be edited, so that
+  requests already approved keep the config they were approved under. To restore them, register
+  a new system under a new name with `allow_service_accounts` and `allow_job_kinds` set. List
+  only accounts whose rights stay inside the project, never Config Connector's own. Then point
+  agents and pipelines at the new name and stop using the old one
+  ([Cloud resources](guides/cloud-controllers.md)).
 - **Config Connector** refuses other projects' service accounts anywhere in a spec, and bare
   names (`{"external": "default"}`) in references. Use the in-project form, or list a field
   whose bare name resolves in the resource's own project in the system's
