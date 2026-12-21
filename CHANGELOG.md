@@ -12,6 +12,9 @@ changes, which are listed in an upgrade guide.
   Cloud Functions, Cloud Scheduler, Workflows, Cloud Build triggers and Dataproc, now need
   `config.allow_job_kinds` like BigQuery and Dataflow jobs. See
   [Cloud resources](docs/guides/cloud-controllers.md).
+- The web UI and the Backstage plugin quote string parameters in the scope line and show
+  control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
+  direction-changing characters can't reorder the scope an approver reads.
 - **Terraform (breaking):** nothing reusable is left on disk between a plan and its apply. Once
   Weirkey accepts a plan it may apply, the run key works no more and the plan step gets a
   one-time apply ticket, bound to the run and the SHA-256 digest of the plan file, which is all it
@@ -38,7 +41,8 @@ changes, which are listed in an upgrade guide.
   evidence on a new database.
 - The Python and TypeScript clients, and so the CLI and every integration, send the API token
   only to an `https://` URL or to `http://` on localhost, `127.0.0.1` or `::1`. A plain
-  `http://` URL to another host now fails before any request.
+  `http://` URL to another host now fails before any request. So does the `weirkey terraform`
+  step, which sends the runner token: it stops before it reads the token.
 - Collecting credentials (`POST /v1/requests/{id}/credentials`) or running a change
   (`/execute`) returns 403 when the caller's token or sign-in was issued or linked by an approver
   of the request or by anyone who controls an approver's credentials, directly or through an
@@ -93,6 +97,12 @@ changes, which are listed in an upgrade guide.
   unlinks any sign-in it has. The bootstrap admin can no longer approve requests, rotate its
   token, get tokens minted for it or have a sign-in linked; approve as an admin it created, and
   change the variable to rotate its token.
+- **Security fix:** requests made by the bootstrap admin, or by its agents, can't be approved:
+  make requests as an admin it created. A token an admin mints for itself
+  (`POST /v1/actors/{id}/tokens` on itself) or a sign-in it links for itself
+  (`PATCH /v1/actors/{id}`) now counts as issued or linked by whoever set up the credential it
+  used, as rotating does, and is refused if Weirkey doesn't know who that was. Tokens admins
+  minted for themselves before count as set up by everyone who could act as that admin.
 - `weirkey terraform plan` and `apply` keep the run key off disk while Terraform runs, for
   Atlantis and for CI jobs that plan and apply in separate steps, so Terraform code can't use it
   to report a run's outcome. If Atlantis reports a failed apply for a run marked applied, the

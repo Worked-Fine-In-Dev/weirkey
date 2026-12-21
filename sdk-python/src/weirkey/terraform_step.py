@@ -27,6 +27,8 @@ from typing import Annotated, Any, NoReturn
 import httpx
 import typer
 
+from weirkey.client import DEFAULT_URL, is_safe_url, unsafe_url_message
+
 app = typer.Typer(help="The Weirkey step in an Atlantis workflow or CI pipeline.")
 
 RunOpt = Annotated[
@@ -162,9 +164,11 @@ def _runner_token() -> str:
 
 
 def make_http() -> httpx.Client:
+    url = os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
+    if not is_safe_url(url):
+        _fail(unsafe_url_message(url))
     _undumpable()
     token = _runner_token()
-    url = os.environ.get("WEIRKEY_API_URL", "http://localhost:8000")
     return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
 
 

@@ -7,6 +7,7 @@ from weirkey_server.api.deps import (
     ActorDep,
     AdminCallerDep,
     AdminDep,
+    Caller,
     SessionDep,
     SettingsDep,
     TokenDep,
@@ -22,6 +23,7 @@ from weirkey_server.auth import (
 )
 from weirkey_server.bootstrap import is_bootstrap_admin
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
+from weirkey_server.lifecycle import ANY_ADMIN, credential_controller
 from weirkey_server.models import Actor, ActorKind, ApiToken
 from weirkey_server.schemas import (
     ActorCreate,
@@ -127,22 +129,27 @@ def rotate_my_token(
 
 
 @router.patch("/{actor_id}", response_model=ActorOut)
-def update_actor(actor_id: str, body: ActorUpdate, admin: AdminDep, session: SessionDep) -> Actor:
+def update_actor(
+    actor_id: str, body: ActorUpdate, caller: AdminCallerDep, session: SessionDep
+) -> Actor:
+    admin = caller.actor
     # Locked so a concurrent relink can't pair one admin's external_id with another's attribution.
     actor = _get(session, actor_id, for_update=True)
     previous_sign_in = actor.external_id
     changes = body.model_dump(exclude_unset=True)
-    if "external_id" in changes and changes["external_id"] != actor.external_id:
-        _check_external_id_free(session, changes["external_id"])
-        actor.external_id_set_by_id = admin.id if changes["external_id"] else None
-    elif changes.get("external_id") and actor.external_id_set_by_id is None:
-        actor.external_id_set_by_id = admin.id  # re-linked: it was linked before we recorded who
-    if changes.get("external_id") and is_bootstrap_admin(session, actor):
+    linking = bool(changes.get("external_id"))
+    if linking and is_bootstrap_admin(session, actor):
         raise InvalidInputError(
             "the bootstrap admin can't have a sign-in; link it to an admin you created"
         )
-    if changes.get("external_id"):
-        record_control(session, actor, admin, "external_id", changes["external_id"])
+    linker = _own_credential_setter(session, caller) if linking and actor.id == admin.id else admin
+    if "external_id" in changes and changes["external_id"] != actor.external_id:
+        _check_external_id_free(session, changes["external_id"])
+        actor.external_id_set_by_id = linker.id if changes["external_id"] else None
+    elif linking and actor.external_id_set_by_id is None:
+        actor.external_id_set_by_id = linker.id  # re-linked: it was linked before we recorded who
+    if linking:
+        record_control(session, actor, linker, "external_id", changes["external_id"])
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:
@@ -188,8 +195,9 @@ def create_token(
         raise InvalidInputError("actor is disabled")
     if is_disabled(session, actor):
         raise InvalidInputError("the actor's owner is disabled")
+    issuer = _own_credential_setter(session, caller) if actor.id == admin.id else admin
     token, row = issue_token(
-        session, actor, issued_by=admin, expires_at=expires_at, via_external_id=caller.sign_in
+        session, actor, issued_by=issuer, expires_at=expires_at, via_external_id=caller.sign_in
     )
     evidence.record(
         session,
@@ -221,6 +229,19 @@ def _refuse_bootstrap_admin(session: Session, actor: Actor) -> None:
             "the bootstrap admin's only token is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN; change that "
             "variable to rotate it"
         )
+
+
+def _own_credential_setter(session: Session, caller: Caller) -> Actor:
+    """Who set up the caller's token or sign-in. What an admin mints or links for itself stays
+    theirs, as with rotating, so it never counts as independently the admin's own."""
+    controller = credential_controller(caller.actor, caller.token)
+    setter = session.get(Actor, controller) if controller not in (None, ANY_ADMIN) else None
+    if setter is None:
+        raise InvalidInputError(
+            "Weirkey doesn't know who set up the credential you're using; ask another admin to "
+            "issue your token or link your sign-in"
+        )
+    return setter
 
 
 def _tokens(session: Session, actor: Actor) -> list[ApiToken]:

@@ -37,7 +37,7 @@ describes.
 - **A stolen token while it's valid.** Weirkey tokens and the Kubernetes credentials it issues
   are bearer tokens. Whoever holds one can use it until it expires or is revoked.
 - **The bootstrap admin.** It is the root of trust and can act as anyone it set up, so it can't
-  approve requests, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Use it only to
+  approve requests, its own requests can't be approved, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Use it only to
   create the first admins, then unset the variable: Weirkey then revokes every token the
   bootstrap admin holds and unlinks any sign-in it has.
 - **Code that shares a runner with Weirkey's step.** Terraform's providers, modules and

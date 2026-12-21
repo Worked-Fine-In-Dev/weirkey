@@ -60,6 +60,13 @@ def is_safe_url(url: str) -> bool:
     return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK)
 
 
+def unsafe_url_message(url: str) -> str:
+    return (
+        f"refusing to send your Weirkey token to {url}: "
+        "WEIRKEY_API_URL must be https://, or http:// to localhost"
+    )
+
+
 def scope(
     action: str,
     resources: list[str],
@@ -104,10 +111,7 @@ class Client:
         if http is None:
             url = url or os.environ.get("WEIRKEY_API_URL", DEFAULT_URL)
             if not is_safe_url(url):
-                raise WeirkeyError(
-                    f"refusing to send your Weirkey token to {url}: "
-                    "WEIRKEY_API_URL must be https://, or http:// to localhost"
-                )
+                raise WeirkeyError(unsafe_url_message(url))
             token = token or os.environ.get("WEIRKEY_TOKEN")
             if not token and (ref := os.environ.get("WEIRKEY_TOKEN_SECRET")):
                 from weirkey.secrets import read_secret
