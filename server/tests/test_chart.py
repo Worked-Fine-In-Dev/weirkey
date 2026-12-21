@@ -110,8 +110,11 @@ def test_compose_keeps_opa_and_postgres_private() -> None:
 
     required = "${WEIRKEY_POSTGRES_PASSWORD:?"
     assert postgres["environment"]["POSTGRES_PASSWORD"].startswith(required)
-    url = api["environment"]["WEIRKEY_DATABASE_URL"]
-    assert url.startswith(f"postgresql+psycopg://weirkey:{required}")
+    assert api["environment"]["PGPASSWORD"].startswith(required)
+    assert (
+        api["environment"]["WEIRKEY_DATABASE_URL"]
+        == "postgresql+psycopg://weirkey@postgres:5432/weirkey"
+    )
     assert "ports" not in postgres
     assert postgres["networks"] == ["db"]
     assert compose["networks"]["db"]["internal"] is True
