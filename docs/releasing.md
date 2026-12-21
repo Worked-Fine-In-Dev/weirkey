@@ -17,10 +17,10 @@ Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`, which publishes:
 
 Nothing is published unless the tagged commit is on `main`, the tag matches the versions in
 `sdk-python/pyproject.toml`, `server/pyproject.toml`, `version`/`appVersion` and the
-`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`, and
-`sdk-typescript/package.json`, `backstage-plugin/package.json` and
-`backstage-plugin-backend/package.json`, and a reviewer approves the run
-in the `release` environment.
+`artifacthub.io/images` tag in `charts/weirkey/Chart.yaml`, both versions in `server.json`,
+`sdk-typescript/package.json`, `backstage-plugin/package.json`,
+`backstage-plugin-backend/package.json` and `WEIRKEY_VERSION` in the PyPI install of `README.md`,
+and a reviewer approves the run in the `release` environment.
 
 ## One-time setup
 
@@ -98,7 +98,7 @@ Run it from *Actions → test-release → Run workflow* on `main`, or `gh workfl
 
 ```bash
 # bump the versions above (npm version X.Y.Z --no-git-tag-version in each npm package, uv lock,
-# and regenerate server/openapi.json), merge to main, then:
+# WEIRKEY_VERSION in every PyPI install doc, and regenerate server/openapi.json), merge to main, then:
 git tag vX.Y.Z && git push origin vX.Y.Z
 # then read the check job's "Changes since the last release" summary on the run page (every
 # file changed under .github/ and actions/ since the last tag, then their diff; if it says the
@@ -109,9 +109,10 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 # mcp-registry job under Review deployments too
 ```
 
-`release-page` publishes the tag's GitHub Release as a prerelease before anything waits for
-approval, so nobody else can publish one for the tag; `github-release` fills in its notes and
-marks it latest at the end. If `release-page` fails because a release already exists for the
+`release-page` publishes the tag's GitHub Release as a prerelease, with
+`weirkey-server-requirements.txt` attached, before anything waits for approval, so nobody else
+can publish one for the tag; `github-release` fills in its notes and marks it latest at the end,
+without changing its files. If `release-page` fails because a release already exists for the
 tag, find out who created it before approving anything.
 
 `github-release` waits only for the npm job to stage the packages, not for their approval. If

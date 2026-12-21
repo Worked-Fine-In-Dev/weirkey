@@ -64,7 +64,46 @@ def test_docs_install_the_server_with_hashes() -> None:
     assert "pip install --require-hashes --no-deps -r weirkey-server-requirements.txt" in install
 
 
-def test_releases_publish_the_requirements_file() -> None:
+def _shell_commands(doc: Path) -> list[str]:
+    blocks = re.findall(r"```bash\n(.*?)```", doc.read_text(), re.DOTALL)
+    return [line for block in blocks for line in re.sub(r"\s*\\\n\s*", " ", block).splitlines()]
+
+
+def test_docs_check_the_requirements_file_came_from_the_release_tag() -> None:
+    release_version = re.search(r"^WEIRKEY_VERSION=(\S+)$", (ROOT / "README.md").read_text(), re.M)
+    assert release_version, "README.md: no WEIRKEY_VERSION= line for the release check to read"
+    verify = (
+        "gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey"
+        " --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml"
+        ' --source-ref "refs/tags/v$WEIRKEY_VERSION" && '
+    )
+    installing = [d for d in INSTALL_DOCS if "-r weirkey-server-requirements.txt" in d.read_text()]
+    assert len(installing) >= 4
+    for doc in installing:
+        name = doc.relative_to(ROOT)
+        assert "releases/latest/" not in doc.read_text(), name
+        commands = _shell_commands(doc)
+        assert f"WEIRKEY_VERSION={release_version[1]}" in commands, name
+        download = (
+            "curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/"
+            "v$WEIRKEY_VERSION/weirkey-server-requirements.txt"
+        )
+        assert any(command.startswith(download) for command in commands), name
+        for command in commands:
+            if "-r weirkey-server-requirements.txt" in command:
+                checked, _, install = command.partition(verify)
+                assert install and not checked, f"{name}: install before the check: {command}"
+                assert "--require-hashes" in install, f"{name}: {command}"
+
+
+def test_releases_publish_the_requirements_file_with_the_release() -> None:
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text()
     assert "scripts/server-requirements.sh" in release
-    assert "gh release upload" in release
+    joined = re.sub(r"\s*\\\n\s*", " ", release)
+    assert re.search(
+        r'gh release create "\$GITHUB_REF_NAME" requirements/weirkey-server-requirements\.txt ',
+        joined,
+    )
+    assert "gh release upload" not in release
+    assert "--clobber" not in release
+    assert "grep -m1 '^WEIRKEY_VERSION=' README.md" in release

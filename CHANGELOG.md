@@ -31,8 +31,9 @@ changes, which are listed in an upgrade guide.
   scope Weirkey proposed from the text, which could be a different change than the pipeline
   makes. To upgrade, add the scope to free-text gates, or add `--execute`.
 - Each release publishes `weirkey-server-requirements.txt`, which pins `weirkey-server` and every
-  dependency to the tested version with hashes. The install docs use
-  `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
+  dependency to the tested version with hashes. The install docs download it from a fixed
+  release, check it with `gh attestation verify --source-ref refs/tags/vX.Y.Z`, then run
+  `pip install --require-hashes -r weirkey-server-requirements.txt`, and recommend the container
   image or Helm chart for production. See [Install](docs/deploy/install.md).
 - The Helm chart and `docker-compose.yml` pull images by digest, and only the API container
   gets the pod's ServiceAccount token, not the OPA sidecar. A custom `image.tag` or `opa.image.tag`
