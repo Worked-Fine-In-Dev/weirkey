@@ -305,6 +305,12 @@ class RunClaim(BaseModel):
         description="The key Weirkey started the pipeline with, which claims the run once, or "
         "the run key the claim gave.",
     )
+    apply_ticket: str | None = Field(
+        default=None,
+        max_length=100,
+        description="The apply ticket an accepted plan gave, which claims the run again once "
+        "(Atlantis's apply phase plans again).",
+    )
 
 
 class PlannedResourceChange(BaseModel):
@@ -319,6 +325,9 @@ class PlannedResource(BaseModel):
 
 
 RunKey = Annotated[str | None, Field(max_length=100, description="The run key; required.")]
+PlanDigest = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the saved plan file, in hex.")
+]
 
 
 class PlanReport(BaseModel):
@@ -328,10 +337,19 @@ class PlanReport(BaseModel):
     commit: Commit | None = None
     url: str | None = Field(default=None, max_length=500, description="The pipeline job's URL.")
     resource_changes: list[PlannedResource] = Field(default_factory=list, max_length=10000)
+    plan_digest: PlanDigest | None = None
 
 
 class StepReport(BaseModel):
     run_key: RunKey = None
+    commit: Commit | None = None
+
+
+class ApplyStart(BaseModel):
+    """The apply ticket the accepted plan gave, and the digest of the plan about to be applied."""
+
+    apply_ticket: str = Field(max_length=100)
+    plan_digest: PlanDigest
     commit: Commit | None = None
 
 
@@ -352,15 +370,19 @@ class RunOut(_Out):
 
 
 class ClaimedRun(RunOut):
-    """The run this step serves. `run_key` is set only for the step that claimed it first: send
-    it with every later call for this run, including the apply phase's claim. The key a CI
-    pipeline was started with works no more."""
+    """The run this step serves. `run_key` is set for the step that claimed it first, or with an
+    apply ticket: send it with this step's plan and failure reports. The key a CI pipeline was
+    started with, and the ticket, work no more."""
 
     run_key: str | None = None
 
 
 class PlanVerdict(RunOut):
+    """Whether the step may apply the plan. If so, `apply_ticket` starts that apply once, for
+    this plan file only; the run key works no more."""
+
     apply: bool
+    apply_ticket: str | None = None
 
 
 class ApplyStarted(RunOut):

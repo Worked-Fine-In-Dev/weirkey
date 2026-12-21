@@ -218,7 +218,10 @@ class TerraformRun(Base):
     `lock_key` is held while the run is open, so one pipeline project serves one request at a
     time; `key_hash` binds it to the one pipeline step that holds its run key, minted when
     the step claimed it (`claimed_at`), `commit` to the commit its first plan came from, and
-    `apply_token_hash` its outcome to the step that started its apply.
+    `apply_token_hash` its outcome to the step that started its apply. Once a plan that may
+    apply is accepted, the key works no more: `ticket_hash` is a one-time apply ticket for the
+    plan whose digest is `plan_digest`, usable on Atlantis only once Weirkey asked Atlantis to
+    apply (`apply_opened`).
     """
 
     __tablename__ = "terraform_runs"
@@ -236,6 +239,9 @@ class TerraformRun(Base):
     key_hash: Mapped[str | None] = mapped_column(String(64))
     claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     apply_token_hash: Mapped[str | None] = mapped_column(String(64))
+    ticket_hash: Mapped[str | None] = mapped_column(String(64))
+    plan_digest: Mapped[str | None] = mapped_column(String(64))
+    apply_opened: Mapped[bool] = mapped_column(Boolean, default=False)
     changes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     detail: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
