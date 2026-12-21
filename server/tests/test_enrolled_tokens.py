@@ -1,16 +1,18 @@
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from tests.conftest import BOOTSTRAP_TOKEN, auth
 from tests.test_bootstrap import _approve, _human, _refused, _submit, _unset
 from weirkey.client import new_token
+from weirkey_server import cli as serve
 from weirkey_server.auth import hash_token
 from weirkey_server.bootstrap import ensure_bootstrap_admin
-from weirkey_server.config import Settings
+from weirkey_server.config import Settings, get_settings
 from weirkey_server.models import ApiToken, EvidenceEvent
 
 
@@ -170,3 +172,41 @@ def test_token_new_prints_a_token_and_its_hash() -> None:
     lines = dict(line.split(":", 1) for line in out.output.splitlines())
     token, digest = lines["token"].strip(), lines["sha256"].strip()
     assert token.startswith("wk_") and digest == hash_token(token)
+
+
+def test_downgrading_revokes_enrolled_tokens(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    url = f"sqlite:///{tmp_path / 'serve.db'}"
+    monkeypatch.setenv("WEIRKEY_DATABASE_URL", url)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(serve.migrations_dir()))
+    get_settings.cache_clear()
+    engine = create_engine(url)
+    try:
+        command.upgrade(cfg, "a4d8e2c6f1b9")
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO actors (id, kind, name, is_admin, is_approver, disabled,"
+                    " created_at) VALUES ('ops', 'HUMAN', 'ops', 1, 0, 0, '2026-01-01')"
+                )
+            )
+            for token_id, enrolled_by in [("enrolled", "ops"), ("minted", None)]:
+                conn.execute(
+                    text(
+                        "INSERT INTO api_tokens (id, actor_id, token_hash, issued_by_id,"
+                        " enrolled_by_id, revoked, created_at)"
+                        " VALUES (:id, 'ops', :id, 'ops', :by, 0, '2026-01-01')"
+                    ),
+                    {"id": token_id, "by": enrolled_by},
+                )
+        command.downgrade(cfg, "f7c3a9d2b6e4")
+    finally:
+        get_settings.cache_clear()
+    with engine.connect() as conn:
+        revoked = dict(conn.execute(text("SELECT id, revoked FROM api_tokens")).all())
+    assert revoked == {"enrolled": 1, "minted": 0}
