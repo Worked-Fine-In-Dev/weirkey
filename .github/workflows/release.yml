@@ -36,7 +36,8 @@ jobs:
             "$(grep -m1 'image: ghcr.io/worked-fine-in-dev/weirkey-server:' charts/weirkey/Chart.yaml | cut -d: -f3)" \
             "$(grep -m1 'default: weirkey==' examples/argo-workflows/weirkey-request-access.yaml | cut -d= -f3)" \
             "$(jq -r .version server.json)" \
-            "$(jq -r '.packages[0].version' server.json)"; do
+            "$(jq -r '.packages[0].version' server.json)" \
+            "$(grep -m1 '^WEIRKEY_VERSION=' README.md | cut -d= -f2)"; do
             [[ $found == "$version" ]] || { echo "::error::tag $GITHUB_REF_NAME but found version $found"; exit 1; }
           done
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -47,15 +48,20 @@ jobs:
 
   # Published (not a draft: anyone with write access can list and publish drafts) as a
   # prerelease before any approval, so only one release can exist for this tag and it is this
-  # workflow's. github-release fills it in at the end.
+  # workflow's. It is created with weirkey-server-requirements.txt attached, so the release
+  # never changes its files afterwards; github-release fills in only the title and notes.
   release-page:
-    needs: check
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     outputs:
       id: ${{ steps.page.outputs.id }}
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-requirements
+          path: requirements/
       - id: page
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,15 +71,16 @@ jobs:
             echo "::error::a $GITHUB_REF_NAME release already exists (by $existing). If an earlier attempt of this run made it, re-run only the failed jobs; otherwise find out who made it before approving anything."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --prerelease --latest=false --title "$GITHUB_REF_NAME (publishing)" \
+          gh release create "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME (publishing)" \
             --notes "Still publishing. This page gets its release notes when every package is out."
           id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id)
           [[ -n $id ]] || { echo "::error::could not read back the $GITHUB_REF_NAME release id"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [check, release-page]
+    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,7 +141,7 @@ jobs:
   # required reviewer approves the run. These jobs wait at the same time and are approved together.
   # Only this job can mint the PyPI identity, so it runs no build code and checks out nothing.
   pypi:
-    needs: build
+    needs: [build, release-page]
     runs-on: ubuntu-latest
     environment:
       name: release
@@ -190,7 +197,7 @@ jobs:
           done
 
   image-and-chart:
-    needs: [check, build]
+    needs: [check, build, release-page]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.image.outputs.digest }}
@@ -373,10 +380,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: server-requirements
-          path: requirements/
       # Edits the page release-page made; a page anyone recreated since then has another id. The
       # title, notes and prerelease flag are all rewritten, so edits made meanwhile don't survive.
       - env:
@@ -385,9 +388,6 @@ jobs:
         run: |
           [[ $(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json id --jq .id) == "$RELEASE_ID" ]] \
             || { echo "::error::the $GITHUB_REF_NAME release is not the one release-page created"; exit 1; }
-          # Before the page is marked latest, so releases/latest/download/ always has the file.
-          gh release upload "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt \
-            --repo "$GITHUB_REPOSITORY" --clobber
           generated=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
           notes="Read [Upgrading](https://worked-fine-in-dev.github.io/weirkey/upgrading/) before upgrading: it lists the breaking changes."
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \

@@ -66,8 +66,9 @@ changes, which are listed in an upgrade guide.
   with only `text` succeeded on an approval for whatever scope Weirkey proposed from the text.
   To upgrade, add the scope to operators that only give `text`, or set `execute_change=True`.
 - Each release publishes `weirkey-server-requirements.txt`, which pins `weirkey-server` and every
-  dependency to the tested version with hashes. The install docs use
-  `pip install --require-hashes -r weirkey-server-requirements.txt` and recommend the container
+  dependency to the tested version with hashes. The install docs download it from a fixed
+  release, check it with `gh attestation verify --source-ref refs/tags/vX.Y.Z`, then run
+  `pip install --require-hashes -r weirkey-server-requirements.txt`, and recommend the container
   image or Helm chart for production. See [Install](docs/deploy/install.md).
 - **Breaking:** `docker-compose.yml` needs `WEIRKEY_POSTGRES_PASSWORD` instead of using a fixed
   Postgres password, keeps Postgres on an internal network, and runs OPA on `127.0.0.1` inside the
