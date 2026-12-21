@@ -17,6 +17,7 @@ describes.
 | Policy being skipped when OPA is down | If OPA is unreachable or returns something invalid, the request is rejected (fail closed). Without OPA, every request needs a human ([Policy](guides/policy.md)). |
 | Forged Slack approvals | Every Slack callback needs a valid Slack signature less than five minutes old ([Slack](guides/slack.md)). |
 | Quiet edits to the audit trail | The evidence log is hash-chained and keyed, so editing, reordering or removing events shows when it's verified ([below](#what-the-evidence-log-guarantees)). |
+| Terraform code faking a pipeline's outcome | A Terraform run's key works only for its plan, and only a one-time apply ticket, bound to the run and the digest of the plan file Weirkey checked, starts its apply. A wrong or used ticket is refused, an early one fails the run, and a pull request's plan on Weirkey's Atlantis server is refused ([Terraform](guides/terraform.md#atlantis)). |
 | A leaked Weirkey token lasting forever | API tokens expire (90 days by default, at most 365), are stored only as SHA-256 hashes, and are revoked when their actor is disabled. |
 
 ## What Weirkey does not protect against
@@ -39,6 +40,13 @@ describes.
   approve requests, and its only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Use it only to
   create the first admins, then unset the variable: Weirkey then revokes every token the
   bootstrap admin holds and unlinks any sign-in it has.
+- **Code that shares a runner with Weirkey's step.** Terraform's providers, modules and
+  `external` programs run as the step's OS user, and file permissions don't keep anything from
+  that user. A runner that also runs untrusted code, such as an Atlantis server that plans pull
+  requests, gives that code the runner token, the cloud credentials and what the step keeps
+  between plan and apply: the apply ticket only narrows when it can be used. Keep one runner,
+  OS user and set of credentials per trust level: never plan untrusted pull requests where
+  Weirkey's runs are applied ([Terraform](guides/terraform.md#atlantis)).
 - **Denial of service.** Rate limiting and request-size limits belong in front of Weirkey, for
   example at your ingress.
 

@@ -52,6 +52,14 @@ change. Read this before upgrading a 0.1 deployment.
   reporting its outcome all need it, so update Weirkey's steps in your pipelines to 0.2 (the
   `actions/terraform` step, the `weirkey` package and the example pipeline templates) together
   with the server.
+- **Applies need a one-time apply ticket.** Once Weirkey accepts a plan, the run key works no
+  more: the plan step leaves an apply ticket, bound to the plan file's digest, for the apply step.
+  A step older than 0.2 sends no digest and its plan is refused, so upgrade the `weirkey` on your
+  runners and Atlantis servers with the server.
+- **Atlantis servers that plan pull requests can't run Weirkey's runs.** When Weirkey's step
+  runs for a pull request with the Atlantis runner token, Weirkey refuses it and fails the
+  repository's open Atlantis runs. Run a separate Atlantis server and OS user for pull requests'
+  plans ([Terraform](guides/terraform.md#atlantis)).
 - **Atlantis has its own runner token.** Set `WEIRKEY_ATLANTIS_RUNNER_TOKEN` on the server and
   give the same value to the Weirkey step on Atlantis as `WEIRKEY_RUNNER_TOKEN`.
 - **Runners must not run as root.** Run Weirkey's Terraform jobs only on customer-owned,

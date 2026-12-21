@@ -87,6 +87,10 @@ class Atlantis:
                 raise ExecutorError(
                     "the window ended before Weirkey could start the apply; nothing was applied"
                 )
+            # Only now can the apply ticket the plan step left be used.
+            opened = runs.open_apply(rid)
+            if opened["state"] != "planned":
+                raise ExecutorError(f"{opened['detail']}")
             said = self._call("apply", body, grant.expires_at + RUN_GRACE - MARGIN - utcnow())
         finally:
             final = runs.close(rid)
