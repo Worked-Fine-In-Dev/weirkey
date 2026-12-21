@@ -16,6 +16,8 @@ changes, which are listed in an upgrade guide.
   sign-ins, unset the token and sign in. With no OIDC, or no admin linked to it, the server
   logs a warning that nobody can sign in. The quickstart and the end-to-end tests use a
   throwaway local issuer, `scripts/dev-oidc.py`; see [Upgrading](docs/upgrading.md#approvals).
+  Releases attach `dev-oidc.py` with an attestation, and the quickstart runs it only after
+  `gh attestation verify` checks it came from the release tag.
 - **Breaking, security fix:** approvals need `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` unset first. While
   the bootstrap admin holds a live token, Weirkey traces control through the admins it created
   like any other admin's, so a request can't be approved, run or collected when the bootstrap

@@ -20,8 +20,11 @@ gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/
     --source-ref "refs/tags/v$WEIRKEY_VERSION" \
   && uv venv -q --python '>=3.12' && uv pip install -q --require-hashes -r weirkey-server-requirements.txt
 # A throwaway OpenID Connect issuer, so admins can sign in once the bootstrap token is gone
-curl -fsSLO https://raw.githubusercontent.com/Worked-Fine-In-Dev/weirkey/v$WEIRKEY_VERSION/scripts/dev-oidc.py
-.venv/bin/python dev-oidc.py serve oidc 2> oidc.log &
+curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/dev-oidc.py
+gh attestation verify dev-oidc.py --repo Worked-Fine-In-Dev/weirkey \
+    --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
+    --source-ref "refs/tags/v$WEIRKEY_VERSION" \
+  && .venv/bin/python dev-oidc.py serve oidc 2> oidc.log &
 export WEIRKEY_OIDC_ISSUER=https://localhost:8443 WEIRKEY_OIDC_CLIENT_ID=weirkey-dev
 SSL_CERT_FILE=oidc/ca-bundle.pem .venv/bin/weirkey-server > weirkey.log 2>&1 &
 curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
@@ -30,7 +33,7 @@ export WEIRKEY_TOKEN=$WEIRKEY_BOOTSTRAP_ADMIN_TOKEN   # CLI default: localhost:8
 
 The requirements file pins the server and every dependency to the versions the release was
 tested with, and their hashes. The server keeps its data in `weirkey.db` in that new directory. API docs are at
-<http://localhost:8000/docs>. `dev-oidc.py` stands in for your identity provider: it signs an
+<http://localhost:8000/docs>. `dev-oidc.py`, checked like the requirements file, stands in for your identity provider: it signs an
 ID token for anyone you name, so use it only for a trial like this one, and point
 `WEIRKEY_OIDC_ISSUER` at your real provider anywhere else ([OIDC sign-in](guides/oidc.md)).
 

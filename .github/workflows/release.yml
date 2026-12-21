@@ -48,7 +48,7 @@ jobs:
 
   # Published (not a draft: anyone with write access can list and publish drafts) as a
   # prerelease before any approval, so only one release can exist for this tag and it is this
-  # workflow's. It is created with weirkey-server-requirements.txt attached, so the release
+  # workflow's. It is created with weirkey-server-requirements.txt and dev-oidc.py attached, so the release
   # never changes its files afterwards; github-release fills in only the title and notes.
   release-page:
     needs: [check, build]
@@ -71,7 +71,7 @@ jobs:
             echo "::error::a $GITHUB_REF_NAME release already exists (by $existing). If an earlier attempt of this run made it, re-run only the failed jobs; otherwise find out who made it before approving anything."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt \
+          gh release create "$GITHUB_REF_NAME" requirements/weirkey-server-requirements.txt requirements/dev-oidc.py \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "$GITHUB_REF_NAME (publishing)" \
             --notes "Still publishing. This page gets its release notes when every package is out."
@@ -96,10 +96,12 @@ jobs:
           uv build --package weirkey-server --out-dir dist --build-constraints build-constraints.txt --require-hashes
       # Published with the release, outside dist/ so the PyPI upload doesn't see it:
       # `pip install --require-hashes -r` installs the server with exactly the uv.lock versions.
-      - name: Hashed requirements file for weirkey-server
+      # The quickstart's local OIDC issuer goes with it, so it is attested like the requirements.
+      - name: Hashed requirements file for weirkey-server, and the quickstart's OIDC issuer
         run: |
           mkdir -p "$RUNNER_TEMP/requirements"
           scripts/server-requirements.sh dist "$RUNNER_TEMP/requirements/weirkey-server-requirements.txt"
+          cp scripts/dev-oidc.py "$RUNNER_TEMP/requirements/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist
@@ -107,7 +109,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-requirements
-          path: ${{ runner.temp }}/requirements/weirkey-server-requirements.txt
+          path: |
+            ${{ runner.temp }}/requirements/weirkey-server-requirements.txt
+            ${{ runner.temp }}/requirements/dev-oidc.py
+          if-no-files-found: error
 
   # Packs the npm packages here, outside the `release` environment, so their dependencies and
   # build scripts never run next to a token that can publish.
@@ -301,7 +306,7 @@ jobs:
           helm package charts/weirkey --destination dist
           helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts
 
-  # Signed build provenance for the wheels and the image (verify with `gh attestation verify`).
+  # Signed build provenance for the wheels, the release files and the image (verify with `gh attestation verify`).
   # A separate job without the `release` environment, so its OIDC token can't publish to PyPI.
   # PyPI uploads carry their own attestations as well.
   # The attestations are stored with GitHub, not pushed to GHCR, which denies this repo's
@@ -327,6 +332,7 @@ jobs:
           subject-path: |
             dist/*
             requirements/weirkey-server-requirements.txt
+            requirements/dev-oidc.py
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/worked-fine-in-dev/weirkey-server
