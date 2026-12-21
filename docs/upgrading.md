@@ -80,7 +80,8 @@ change. Read this before upgrading a 0.1 deployment.
   `allow_service_accounts` or `allow_job_kinds`. A system's config can't be edited, so that
   requests already approved keep the config they were approved under. To restore them, register
   a new system under a new name with `allow_service_accounts` and `allow_job_kinds` set. List
-  only accounts whose rights stay inside the project, never Config Connector's own. Then point
+  only accounts whose rights stay inside the project, never Config Connector's own. Name them by
+  email: `{"serviceAccountRef": {"external": "<email>"}}`, not by `name` or account ID. Then point
   agents and pipelines at the new name and stop using the old one
   ([Cloud resources](guides/cloud-controllers.md)).
 - **Config Connector** refuses other projects' service accounts anywhere in a spec, and bare

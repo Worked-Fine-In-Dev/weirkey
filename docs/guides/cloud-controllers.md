@@ -146,11 +146,16 @@ service account emails listed in the system's `config.allow_service_accounts`, e
 `["app@acme-weirkey.iam.gserviceaccount.com"]`, anywhere in the spec outside `labels`, `tags` and
 `annotations`. That includes accounts in the system's own project, Config Connector's own
 account and Google's service agents (`service-<number>@gcp-sa-pubsub.iam.gserviceaccount.com`):
-any other text with `gserviceaccount.com` in it is refused. Listing an account never allows one
-from another project. Never list Config Connector's account, or one with rights outside the
-project. If `kinds` includes `iamserviceaccounts.iam.cnrm.cloud.google.com`, a request can take
-over an existing account of the project by creating an object with its name, and then name that
-object in a `serviceAccountRef`; so keep powerful accounts out of the project. A system's
+any other text with `gserviceaccount.com` in it is refused. A reference to a service account
+(a `serviceAccountRef`, or any reference of kind `IAMServiceAccount`) must be
+`{"external": "<listed email>"}` or `{"external": "projects/<project>/serviceAccounts/<listed email>"}`:
+one by `name`, which stands for whatever account an `IAMServiceAccount` object has, or by numeric
+account ID, is refused. So are fields named for a service account (`serviceAccountEmail`, say),
+IAM members `serviceAccount:<x>` and paths `serviceAccounts/<x>` that hold anything but a
+listed email. Listing an account never allows one from another project. Never list Config
+Connector's account, or one with rights outside the project. If `kinds` includes
+`iamserviceaccounts.iam.cnrm.cloud.google.com`, a request can take over an existing account of
+the project by creating an object with its name; so keep powerful accounts out of the project. A system's
 config can't be changed, so to add either setting to an existing system, register a new one under
 a new name and move agents and pipelines to it ([Upgrading](../upgrading.md#cloud-resources)).
 A `projectRef`, or a reference of kind `Project`, must be
