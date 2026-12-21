@@ -9,6 +9,11 @@ changes, which are listed in an upgrade guide.
 - The web UI and the Backstage plugin quote string parameters in the scope line and show
   control, format and line-separator characters (such as U+202E) as `\u202e`-style escapes, so
   direction-changing characters can't reorder the scope an approver reads.
+- Collecting credentials or running a change no longer refuses the requester's token just
+  because its issuer once issued an approver a different token. Each approval now records who
+  issued the token or linked the sign-in it was made with (database migration), and only those
+  people are checked. Approvals recorded before this upgrade are still checked against
+  everyone who could ever act as the approver.
 - **Breaking:** the server refuses to start without `WEIRKEY_EVIDENCE_KEY`. Set
   `WEIRKEY_ALLOW_UNKEYED_EVIDENCE=true` to run without it for a local trial. It also refuses
   to start without the key once the evidence log has been signed with one, and with a key when
