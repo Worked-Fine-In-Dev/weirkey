@@ -4,7 +4,10 @@ Notable changes to Weirkey. Each release's GitHub page lists every pull request.
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version can include breaking
 changes, which are listed in an upgrade guide.
 
-## Unreleased
+## 0.4.0 - 2026-12-22
+
+Read [Upgrading](docs/upgrading.md#upgrading-to-04) before upgrading: this release has breaking
+changes.
 
 - The [quickstart](docs/quickstart.md) needs no Docker or identity provider until its optional
   Kubernetes step: its admins sign in with enrolled tokens (`WEIRKEY_ALLOW_ENROLLED_TOKENS=true`,

@@ -34,10 +34,10 @@ for, checked by policy, approved by a person when it matters, and on the record 
 Not a fit if you need interactive shells or session recording for people (use an access proxy
 such as Teleport), or a secrets store (use Vault). See [How it compares](docs/compare.md).
 
-> Status: 0.3. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
+> Status: 0.4. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
 > Google), the CI gate, Slack, Backstage, OIDC sign-in, the web UI, the Python and TypeScript
 > SDKs, the MCP server and pipeline and agent-framework integrations also work today. Upgrading
-> from 0.1? Read [Upgrading to 0.2](docs/upgrading.md) first. See the [changelog](CHANGELOG.md)
+> from an earlier version? Read [Upgrading](docs/upgrading.md) first. See the [changelog](CHANGELOG.md)
 > and the [roadmap](#roadmap).
 
 ```
@@ -108,7 +108,7 @@ ask and wait, but it has no way to approve. See the [MCP guide](docs/guides/mcp.
 | [Pipelines](docs/guides/pipelines.md) · [Agent frameworks](docs/guides/agents.md) | Ask for access from Airflow, Argo, Kubeflow, Databricks, cloud ML pipelines and agent frameworks |
 | [Web UI](docs/guides/web-ui.md) · [TypeScript SDK](docs/guides/sdk-typescript.md) · [Backstage](docs/guides/backstage.md) · [OIDC sign-in](docs/guides/oidc.md) | More ways in, and signing in with your identity provider |
 | [Install](docs/deploy/install.md) · [Choose connectors](docs/deploy/connectors.md) · [Configuration](docs/reference/configuration.md) · [API](docs/reference/api.md) | Run it for your team, with only the integrations you use |
-| [Upgrading to 0.2](docs/upgrading.md) | Breaking changes since 0.1 |
+| [Upgrading](docs/upgrading.md) | Breaking changes in each version |
 | [Development](docs/development.md) · [Releasing](docs/releasing.md) | Work on Weirkey |
 
 ## Roadmap
