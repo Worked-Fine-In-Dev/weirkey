@@ -126,8 +126,9 @@ def _mint_chain(session: Session, holders: set[str]) -> tuple[set[str], list[Api
 
 def minted_with_bootstrap_token(session: Session, token: ApiToken | None) -> bool:
     """Whether ``token`` is the bootstrap admin's, or was minted with a token that was, through
-    no sign-in: whoever holds the bootstrap token could have used it."""
-    if token is None or token.issued_via_external_id is not None:
+    no sign-in: whoever holds the bootstrap token could have used it. An enrolled token isn't:
+    only its holder ever had it."""
+    if token is None or token.issued_via_external_id is not None or token.enrolled_by_id:
         return False
     admin = bootstrap_admin(session)
     if admin is None:
