@@ -10,7 +10,7 @@ sources:
   - https://github.com/Worked-Fine-In-Dev/weirkey
 annotations:
   # The digest of ghcr.io/worked-fine-in-dev/weirkey-server:<appVersion>; the release sets it.
-  weirkey.dev/image-digest: sha256:7d3b423084509b4f4e918ae39837b9039daf2f6f1941ed46a81083bd17dd5c9e
+  weirkey.dev/image-digest: sha256:d5bb9f4465bd14fd21062b6f7e230a6bf04eda4b88596d921c272cca7bb36811
   # The default OPA image by digest, as in docker-compose.yml.
   weirkey.dev/opa-image: openpolicyagent/opa:1.23.2@sha256:f57f4160734681b7214bc24d9f39492de30aef329159fda6fed053b5b0ad8363
   artifacthub.io/license: Apache-2.0
