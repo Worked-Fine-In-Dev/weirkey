@@ -61,18 +61,22 @@ ask and wait for a decision, but it has no way to approve.
 
 | | |
 |---|---|
-| [MCP server](guides/mcp.md) | Claude, Cursor and any MCP client |
-| [Python SDK](guides/sdk-python.md) | Scripts and agent frameworks |
+| [MCP server](guides/mcp.md) | Claude Desktop, Claude Code, Cursor, VS Code, Windsurf and any MCP client |
+| [Agent frameworks](guides/agents.md) | LangChain, OpenAI Agents SDK, Microsoft Agent Framework, Google ADK, CrewAI and LlamaIndex |
+| [Managed agent platforms](guides/agents.md#managed-agent-platforms) | Amazon Bedrock Agents, Azure AI Foundry and Vertex AI Agent Engine |
+| [Python SDK](guides/sdk-python.md) · [TypeScript SDK](guides/sdk-typescript.md) | Scripts and services in Python, Node.js, Deno and Bun |
 | [CLI](guides/cli.md) | Humans and any CI system |
 | [Web UI](guides/web-ui.md) | Ask, approve and audit from a browser |
-| [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
 | [Slack](guides/slack.md) | Approve and deny from a channel |
-| [TypeScript SDK](guides/sdk-typescript.md) | Node.js, Deno and Bun |
-| [Backstage](guides/backstage.md) · [OIDC sign-in](guides/oidc.md) | Ask from Backstage, and ask and approve as yourself signed in with your identity provider |
+| [Backstage](guides/backstage.md) | Ask from your developer portal |
+| [OIDC sign-in](guides/oidc.md) | Okta, Entra ID, Google, Auth0, PingOne, Keycloak, and Amazon Cognito for the web UI |
+| [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
+| [AI intake](guides/intake.md) | Built-in rules, or any OpenAI-compatible model |
+| [Policy](guides/policy.md) | Open Policy Agent |
 | [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
-| [Terraform](guides/terraform.md) | Approved, plan-checked runs on your own Terraform runners |
+| [Terraform](guides/terraform.md) | Approved, plan-checked runs on HCP Terraform, Spacelift, Atlantis, Flux, or your CI/CD: GitHub Actions, GitLab CI, Azure DevOps, Jenkins, Bitbucket Pipelines, CircleCI, AWS CodeBuild, Google Cloud Build, Buildkite, TeamCity, Tekton, Argo Workflows or Harness |
 | [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
-| [Pipelines](guides/pipelines.md) · [Agent frameworks](guides/agents.md) | Airflow, Argo, Kubeflow, Dagster, Prefect, Databricks, LangChain, CrewAI and more |
+| [Pipelines](guides/pipelines.md) | Airflow, Argo Workflows, Kubeflow, Databricks, Dagster, Prefect, Azure ML, SageMaker and Vertex AI Pipelines |
 
 Weirkey is open source under Apache-2.0: the `ghcr.io/worked-fine-in-dev/weirkey-server`
 image, the Helm chart, or `weirkey-server` from PyPI with each release's hashed requirements file
