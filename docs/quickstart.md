@@ -15,6 +15,7 @@ export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 export WEIRKEY_ALLOW_ENROLLED_TOKENS=true   # admins sign in without OIDC, for this trial only
 WEIRKEY_VERSION=0.4.0
+weirkey() { uvx "weirkey@$WEIRKEY_VERSION" "$@"; }   # the CLI from the same release
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt   # exact, hashed versions
 gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
@@ -37,12 +38,12 @@ The bootstrap token only creates the first admins. Each admin makes their own to
 only its SHA-256, so whoever holds the bootstrap token never has it:
 
 ```bash
-uvx weirkey systems add staging-cluster --kind kubernetes --environment staging
-OPS_NEW=$(uvx weirkey token new)   # ops and sec would each run this on their own machine
-SEC_NEW=$(uvx weirkey token new)
+weirkey systems add staging-cluster --kind kubernetes --environment staging
+OPS_NEW=$(weirkey token new)   # ops and sec would each run this on their own machine
+SEC_NEW=$(weirkey token new)
 field() { awk -v k="$1:" '$1 == k {print $2}'; }
-uvx weirkey actors add ops --admin --token-sha256 $(field sha256 <<<"$OPS_NEW")
-uvx weirkey actors add sec --admin --token-sha256 $(field sha256 <<<"$SEC_NEW")
+weirkey actors add ops --admin --token-sha256 $(field sha256 <<<"$OPS_NEW")
+weirkey actors add sec --admin --token-sha256 $(field sha256 <<<"$SEC_NEW")
 ```
 
 Now retire the bootstrap admin. Whoever holds its token could act as every admin it set up, so
@@ -55,10 +56,10 @@ kill %1; wait %1; unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN
 .venv/bin/weirkey-server >> weirkey.log 2>&1 &
 curl -sSf --retry 120 --retry-delay 1 --retry-connrefused localhost:8000/healthz || tail weirkey.log
 export WEIRKEY_TOKEN=$(field token <<<"$OPS_NEW")
-DANA=$(uvx weirkey actors add dana --json)
-BOT=$(uvx weirkey actors add dana-bot --kind agent --owner $(jq -r .id <<<"$DANA") --json | jq -r .token)
+DANA=$(weirkey actors add dana --json)
+BOT=$(weirkey actors add dana-bot --kind agent --owner $(jq -r .id <<<"$DANA") --json | jq -r .token)
 DANA=$(jq -r .token <<<"$DANA")
-LEE=$(WEIRKEY_TOKEN=$(field token <<<"$SEC_NEW") uvx weirkey actors add lee --approver --json | jq -r .token)
+LEE=$(WEIRKEY_TOKEN=$(field token <<<"$SEC_NEW") weirkey actors add lee --approver --json | jq -r .token)
 ```
 
 Dana is a developer, Lee may approve other people's requests, and `dana-bot` is an AI agent that
@@ -69,7 +70,7 @@ bot's requests. With OIDC, people sign in with `weirkey login` instead (step 7).
 ## 3. The agent asks in plain language
 
 ```bash
-WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments deployment in staging"
+WEIRKEY_TOKEN=$BOT weirkey ask "restart the payments deployment in staging"
 ```
 
 ```text
@@ -91,9 +92,9 @@ built-in rules did this with no LLM; point `WEIRKEY_LLM_URL` at a model to handl
 ## 4. A second person approves it
 
 ```bash
-REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey list --json | jq -r '.[0].id')
-WEIRKEY_TOKEN=$DANA uvx weirkey approve $REQ    # error: 403: segregation of duties: ...
-WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ --comment "go ahead"
+REQ=$(WEIRKEY_TOKEN=$BOT weirkey list --json | jq -r '.[0].id')
+WEIRKEY_TOKEN=$DANA weirkey approve $REQ    # error: 403: segregation of duties: ...
+WEIRKEY_TOKEN=$LEE weirkey approve $REQ --comment "go ahead"
 ```
 
 Dana can't approve what her own agent asked for, and agents can't approve anything. Lee can.
@@ -101,8 +102,8 @@ Dana can't approve what her own agent asked for, and agents can't approve anythi
 ## 5. Read the evidence
 
 ```bash
-uvx weirkey evidence --request $REQ
-uvx weirkey verify      # valid: 15 events checked
+weirkey evidence --request $REQ
+weirkey verify      # valid: 15 events checked
 ```
 
 Every step, from the text to the AI proposal, the policy decision and the approval, is a
@@ -117,10 +118,10 @@ anything else in the deployment.
 ```bash
 kind create cluster --name weirkey
 kubectl --context kind-weirkey create deployment payments --image=nginx
-SYS=$(uvx weirkey systems add kind --kind kubernetes --environment dev --config '{"context": "kind-weirkey"}')
-REQ=$(WEIRKEY_TOKEN=$BOT uvx weirkey ask "restart the payments deployment" --system $SYS --json | jq -r .id)
-WEIRKEY_TOKEN=$LEE uvx weirkey approve $REQ
-WEIRKEY_TOKEN=$BOT uvx weirkey execute $REQ    # status: completed
+SYS=$(weirkey systems add kind --kind kubernetes --environment dev --config '{"context": "kind-weirkey"}')
+REQ=$(WEIRKEY_TOKEN=$BOT weirkey ask "restart the payments deployment" --system $SYS --json | jq -r .id)
+WEIRKEY_TOKEN=$LEE weirkey approve $REQ
+WEIRKEY_TOKEN=$BOT weirkey execute $REQ    # status: completed
 kubectl --context kind-weirkey get deployment payments -o jsonpath='{.spec.template.metadata.annotations}'
 ```
 

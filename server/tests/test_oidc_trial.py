@@ -60,6 +60,13 @@ def test_the_quickstart_needs_no_docker_or_identity_provider_before_kubernetes()
     assert "security.md#signing-in-without-oidc" in quickstart
 
 
+def test_the_quickstart_runs_the_cli_from_its_own_release() -> None:
+    """uvx reuses a cached CLI, which may predate `weirkey token new`."""
+    quickstart = QUICKSTART.read_text()
+    assert 'weirkey() { uvx "weirkey@$WEIRKEY_VERSION" "$@"; }' in quickstart
+    assert "uvx weirkey " not in quickstart
+
+
 def test_the_trial_realm_signs_in_as_weirkey_login_does() -> None:
     realm = json.loads(REALM.read_text())
     (client,) = realm["clients"]
