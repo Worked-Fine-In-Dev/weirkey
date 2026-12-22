@@ -17,6 +17,14 @@ changes, which are listed in an upgrade guide.
   or disabling the bootstrap admin through the API stopped it counting while the tokens it
   minted kept working, so whoever held the bootstrap token could set up a requester and an
   approver and approve their own request; see [Upgrading](docs/upgrading.md#approvals).
+- Admins can sign in without OIDC until a team's identity provider is ready, if
+  `WEIRKEY_ALLOW_ENROLLED_TOKENS=true` (off by default): each makes a token with
+  `weirkey token new`, and an admin enrolls only its SHA-256 with
+  `weirkey actors add NAME --token-sha256`. Enrolled tokens survive unsetting the bootstrap
+  token and count against the lockout warning. Since one person can enroll several admins and
+  approve their own requests, starting with the setting off revokes every enrolled token and every
+  token minted with one. OIDC stays the recommended sign-in; see
+  [Signing in without OIDC](docs/security.md#signing-in-without-oidc).
 - **Breaking, security fix:** unsetting `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` revokes every token
   the bootstrap token minted, directly or with a token it minted (such as those its admins
   issued with the tokens it created for them), recording `token.revoked` for each; tokens minted
@@ -25,8 +33,11 @@ changes, which are listed in an upgrade guide.
   create an approver with that admin and approve their own request. Admins now get credentials
   by signing in: configure OIDC, create the first admins with the bootstrap token, link their
   sign-ins, unset the token and sign in. With no OIDC, or no admin linked to it, the server
-  logs a warning that nobody can sign in. The quickstart and the end-to-end tests use a
-  throwaway local issuer, `scripts/dev-oidc.py`; see [Upgrading](docs/upgrading.md#approvals).
+  logs a warning that nobody can sign in. The quickstart, the end-to-end tests and an optional
+  Compose file (`docker-compose.keycloak.yml`) sign in with a trial Keycloak realm
+  (`deploy/keycloak`), its image pinned by digest; see [Upgrading](docs/upgrading.md#approvals).
+- OIDC sign-in documents Auth0, PingOne, Keycloak and Amazon Cognito next to Okta, Entra ID and
+  Google. Cognito has no device sign-in, so `weirkey login` doesn't work with it.
 - **Breaking, security fix:** approvals need `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` unset first. While
   the bootstrap admin holds a live token, Weirkey traces control through the admins it created
   like any other admin's, so a request can't be approved, run or collected when the bootstrap

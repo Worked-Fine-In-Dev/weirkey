@@ -355,7 +355,7 @@ export class Client {
     externalId?: string;
     admin?: boolean;
     approver?: boolean;
-  }): Promise<ActorWithToken> {
+  }): Promise<ActorWithToken & { token: string }> {
     const body: Schemas["ActorCreate"] = {
       name: actor.name,
       kind: actor.kind ?? "human",
@@ -364,6 +364,7 @@ export class Client {
       is_admin: actor.admin ?? false,
       is_approver: actor.approver ?? false,
     };
+    // The token is null only for an enrolled one (token_sha256), which this never sends.
     return this.#call("POST", "/v1/actors", { body });
   }
 

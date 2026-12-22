@@ -14,3 +14,37 @@ Gives Claude, Cursor or any MCP client tools to ask Weirkey for infrastructure a
    `request_access`, waits for an approver's decision in Slack or the CLI, then calls `execute_change`,
    and Weirkey makes exactly the approved restart. For read access such as logs it collects a
    short-lived kubeconfig with `get_credentials` and cancels the request when done.
+
+## VS Code
+
+For VS Code's `.vscode/mcp.json` configuration format, create
+the file in your workspace with the following content:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "weirkey-token",
+      "description": "Weirkey agent token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "weirkey": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "weirkey[mcp]", "weirkey", "mcp"],
+      "env": {
+        "WEIRKEY_API_URL": "http://localhost:8000",
+        "WEIRKEY_TOKEN": "${input:weirkey-token}"
+      }
+    }
+  }
+}
+```
+
+VS Code prompts for the agent's Weirkey token when needed.
+
+For newer Copilot configurations, see the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).

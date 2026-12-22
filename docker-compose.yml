@@ -37,6 +37,8 @@ services:
       WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:
       WEIRKEY_OIDC_ISSUER:
       WEIRKEY_OIDC_CLIENT_ID:
+      # Off unless set to true; read docs/security.md#signing-in-without-oidc first.
+      WEIRKEY_ALLOW_ENROLLED_TOKENS:
       WEIRKEY_EVIDENCE_KEY: ${WEIRKEY_EVIDENCE_KEY:?set WEIRKEY_EVIDENCE_KEY}
     ports:
       - "127.0.0.1:8000:8000"

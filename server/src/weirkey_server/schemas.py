@@ -47,6 +47,14 @@ class ActorCreate(BaseModel):
     token_expires_in_days: int | None = Field(
         default=None, ge=1, description="Lifetime of the first token; defaults to the server's."
     )
+    token_sha256: str | None = Field(
+        default=None,
+        pattern="^[0-9a-f]{64}$",
+        description=(
+            "Enroll a token the human made themselves (`weirkey token new`) by its SHA-256, "
+            "instead of minting one; needs WEIRKEY_ALLOW_ENROLLED_TOKENS=true."
+        ),
+    )
 
     @model_validator(mode="after")
     def _agents_have_owners(self) -> "ActorCreate":
@@ -131,7 +139,7 @@ class RevokedOut(BaseModel):
 
 
 class ActorWithToken(ActorOut):
-    token: str
+    token: str | None = Field(description="None when the token was enrolled by its hash.")
     token_expires_at: datetime | None
 
 

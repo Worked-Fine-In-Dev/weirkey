@@ -13,6 +13,7 @@ from weirkey_server.api.deps import (
     TokenDep,
 )
 from weirkey_server.auth import (
+    enroll_token,
     is_disabled,
     issue_token,
     lock_sign_in,
@@ -22,6 +23,7 @@ from weirkey_server.auth import (
     token_expiry,
 )
 from weirkey_server.bootstrap import is_bootstrap_admin, minted_with_bootstrap_token
+from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.lifecycle import ANY_ADMIN, credential_controller
 from weirkey_server.models import Actor, ActorKind, ApiToken
@@ -55,8 +57,10 @@ def create_actor(
             raise InvalidInputError("owner_id must reference a human actor")
         if owner.disabled and body.kind is ActorKind.AGENT:
             raise InvalidInputError("owner is disabled")
+    if body.token_sha256 is not None:
+        _check_enrollable(session, settings, body)
     actor = Actor(
-        **body.model_dump(exclude={"token_expires_in_days"}),
+        **body.model_dump(exclude={"token_expires_in_days", "token_sha256"}),
         created_by_id=admin.id,
         external_id_set_by_id=admin.id if body.external_id else None,
     )
@@ -65,14 +69,21 @@ def create_actor(
     record_control(session, actor, admin, "created")
     if actor.external_id:
         record_control(session, actor, admin, "external_id", actor.external_id)
-    token, row = issue_token(
-        session, actor, issued_by=admin, expires_at=expires_at, via_external_id=caller.sign_in
-    )
+    token: str | None = None
+    if body.token_sha256 is not None:
+        row = enroll_token(session, actor, admin, body.token_sha256, expires_at=expires_at)
+    else:
+        token, row = issue_token(
+            session, actor, issued_by=admin, expires_at=expires_at, via_external_id=caller.sign_in
+        )
     evidence.record(
         session,
         "actor.created",
         actor_id=admin.id,
-        payload={"actor": ActorOut.model_validate(actor).model_dump(mode="json")},
+        payload={
+            "actor": ActorOut.model_validate(actor).model_dump(mode="json"),
+            "token_enrolled": token is None,
+        },
     )
     session.commit()
     return ActorWithToken(
@@ -107,6 +118,7 @@ def rotate_my_token(
 
     The new token keeps the issuer and sign-in of the one used to rotate: whoever minted your
     token could have rotated it too, so rotating never makes it count as independently yours.
+    An enrolled token stays enrolled, so turning enrolled tokens off still revokes it.
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
@@ -120,6 +132,7 @@ def rotate_my_token(
         expires_at=expires_at,
         via_external_id=current.issued_via_external_id,
     )
+    row.enrolled_by_id = current.enrolled_by_id
     evidence.record(
         session,
         "token.rotated",
@@ -227,6 +240,21 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
     )
     session.commit()
     return RevokedOut(revoked=count)
+
+
+def _check_enrollable(session: Session, settings: Settings, body: ActorCreate) -> None:
+    if not settings.allow_enrolled_tokens:
+        raise InvalidInputError(
+            "enrolled tokens are off: sign in with OIDC, or set WEIRKEY_ALLOW_ENROLLED_TOKENS=true "
+            "after reading its risks in docs/security.md"
+        )
+    if body.kind is not ActorKind.HUMAN:
+        raise InvalidInputError("only humans enroll tokens; an agent's token comes from an admin")
+    taken = session.scalars(
+        select(ApiToken.id).where(ApiToken.token_hash == body.token_sha256)
+    ).first()
+    if taken is not None:
+        raise ConflictError("that token is already in use: make a new one with weirkey token new")
 
 
 def _refuse_bootstrap_admin(session: Session, actor: Actor) -> None:

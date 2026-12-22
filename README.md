@@ -109,7 +109,7 @@ ask and wait, but it has no way to approve. See the [MCP guide](docs/guides/mcp.
 | [Terraform executor](docs/guides/terraform.md) | Hand approved, plan-checked runs to HCP Terraform, Spacelift, Atlantis, CI/CD or Flux |
 | [Cloud resources](docs/guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
 | [Pipelines](docs/guides/pipelines.md) · [Agent frameworks](docs/guides/agents.md) | Ask for access from Airflow, Argo, Kubeflow, Databricks, cloud ML pipelines and agent frameworks |
-| [Web UI](docs/guides/web-ui.md) · [TypeScript SDK](docs/guides/sdk-typescript.md) · [Backstage](docs/guides/backstage.md) · [OIDC sign-in](docs/guides/oidc.md) | More ways in, and signing in with Okta, Entra ID or Google |
+| [Web UI](docs/guides/web-ui.md) · [TypeScript SDK](docs/guides/sdk-typescript.md) · [Backstage](docs/guides/backstage.md) · [OIDC sign-in](docs/guides/oidc.md) | More ways in, and signing in with your identity provider |
 | [Install](docs/deploy/install.md) · [Choose connectors](docs/deploy/connectors.md) · [Configuration](docs/reference/configuration.md) · [API](docs/reference/api.md) | Run it for your team, with only the integrations you use |
 | [Upgrading to 0.2](docs/upgrading.md) | Breaking changes since 0.1 |
 | [Development](docs/development.md) · [Releasing](docs/releasing.md) | Work on Weirkey |
