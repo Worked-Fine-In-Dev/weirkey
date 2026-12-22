@@ -299,7 +299,14 @@ jobs:
           grep -qx "  weirkey.dev/image-digest: $DIGEST" charts/weirkey/Chart.yaml
           echo "$REGISTRY_TOKEN" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           helm package charts/weirkey --destination dist
-          helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts
+          # GHCR can briefly 404 a manifest it just accepted, failing helm's tag step. Pushing the
+          # same package again only applies the tag; re-running the job would repackage it.
+          for attempt in 1 2 3; do
+            helm push "dist/weirkey-$VERSION.tgz" oci://ghcr.io/worked-fine-in-dev/charts && break
+            [[ $attempt == 3 ]] && exit 1
+            echo "::warning::helm push failed (attempt $attempt), retrying"
+            sleep $((attempt * 15))
+          done
 
   # Signed build provenance for the wheels and the image (verify with `gh attestation verify`).
   # A separate job without the `release` environment, so its OIDC token can't publish to PyPI.
