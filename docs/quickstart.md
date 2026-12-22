@@ -138,6 +138,23 @@ their sign-ins with the bootstrap token, and leave `WEIRKEY_ALLOW_ENROLLED_TOKEN
 [Install](deploy/install.md). To try sign-in on your laptop first, run the trial Keycloak realm
 with Docker Compose: [Try it with Keycloak](guides/oidc.md#try-it-with-keycloak).
 
+## Troubleshooting
+
+- **Port 8000 is already in use.** Start the server on another free port, for example
+  `.venv/bin/weirkey-server --port 8001 > weirkey.log 2>&1 &`, and run `export WEIRKEY_API_URL=http://localhost:8001`
+  before running the CLI. Use the same port in the health check and API docs URL.
+- **The first run is slow or the connection is refused.** `uvx` downloads the packages
+  on first use. Wait for the health check in step 1 to succeed. If it still fails,
+  check `weirkey.log`.
+- **Approval returns 403.** The errors `only humans can approve requests` and
+  `segregation of duties: you cannot approve your own request` are expected.
+  Use an independent human approver, as shown in step 4.
+- **`weirkey verify` fails after restarting.** Existing evidence is signed with the
+  original `WEIRKEY_EVIDENCE_KEY`. Keep that key when reusing a database, or start
+  each fresh quickstart run in a new directory as shown in step 1.
+- **`kind create cluster` fails.** Step 6 requires kind and a running Docker daemon.
+  Run `kind version` and `docker info` to check both before creating the cluster.
+
 ## Next
 
 - Connect an agent: [MCP server](guides/mcp.md) for Claude, Cursor and other MCP clients, or
