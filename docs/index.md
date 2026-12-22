@@ -1,13 +1,10 @@
 # Weirkey
 
-**Your coding agent needs to restart a pod or read its logs. It asks, you approve, and its
-access ends on its own.**
+**Let AI agents change production without handing them your credentials.**
 
-Weirkey is the control plane for AI-driven infrastructure operations. Agents and developers
-ask in plain language. Deterministic OPA policy decides, and a second person approves when
-needed. Weirkey then makes the approved change itself, or issues credentials that cover only
-the approved objects and expire with the approval. Every step lands in a tamper-evident
-evidence log.
+Your agent asks in plain language: restart a pod, apply a Terraform plan, create a bucket.
+Policy checks it, a teammate approves, and Weirkey makes the change or hands out access that
+ends on its own. The evidence log shows who asked, who approved and what ran.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
