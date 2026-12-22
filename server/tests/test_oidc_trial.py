@@ -1,4 +1,4 @@
-"""The trial Keycloak realm the quickstart, Compose and the end-to-end tests sign in with."""
+"""The trial Keycloak realm Compose and the end-to-end tests sign in with."""
 
 import json
 import re
@@ -21,12 +21,6 @@ COMPOSE = ROOT / "docker-compose.keycloak.yml"
 PINNED_KEYCLOAK = re.compile(r"quay\.io/keycloak/keycloak:[\w.]+@sha256:[0-9a-f]{64}")
 
 
-def _heredoc(text: str, name: str) -> str:
-    found = re.search(rf"cat >\s*\S*{re.escape(name)}\"? <<'(\w+)'\n(.*?)\n\1\n", text, re.DOTALL)
-    assert found, f"no heredoc writing {name}"
-    return found[2]
-
-
 def test_nothing_runs_a_script_it_downloaded_from_the_repository() -> None:
     docs = [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]
     workflows = list((ROOT / ".github").rglob("*.yml"))
@@ -42,7 +36,7 @@ def test_nothing_runs_a_script_it_downloaded_from_the_repository() -> None:
 
 def test_every_keycloak_is_the_same_image_pinned_by_digest() -> None:
     refs = set()
-    for path in (QUICKSTART, E2E, COMPOSE):
+    for path in (E2E, COMPOSE):
         text = path.read_text()
         mentions = re.findall(r"quay\.io/keycloak/keycloak\S*", text)
         assert mentions, path.relative_to(ROOT)
@@ -54,10 +48,16 @@ def test_every_keycloak_is_the_same_image_pinned_by_digest() -> None:
     assert len(refs) == 1, refs
 
 
-def test_the_quickstart_imports_the_trial_realm() -> None:
+def test_the_quickstart_needs_no_docker_or_identity_provider_before_kubernetes() -> None:
+    """Admins sign in with tokens they enrolled, so steps 1-5 need only the server."""
     quickstart = QUICKSTART.read_text()
-    assert json.loads(_heredoc(quickstart, "weirkey-realm.json")) == json.loads(REALM.read_text())
-    assert _heredoc(quickstart, "openssl.cnf") == _heredoc(CERTS.read_text(), "openssl.cnf")
+    before_kind = quickstart[quickstart.index("## 1.") : quickstart.index("## 6.")]
+    for needs in ("docker", "keycloak", "WEIRKEY_OIDC_ISSUER", "SSL_CERT_FILE"):
+        assert needs.lower() not in before_kind.lower(), needs
+    assert "export WEIRKEY_ALLOW_ENROLLED_TOKENS=true" in before_kind
+    assert before_kind.count("--admin --token-sha256") == 2
+    assert "unset WEIRKEY_BOOTSTRAP_ADMIN_TOKEN" in before_kind
+    assert "security.md#signing-in-without-oidc" in quickstart
 
 
 def test_the_trial_realm_signs_in_as_weirkey_login_does() -> None:
@@ -67,7 +67,7 @@ def test_the_trial_realm_signs_in_as_weirkey_login_does() -> None:
     assert client["publicClient"] is True
     assert client["attributes"]["oauth2.device.authorization.grant.enabled"] == "true"
     assert client["attributes"]["pkce.code.challenge.method"] == "S256"
-    docs = QUICKSTART.read_text() + (ROOT / "docs" / "guides" / "oidc.md").read_text()
+    docs = (ROOT / "docs" / "guides" / "oidc.md").read_text()
     for user in realm["users"]:
         assert f"oidc:{user['id']}" in docs, user["username"]
 
@@ -103,6 +103,6 @@ def test_the_trial_certificate_passes_strict_verification(tmp_path: Path) -> Non
 
 def test_weirkey_trusts_the_public_roots_too() -> None:
     """SSL_CERT_FILE replaces the roots, so the trial CA alone would break other HTTPS calls."""
-    for path in (QUICKSTART, E2E, COMPOSE):
+    for path in (E2E, COMPOSE):
         for value in re.findall(r"SSL_CERT_FILE[=:] ?(\S+)", path.read_text()):
             assert value.endswith("ca-bundle.pem"), f"{path.relative_to(ROOT)}: {value}"

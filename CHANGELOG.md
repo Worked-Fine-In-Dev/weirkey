@@ -6,6 +6,9 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- The [quickstart](docs/quickstart.md) needs no Docker or identity provider until its optional
+  Kubernetes step: its admins sign in with enrolled tokens (`WEIRKEY_ALLOW_ENROLLED_TOKENS=true`,
+  for the trial only), and a last step points your team to OIDC and the trial Keycloak realm.
 - **Breaking, security fix:** a token minted with `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, directly or
   with a token it minted, through no sign-in, can't link sign-ins (`external_id` on
   `POST /v1/actors` or `PATCH /v1/actors/{id}`), even its own: only the bootstrap admin links
@@ -33,9 +36,9 @@ changes, which are listed in an upgrade guide.
   create an approver with that admin and approve their own request. Admins now get credentials
   by signing in: configure OIDC, create the first admins with the bootstrap token, link their
   sign-ins, unset the token and sign in. With no OIDC, or no admin linked to it, the server
-  logs a warning that nobody can sign in. The quickstart, the end-to-end tests and an optional
-  Compose file (`docker-compose.keycloak.yml`) sign in with a trial Keycloak realm
-  (`deploy/keycloak`), its image pinned by digest; see [Upgrading](docs/upgrading.md#approvals).
+  logs a warning that nobody can sign in. The end-to-end tests and an optional Compose file
+  (`docker-compose.keycloak.yml`) sign in with a trial Keycloak realm (`deploy/keycloak`), its
+  image pinned by digest; see [Upgrading](docs/upgrading.md#approvals).
 - OIDC sign-in documents Auth0, PingOne, Keycloak and Amazon Cognito next to Okta, Entra ID and
   Google. Cognito has no device sign-in, so `weirkey login` doesn't work with it.
 - **Breaking, security fix:** approvals need `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` unset first. While
