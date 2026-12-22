@@ -6,7 +6,7 @@ denial fails the step. If nobody decides within `timeout` seconds, or the job is
 request is cancelled too, so a late approval can't grant access to a pipeline that has stopped.
 
 ```yaml
-- uses: Worked-Fine-In-Dev/weirkey/actions/gate@v0.3.0   # pin a commit SHA in production
+- uses: Worked-Fine-In-Dev/weirkey/actions/gate@v0.4.0   # pin a commit SHA in production
   with:
     api-url: https://weirkey.example.com
     token: ${{ secrets.WEIRKEY_TOKEN }}
