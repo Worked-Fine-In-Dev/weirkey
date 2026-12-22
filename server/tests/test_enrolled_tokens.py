@@ -225,6 +225,21 @@ def test_unset_keeps_an_enrolled_token_when_the_bootstrap_admin_minted_another(
     assert client.get("/v1/actors/me", headers=auth(minted.json()["token"])).status_code == 401
 
 
+def test_enrolled_admins_link_sign_ins_but_not_with_a_bootstrap_minted_token(
+    client: TestClient,
+) -> None:
+    """Only its holder ever had an enrolled token, so it links sign-ins like a sign-in would; a
+    token the bootstrap admin minted the same admin still can't."""
+    ops, token = _enroll(client, "ops", is_admin=True)
+    minted = client.post(f"/v1/actors/{ops['id']}/tokens").json()["token"]
+    r = _human(client, "r")
+    body = {"external_id": "oidc:00u-r"}
+    refused = client.patch(f"/v1/actors/{r['id']}", json=body, headers=auth(minted))
+    assert refused.status_code == 422, refused.text
+    linked = client.patch(f"/v1/actors/{r['id']}", json=body, headers=auth(token))
+    assert linked.status_code == 200, linked.text
+
+
 def test_add_actor_refuses_a_minted_token_when_enrolling() -> None:
     import httpx
 

@@ -8,7 +8,11 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from weirkey_server import evidence
-from weirkey_server.bootstrap import BOOTSTRAP_EXTERNAL_ID, bootstrap_admin
+from weirkey_server.bootstrap import (
+    BOOTSTRAP_EXTERNAL_ID,
+    bootstrap_admin,
+    bootstrap_chain_is_live,
+)
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, ForbiddenError, InvalidInputError, NotFoundError
 from weirkey_server.intake import Candidate, NoProposal, Outcome, Proposal, Proposer
@@ -175,15 +179,10 @@ def _identity_controllers(session: Session, actor: Actor) -> set[str]:
 
 
 def _live_bootstrap_admin_id(session: Session) -> str | None:
-    """The bootstrap admin's id while it holds a token that still works, else None."""
+    """The bootstrap admin's id while it, or anyone it minted a token for through no sign-in,
+    holds such a token that still works, else None."""
     root = bootstrap_admin(session)
-    if root is None:
-        return None
-    now = utcnow()
-    live = session.scalars(
-        select(ApiToken.expires_at).where(ApiToken.actor_id == root.id, ApiToken.revoked.is_(False))
-    ).all()
-    return root.id if any(e is None or e > now for e in live) else None
+    return root.id if root is not None and bootstrap_chain_is_live(session, root) else None
 
 
 def controller_closure(session: Session, direct: Iterable[str | None]) -> set[str]:
@@ -192,8 +191,10 @@ def controller_closure(session: Session, direct: Iterable[str | None]) -> set[st
     Follows control recursively: whoever could act as a controller could have minted or linked
     the credential as them. An actor nobody else controls, such as the bootstrap admin that
     created every first admin, is a root of trust and counts only as a direct controller. The
-    bootstrap admin stops being one while it holds a live token: whoever holds that token could
-    act as every admin it set up, so it counts like any other controller until it is unset.
+    bootstrap admin stops being one while it, or anyone it minted a token for through no
+    sign-in, holds such a live token: whoever holds the bootstrap token could act as every admin
+    it set up, so it counts like any other controller until it is unset. Only it links sign-ins
+    with those tokens, so a sign-in left once they are revoked names it as a direct controller.
     """
     live_root = _live_bootstrap_admin_id(session)
     found = {c for c in direct if c is not None}

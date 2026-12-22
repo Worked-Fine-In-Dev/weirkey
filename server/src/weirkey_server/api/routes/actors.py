@@ -22,7 +22,7 @@ from weirkey_server.auth import (
     revoke_tokens,
     token_expiry,
 )
-from weirkey_server.bootstrap import is_bootstrap_admin
+from weirkey_server.bootstrap import is_bootstrap_admin, minted_with_bootstrap_token
 from weirkey_server.config import Settings
 from weirkey_server.errors import ConflictError, InvalidInputError, NotFoundError
 from weirkey_server.lifecycle import ANY_ADMIN, credential_controller
@@ -49,6 +49,8 @@ def create_actor(
     lock_sign_in(session, caller.sign_in)
     expires_at = token_expiry(settings, body.token_expires_in_days)
     _check_external_id_free(session, body.external_id)
+    if body.external_id:
+        _refuse_linking_with_bootstrap_chain(session, caller)
     if body.owner_id is not None:
         owner = session.get(Actor, body.owner_id)
         if owner is None or owner.kind is not ActorKind.HUMAN:
@@ -155,6 +157,10 @@ def update_actor(
         raise InvalidInputError(
             "the bootstrap admin can't have a sign-in; link it to an admin you created"
         )
+    if linking:
+        _refuse_linking_with_bootstrap_chain(session, caller)
+    if changes.get("disabled"):
+        _refuse_bootstrap_admin(session, actor)
     linker = _own_credential_setter(session, caller) if linking and actor.id == admin.id else admin
     if "external_id" in changes and changes["external_id"] != actor.external_id:
         _check_external_id_free(session, changes["external_id"])
@@ -227,6 +233,7 @@ def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> 
     actor = _get(session, actor_id)
     if actor.id == admin.id:
         raise InvalidInputError("rotate your own token with POST /v1/actors/me/tokens instead")
+    _refuse_bootstrap_admin(session, actor)
     count = revoke_tokens(session, actor)
     evidence.record(
         session, "token.revoked", actor_id=admin.id, payload={"for_actor": actor.id, "count": count}
@@ -251,11 +258,26 @@ def _check_enrollable(session: Session, settings: Settings, body: ActorCreate) -
 
 
 def _refuse_bootstrap_admin(session: Session, actor: Actor) -> None:
-    """Its only credential is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN, so unsetting that retires it."""
+    """Its only credential is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN, so unsetting that retires it, and
+    revokes every token it minted. Revoking or disabling it here would leave those working."""
     if is_bootstrap_admin(session, actor):
         raise InvalidInputError(
             "the bootstrap admin's only token is WEIRKEY_BOOTSTRAP_ADMIN_TOKEN; change that "
-            "variable to rotate it"
+            "variable to rotate it, or unset it to retire the bootstrap admin"
+        )
+
+
+def _refuse_linking_with_bootstrap_chain(session: Session, caller: Caller) -> None:
+    """Whoever holds the bootstrap token could have used a token it minted, so only the
+    bootstrap admin itself links sign-ins with one: it then stays their visible linker after
+    the token is unset, instead of an admin it set up."""
+    if minted_with_bootstrap_token(session, caller.token) and not is_bootstrap_admin(
+        session, caller.actor
+    ):
+        raise InvalidInputError(
+            "this token was minted with WEIRKEY_BOOTSTRAP_ADMIN_TOKEN, so it can't link "
+            "sign-ins; link them with the bootstrap token, or sign in and use a token minted "
+            "through your sign-in"
         )
 
 

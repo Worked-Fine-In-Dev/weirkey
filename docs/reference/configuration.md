@@ -94,8 +94,11 @@ through the admins it created. While the variable is set, it is traced like any 
 so nothing the bootstrap admin set up, directly or through those admins, on both the request's
 and the approver's side can be approved, run or collected: approvals need it unset first. It can't
 approve requests, its requests (and its agents') can't be approved, and it can't rotate its
-token, mint itself tokens or have a sign-in linked: its only credential is
-`WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the variable to rotate it). Since it can act as anyone
+token, mint itself tokens, have a sign-in linked, have its tokens revoked or be disabled: its
+only credential is `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN` (change the variable to rotate it, unset it
+to retire it). It counts while any token it minted, directly or with a token it minted,
+through no sign-in, still works, and such tokens can't link sign-ins: link the first admins'
+sign-ins with the bootstrap token itself, so it stays their visible linker. Since it can act as anyone
 it set up, use the bootstrap token only to create the first admins, then unset
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`: on the next start Weirkey revokes every token the bootstrap
 token minted, directly or with a token it minted, and unlinks any sign-in the bootstrap admin

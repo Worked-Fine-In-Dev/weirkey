@@ -33,6 +33,16 @@ change. Read this before upgrading a 0.1 deployment.
   token, link their sign-ins (`--external-id oidc:<sub>`), then unset it and sign in. With no
   OIDC or no linked admin, the server warns that nobody can sign in; set the token again (a new
   value) to recover. Have the admins reissue tokens set up through bootstrap-issued ones.
+- **Breaking: tokens the bootstrap token minted can't link sign-ins,** directly or through a
+  token it minted, unless minted through a sign-in: setting `external_id` with one, even an
+  admin's own, returns 422. Link sign-ins with the bootstrap token itself, or sign in first.
+  Its tokens can't be revoked (`DELETE /v1/actors/{id}/tokens`) nor the bootstrap admin
+  disabled through the API: change or unset `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`. Sign-ins linked
+  before upgrading by an admin the bootstrap admin created, while the variable was set, may
+  have been linked with such a token: check the `actor.created` and `actor.updated` events
+  from that time and have an admin it doesn't involve relink or unlink any that weren't the
+  admin's own sign-in. If the bootstrap admin's tokens were revoked or it was disabled through
+  the API, unset the variable and restart to revoke what it minted.
 - **The bootstrap admin's own requests can't be approved.** Make requests as an admin it created.
   A token an admin minted for itself, or a sign-in it linked for itself, counts as set up by
   whoever set up the credential it used; tokens minted that way before upgrading count as set

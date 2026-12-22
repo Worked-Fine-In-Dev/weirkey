@@ -99,6 +99,11 @@ def _minted_by(session: Session, holders: set[str]) -> list[ApiToken]:
 
     An enrolled token was minted by no one (its holder made it), so it isn't one of them.
     """
+    return _mint_chain(session, holders)[1]
+
+
+def _mint_chain(session: Session, holders: set[str]) -> tuple[set[str], list[ApiToken]]:
+    """``holders`` and everyone they minted a token for (see ``_minted_by``), and those tokens."""
     holders = set(holders)
     frontier = set(holders)
     found: dict[str, ApiToken] = {}
@@ -116,7 +121,32 @@ def _minted_by(session: Session, holders: set[str]) -> list[ApiToken]:
             if token.actor_id not in holders:
                 holders.add(token.actor_id)
                 frontier.add(token.actor_id)
-    return list(found.values())
+    return holders, list(found.values())
+
+
+def minted_with_bootstrap_token(session: Session, token: ApiToken | None) -> bool:
+    """Whether ``token`` is the bootstrap admin's, or was minted with a token that was, through
+    no sign-in: whoever holds the bootstrap token could have used it. An enrolled token isn't:
+    only its holder ever had it."""
+    if token is None or token.issued_via_external_id is not None or token.enrolled_by_id:
+        return False
+    admin = bootstrap_admin(session)
+    if admin is None:
+        return False
+    if token.actor_id == admin.id or token.issued_by_id is None:
+        return True
+    return token.issued_by_id in _mint_chain(session, {admin.id})[0]
+
+
+def bootstrap_chain_is_live(session: Session, admin: Actor) -> bool:
+    """Whether the bootstrap admin, or anyone it minted a token for through no sign-in, holds
+    such a token that still works: whoever holds the bootstrap token could use it."""
+    now = utcnow()
+    held = session.scalars(
+        select(ApiToken).where(ApiToken.actor_id == admin.id, ApiToken.revoked.is_(False))
+    ).all()
+    tokens = [*held, *_minted_with_bootstrap_token(session, admin)]
+    return any(not t.revoked and (t.expires_at is None or t.expires_at > now) for t in tokens)
 
 
 def _revoke(session: Session, tokens: list[ApiToken], reason: str) -> None:

@@ -43,7 +43,11 @@ describes.
   Use it only to create the first admins and link them to their OIDC sign-ins, then unset the
   variable: Weirkey then revokes every token the bootstrap token minted, directly or through
   the admins it created, since whoever held it saw them, and unlinks any sign-in it has.
-  Admins sign in for new credentials, and approvals work. With no OIDC, or no admin linked,
+  Admins sign in for new credentials, and approvals work. Tokens the bootstrap token minted,
+  directly or through those admins, can't link sign-ins, so a sign-in left after the unset was
+  linked by the bootstrap admin itself or through an admin's sign-in, and names that linker.
+  Its tokens can't be revoked, nor the admin disabled, through the API: that would leave the
+  tokens it minted working. Until they are all revoked, it counts like any other controller. With no OIDC, or no admin linked,
   nobody can sign in; the server warns, and setting the token again recovers.
 - **Sock-puppet admins, when enrolled tokens are on.** With
   `WEIRKEY_ALLOW_ENROLLED_TOKENS=true`, whoever enrolls admins decides who they are, and Weirkey

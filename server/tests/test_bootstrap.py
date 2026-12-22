@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -8,10 +10,13 @@ from sqlalchemy.orm import Session
 from tests.conftest import ADMIN_TOKEN, BOOTSTRAP_TOKEN, auth
 from tests.test_api import SCOPE
 from tests.test_execution import FakeExecutor
+from tests.test_oidc import CLIENT_ID, ISSUER, StaticJWKS, discovery, id_token, make_app
 from weirkey_server.auth import actor_for_token, issue_token
 from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings
-from weirkey_server.models import Actor, ActorKind, EvidenceEvent
+from weirkey_server.db import Base
+from weirkey_server.models import Actor, ActorKind, ApiToken, EvidenceEvent
+from weirkey_server.oidc import OidcAuth
 
 ONE = "wk_one_" + "1" * 32
 TWO = "wk_two_" + "2" * 32
@@ -250,8 +255,8 @@ def test_self_minted_token_keeps_its_issuer(
 def test_self_linked_sign_in_keeps_who_set_up_the_caller(
     client: TestClient, session: Session
 ) -> None:
-    me = client.get("/v1/actors/me").json()
-    carol = _admin(client, "carol")
+    root = client.get("/v1/actors/me", headers=auth(ADMIN_TOKEN)).json()
+    carol = _admin(client, "carol", headers=auth(ADMIN_TOKEN))
     r = client.patch(
         f"/v1/actors/{carol['id']}",
         json={"external_id": "slack:UCAROL"},
@@ -259,7 +264,7 @@ def test_self_linked_sign_in_keeps_who_set_up_the_caller(
     )
     assert r.status_code == 200, r.text
     linked = session.get(Actor, carol["id"])
-    assert linked is not None and linked.external_id_set_by_id == me["id"]
+    assert linked is not None and linked.external_id_set_by_id == root["id"]
 
 
 def _human(
@@ -361,6 +366,110 @@ def test_live_bootstrap_admin_blocks_approving_and_collecting(
     assert _approve(client, rid, lead["token"]).status_code == 401
     ensure_bootstrap_admin(session, _with_token(settings, TWO))  # set again
     assert _collect(client, rid, r["token"]).status_code == 401, "set again revives nothing"
+
+
+def test_bootstrap_admins_tokens_cant_be_revoked_through_the_api(
+    client: TestClient,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Revoking them would leave the tokens it minted working, and stop it counting."""
+    root = client.get("/v1/actors/me").json()
+    r = _human(client, "r")
+    helper = _admin(client, "helper")
+    lead = _human(client, "lead", headers=auth(helper["token"]), approver=True)
+    rid = _submit(client, staging, r["token"])
+
+    revoked = client.delete(f"/v1/actors/{root['id']}/tokens", headers=auth(helper["token"]))
+    assert revoked.status_code == 422 and "unset it" in revoked.json()["detail"], revoked.text
+    assert client.get("/v1/actors/me").status_code == 200
+    _refused(_approve(client, rid, lead["token"]))
+
+
+def test_bootstrap_admin_cant_be_disabled_through_the_api(
+    client: TestClient,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    root = client.get("/v1/actors/me").json()
+    r = _human(client, "r")
+    helper = _admin(client, "helper")
+    lead = _human(client, "lead", headers=auth(helper["token"]), approver=True)
+    rid = _submit(client, staging, r["token"])
+
+    disabled = client.patch(
+        f"/v1/actors/{root['id']}", json={"disabled": True}, headers=auth(helper["token"])
+    )
+    assert disabled.status_code == 422 and "unset it" in disabled.json()["detail"], disabled.text
+    assert client.get("/v1/actors/me").status_code == 200
+    _refused(_approve(client, rid, lead["token"]))
+
+
+def test_bootstrap_admin_counts_while_tokens_it_minted_work(
+    client: TestClient,
+    session: Session,
+    staging,  # type: ignore[no-untyped-def]
+) -> None:
+    """Even once its own token is revoked, as the API allowed before."""
+    root = client.get("/v1/actors/me").json()
+    r = _human(client, "r")
+    helper = _admin(client, "helper")
+    lead = _human(client, "lead", headers=auth(helper["token"]), approver=True)
+    rid = _submit(client, staging, r["token"])
+    for token in session.scalars(select(ApiToken).where(ApiToken.actor_id == root["id"])):
+        token.revoked = True
+    session.commit()
+
+    assert client.get("/v1/actors/me").status_code == 401
+    _refused(_approve(client, rid, lead["token"]))
+
+
+@pytest.fixture
+def oidc_client(settings: Settings) -> Iterator[TestClient]:
+    """Signed in as the bootstrap admin, on a server with OIDC sign-in."""
+    oidc = OidcAuth(ISSUER, CLIENT_ID, jwks=StaticJWKS(), http=discovery(ISSUER, []))
+    app = make_app(settings, oidc)
+    with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {BOOTSTRAP_TOKEN}"
+        yield c
+    Base.metadata.drop_all(app.state.engine)
+
+
+def test_admins_it_created_cant_link_sign_ins_with_its_tokens(
+    oidc_client: TestClient, settings: Settings
+) -> None:
+    """Sign-ins linked by two admins it created, with the tokens it minted them, would look
+    independent once those tokens are revoked: whoever held the bootstrap token could have
+    linked both to themselves. Only the bootstrap admin itself links them, and stays their
+    linker."""
+    client = oidc_client
+    a1, a2 = _admin(client, "a1"), _admin(client, "a2")
+    created = client.post(
+        "/v1/actors",
+        json={"name": "r", "kind": "human", "external_id": "oidc:00u-r"},
+        headers=auth(a1["token"]),
+    )
+    assert created.status_code == 422, created.text
+    r = _human(client, "r", headers=auth(a1["token"]))
+    x = _human(client, "x", headers=auth(a2["token"]), approver=True)
+    for who, admin in ((r, a1), (x, a2)):
+        url = f"/v1/actors/{who['id']}"
+        body = {"external_id": f"oidc:00u-{who['name']}"}
+        linked = client.patch(url, json=body, headers=auth(admin["token"]))
+        assert linked.status_code == 422, linked.text
+        own = client.patch(f"/v1/actors/{admin['id']}", json=body, headers=auth(admin["token"]))
+        assert own.status_code == 422, own.text
+        assert client.patch(url, json=body).status_code == 200  # the bootstrap admin links it
+    staging = client.post(
+        "/v1/systems", json={"name": "stg", "kind": "kubernetes", "environment": "staging"}
+    ).json()
+    rid = _submit(client, staging, id_token("00u-r"))
+
+    with client.app.state.session_factory() as session:  # type: ignore[attr-defined]
+        ensure_bootstrap_admin(
+            session, settings.model_copy(update={"bootstrap_admin_token": None}), oidc=True
+        )
+    for admin in (a1, a2):
+        assert client.get("/v1/actors/me", headers=auth(admin["token"])).status_code == 401
+    _refused(_approve(client, rid, id_token("00u-x")))
 
 
 def _revoked_for(session: Session, actor_id: str) -> int:

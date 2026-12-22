@@ -6,6 +6,17 @@ changes, which are listed in an upgrade guide.
 
 ## Unreleased
 
+- **Breaking, security fix:** a token minted with `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, directly or
+  with a token it minted, through no sign-in, can't link sign-ins (`external_id` on
+  `POST /v1/actors` or `PATCH /v1/actors/{id}`), even its own: only the bootstrap admin links
+  them with the bootstrap token, or an admin through a sign-in. The bootstrap admin's tokens
+  can't be revoked (`DELETE /v1/actors/{id}/tokens`) or the admin disabled through the API;
+  change or unset the variable instead. It also counts as a controller while any token it
+  minted through no sign-in still works, not only its own. Before, sign-ins two admins it
+  created linked with those tokens looked independent once the token was unset, and revoking
+  or disabling the bootstrap admin through the API stopped it counting while the tokens it
+  minted kept working, so whoever held the bootstrap token could set up a requester and an
+  approver and approve their own request; see [Upgrading](docs/upgrading.md#approvals).
 - Admins can sign in without OIDC until a team's identity provider is ready, if
   `WEIRKEY_ALLOW_ENROLLED_TOKENS=true` (off by default): each makes a token with
   `weirkey token new`, and an admin enrolls only its SHA-256 with
