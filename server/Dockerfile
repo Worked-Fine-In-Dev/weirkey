@@ -1,7 +1,7 @@
 # A named stage, so Dependabot (which reads FROM lines) keeps uv updated.
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
-FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3 AS build
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b AS build
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -26,7 +26,7 @@ RUN uv build --package weirkey-server --wheel --out-dir /tmp/dist \
     && uv pip install --python .venv/bin/python --no-deps /tmp/dist/*.whl
 
 # Runtime image: no uv or pip, OS packages patched at build time.
-FROM python:3.15-alpine@sha256:b46dfd4fb463bacd6f036b9d3aa7022cd407eefcee67e238ae25d8ce5817b4e3
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # git commits approved changes for systems with config.gitops.
 RUN apk upgrade --no-cache \
