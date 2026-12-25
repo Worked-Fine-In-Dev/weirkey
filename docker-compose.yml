@@ -17,7 +17,7 @@ services:
   # Localhost only, inside the api container's network namespace: OPA's API is
   # unauthenticated and can replace policies.
   opa:
-    image: openpolicyagent/opa:1.23.2@sha256:f57f4160734681b7214bc24d9f39492de30aef329159fda6fed053b5b0ad8363
+    image: openpolicyagent/opa:1.23.3@sha256:012b67c82077e3cefb3e461a619d76f02edc1ecac8bb6c5eb1488946ecf92b74
     command: ["run", "--server", "--addr=127.0.0.1:8181", "/policies"]
     network_mode: "service:api"
     volumes:
