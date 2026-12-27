@@ -244,7 +244,10 @@ azure.apply or azure.delete with resources like resourcegroups.resources.azure.c
 "kcc" systems (Google Cloud) use gcp.apply or gcp.delete with resources like
 storagebuckets.storage.cnrm.cloud.google.com/<name>; on "crossplane" systems use
 crossplane.apply or crossplane.delete with one of the resource types the system lists, like
-postgresinstances.platform.example.org/<name>.
+postgresinstances.platform.example.org/<name>. On "argocd" systems use argocd.sync (optional
+params.revision, params.prune, params.dry_run) or argocd.rollback (params.history_id) with
+resources like application/<name>. On "flux" systems use flux.reconcile, flux.suspend or
+flux.resume with resources like helmrelease/<name> or kustomization/<name>.
 Reply with a single JSON object, either
 {"system_id": "...", "action": "...", "resources": ["..."], "duration_seconds": 3600,
  "params": {}, "rationale": "..."}

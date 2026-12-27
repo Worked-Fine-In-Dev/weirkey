@@ -46,6 +46,8 @@ def test_unset_enables_every_builtin() -> None:
     assert select(None) == [
         Connector("kubernetes"),
         Connector("terraform", tuple(RUNNERS)),
+        Connector("argocd"),
+        Connector("flux"),
         Connector("ack"),
         Connector("aso"),
         Connector("kcc"),
@@ -215,7 +217,9 @@ def test_cli_lists_connectors(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> N
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == ["kubernetes", "enabled"]
     assert lines[1].split() == ["terraform", "enabled", "(runners:", "flux)"]
-    assert lines[2].split() == ["ack", "off"]
+    assert lines[2].split() == ["argocd", "off"]
+    assert lines[3].split() == ["flux", "off"]
+    assert lines[4].split() == ["ack", "off"]
     assert lines[-1].split() == ["acme", "off", "[plugin]"]
 
 

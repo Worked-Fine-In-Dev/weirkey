@@ -1,12 +1,14 @@
 # Choose connectors
 
 A connector is the code that carries out approved requests on one kind of system. Weirkey has
-six built in, each named after the `kind` of the systems it serves:
+eight built in, each named after the `kind` of the systems it serves:
 
 | Connector    | Systems it serves |
 |--------------|-------------------|
 | `kubernetes` | [Restarts, scaling and scoped log access](../guides/kubernetes.md) |
 | `terraform`  | [Plan-checked runs on your Terraform runners](../guides/terraform.md) |
+| `argocd`     | [Approved Argo CD Application syncs and rollbacks (Helm, Kustomize, YAML)](../guides/gitops.md#argo-cd-kind-argocd) |
+| `flux`       | [Approved Flux HelmRelease and Kustomization reconcile, suspend, and resume](../guides/gitops.md#flux-kind-flux) |
 | `ack`        | [AWS resources through ACK](../guides/cloud-controllers.md) |
 | `aso`        | [Azure resources through Azure Service Operator](../guides/cloud-controllers.md) |
 | `kcc`        | [Google Cloud resources through Config Connector](../guides/cloud-controllers.md) |
@@ -33,6 +35,7 @@ example to gate a deploy with the [GitHub Action](../guides/github-action.md).
 | You want                                  | `WEIRKEY_CONNECTORS`                  |
 |-------------------------------------------|---------------------------------------|
 | Short-lived Kubernetes access and restarts | `kubernetes`                         |
+| Approved Argo CD or Flux GitOps deploys   | `argocd` or `flux`                    |
 | Approved Terraform runs from GitHub Actions | `terraform:github-actions`          |
 | Approved Terraform runs on HCP Terraform  | `terraform:hcp-terraform`             |
 | AWS resources through ACK and Argo CD     | `ack`                                 |
@@ -48,6 +51,8 @@ enables it, without starting the server:
 $ WEIRKEY_CONNECTORS=kubernetes,terraform:flux weirkey-server connectors
 kubernetes   enabled
 terraform    enabled (runners: flux)
+argocd       off
+flux         off
 ack          off
 aso          off
 kcc          off
@@ -68,7 +73,8 @@ helm upgrade --install weirkey oci://ghcr.io/worked-fine-in-dev/charts/weirkey -
 
 The chart's permissions are already opt-in: `rbac.namespaces` for `kubernetes`,
 `rbac.tektonNamespaces`, `rbac.argoNamespaces` and `rbac.fluxTerraforms` for those Terraform
-runners, and `rbac.cloudResources` and `rbac.gitopsCloudResources` for `ack`, `aso`, `kcc` and `crossplane`.
+runners, `rbac.fluxApps` for the `flux` connector, and `rbac.cloudResources` and
+`rbac.gitopsCloudResources` for `ack`, `aso`, `kcc` and `crossplane`.
 Set only the ones for the connectors you enable.
 
 ## Existing systems
