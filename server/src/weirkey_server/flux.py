@@ -25,6 +25,14 @@ DEFAULT_WAIT_SECONDS = 600
 MAX_WAIT_SECONDS = 3600
 REQUESTED_AT = "reconcile.fluxcd.io/requestedAt"
 API_VERSION = re.compile(r"^v[0-9][a-z0-9]*$")
+# Flux sets lastHandledReconcileAt before retrying while a source or dependency is still loading.
+TRANSIENT_REASONS = {
+    "SourceNotReady",
+    "ArtifactNotReady",
+    "DependencyNotReady",
+    "Progressing",
+    "Reconciling",
+}
 
 KINDS = {
     "helmrelease": "helmrelease",
@@ -378,15 +386,17 @@ class FluxAppsExecutor:
             if handled and gen_ok and cond_status in ("True", "False"):
                 if cond_status == "False":
                     reason = cond.get("reason") or "NotReady"
-                    msg = str(cond.get("message") or reason)[:500]
-                    raise ExecutorError(f"Flux {kind}/{name} failed ({reason}): {msg}")
-                return {
-                    "resource": f"{kind}/{name}",
-                    "ready": True,
-                    "revision": _revision(obj, kind),
-                    "reason": cond.get("reason"),
-                    "message": cond.get("message"),
-                }
+                    if reason not in TRANSIENT_REASONS:
+                        msg = str(cond.get("message") or reason)[:500]
+                        raise ExecutorError(f"Flux {kind}/{name} failed ({reason}): {msg}")
+                else:
+                    return {
+                        "resource": f"{kind}/{name}",
+                        "ready": True,
+                        "revision": _revision(obj, kind),
+                        "reason": cond.get("reason"),
+                        "message": cond.get("message"),
+                    }
             if grant.cancelled() or time.monotonic() >= deadline:
                 return {
                     "resource": f"{kind}/{name}",

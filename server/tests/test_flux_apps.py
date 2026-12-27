@@ -220,6 +220,53 @@ def test_suspend_and_resume() -> None:
     assert kube.patches[-1][4] == {"spec": {"suspend": False}}
 
 
+def test_reconcile_waits_through_transient_source_not_ready() -> None:
+    obj: dict[str, Any] = {
+        "metadata": {"name": "payments", "generation": 3},
+        "spec": {"suspend": False},
+        "status": {},
+    }
+    kube = FakeKube({("flux-system", "helmreleases", "payments"): obj})
+    req_at_holder: list[str] = []
+
+    def mark_transient(target: dict[str, Any], body: dict[str, Any]) -> None:
+        req_at = body["metadata"]["annotations"][REQUESTED_AT]
+        req_at_holder.append(req_at)
+        target["status"] = {
+            "lastHandledReconcileAt": req_at,
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "False",
+                    "observedGeneration": 3,
+                    "reason": "SourceNotReady",
+                    "message": "HelmChart is not ready",
+                }
+            ],
+        }
+
+    def become_ready(_: float) -> None:
+        obj["status"] = {
+            "lastHandledReconcileAt": req_at_holder[0],
+            "lastAppliedRevision": "2.5.0",
+            "conditions": [
+                {
+                    "type": "Ready",
+                    "status": "True",
+                    "observedGeneration": 3,
+                    "reason": "ReconciliationSucceeded",
+                }
+            ],
+        }
+
+    kube.after_patch = mark_transient
+    ex = FluxAppsExecutor(None, api=lambda _: kube, sleep=become_ready)
+    grant = _grant(resources=["helmrelease/payments"])
+    res = ex.run(grant, ex.plan(grant))
+    assert res["resources"][0]["ready"] is True
+    assert res["resources"][0]["revision"] == "2.5.0"
+
+
 def test_not_found_raises_executor_error() -> None:
     kube = FakeKube({})
     ex = FluxAppsExecutor(None, api=lambda _: kube, sleep=lambda _: None)
