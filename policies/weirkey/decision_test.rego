@@ -232,4 +232,16 @@ test_auto_resource_cap_is_unlimited_by_default_and_optional if {
 	d_deny := weirkey.decision with input as many with weirkey.max_auto_resources as 2 with weirkey.max_auto_resources_outcome as "deny"
 	d_deny.outcome == "deny"
 	"targeting more than 2 resources is denied by policy" in d_deny.reasons
+
+	prod_many := json.patch(many, [{"op": "replace", "path": "/system/env", "value": "prod"}])
+	d_prod := weirkey.decision with input as prod_many with weirkey.max_auto_resources as 2 with weirkey.max_auto_resources_outcome as "deny"
+	d_prod.outcome == "require_approval"
+
+	big_scale_many := json.patch(scale(15), [{
+		"op": "replace",
+		"path": "/request/scope/resources",
+		"value": ["deployment/a", "deployment/b", "deployment/c"],
+	}])
+	d_big := weirkey.decision with input as big_scale_many with weirkey.max_auto_resources as 2 with weirkey.max_auto_resources_outcome as "deny"
+	d_big.outcome == "require_approval"
 }

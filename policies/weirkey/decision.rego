@@ -74,8 +74,21 @@ deny_reasons contains "production reads are denied by policy" if {
 	prod_read_outcome == "deny"
 }
 
-exceeds_auto_resources if {
+auto_allowable_write if {
 	low_risk
+	not prod
+	action != "kubernetes.scale"
+}
+
+auto_allowable_write if {
+	low_risk
+	not prod
+	action == "kubernetes.scale"
+	scale_within_limit
+}
+
+exceeds_auto_resources if {
+	auto_allowable_write
 	max_auto_resources > 0
 	count(scope.resources) > max_auto_resources
 }
