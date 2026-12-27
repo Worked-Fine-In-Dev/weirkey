@@ -77,12 +77,23 @@ scale(replicas) := {
 }
 
 test_small_scale_is_allowed if {
+	weirkey.decision.outcome == "allow" with input as scale(1)
 	weirkey.decision.outcome == "allow" with input as scale(10)
+}
+
+test_scale_to_zero_needs_approval_by_default if {
+	d := weirkey.decision with input as scale(0)
+	d.outcome == "require_approval"
+	"scaling outside 1..10 replicas needs human approval" in d.reasons
+}
+
+test_scale_to_zero_can_be_allowed_when_configured if {
+	weirkey.decision.outcome == "allow" with input as scale(0) with weirkey.min_auto_replicas as 0
 }
 
 test_large_scale_needs_approval if {
 	d := weirkey.decision with input as scale(11)
-	"scaling above 10 replicas needs human approval" in d.reasons
+	"scaling outside 1..10 replicas needs human approval" in d.reasons
 }
 
 test_scale_without_replica_count_needs_approval if {
@@ -194,4 +205,31 @@ test_argocd_and_flux_need_approval_as_builtin_connectors if {
 		d.outcome == "require_approval"
 		not "actions on systems no built-in connector serves need human approval" in d.reasons
 	}
+}
+
+test_prod_read_can_optionally_require_approval_or_deny if {
+	d_approve := weirkey.decision with input as req("kubernetes.pods.logs", "prod", "human") with weirkey.prod_read_outcome as "require_approval"
+	d_approve.outcome == "require_approval"
+	"production reads need human approval" in d_approve.reasons
+
+	d_deny := weirkey.decision with input as req("kubernetes.pods.logs", "prod", "human") with weirkey.prod_read_outcome as "deny"
+	d_deny.outcome == "deny"
+	"production reads are denied by policy" in d_deny.reasons
+}
+
+test_auto_resource_cap_is_unlimited_by_default_and_optional if {
+	many := json.patch(req("kubernetes.rollout_restart", "staging", "human"), [{
+		"op": "replace",
+		"path": "/request/scope/resources",
+		"value": ["deployment/a", "deployment/b", "deployment/c"],
+	}])
+	weirkey.decision.outcome == "allow" with input as many
+
+	d_approve := weirkey.decision with input as many with weirkey.max_auto_resources as 2
+	d_approve.outcome == "require_approval"
+	"targeting more than 2 resources needs human approval" in d_approve.reasons
+
+	d_deny := weirkey.decision with input as many with weirkey.max_auto_resources as 2 with weirkey.max_auto_resources_outcome as "deny"
+	d_deny.outcome == "deny"
+	"targeting more than 2 resources is denied by policy" in d_deny.reasons
 }
