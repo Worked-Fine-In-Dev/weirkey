@@ -148,15 +148,28 @@ class ArgoCdExecutor:
             raise ExecutorError("WEIRKEY_ARGOCD_URL and WEIRKEY_ARGOCD_TOKEN must be set")
 
         action = plan["action"]
-        results: list[dict[str, Any]] = []
-        skipped: list[str] = []
+        preflight: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for name in plan["applications"]:
-            if grant.cancelled():
-                skipped.append(name)
-                continue
             app = {"application": name, "app_namespace": plan.get("app_namespace")}
             doc = self._argocd.get(app)
             self._check_project(doc, name, plan.get("project"))
+            if (
+                action == "argocd.sync"
+                and plan.get("revision")
+                and (doc.get("spec") or {}).get("sources")
+            ):
+                raise ExecutorError(
+                    f"Argo CD application {name} uses multiple sources; "
+                    "a single params.revision cannot pin multi-source syncs"
+                )
+            preflight.append((app, doc))
+
+        results: list[dict[str, Any]] = []
+        skipped: list[str] = []
+        for app, doc in preflight:
+            if grant.cancelled():
+                skipped.append(app["application"])
+                continue
             if action == "argocd.sync":
                 results.append(self._sync(grant, app, doc, plan))
             else:
@@ -187,11 +200,6 @@ class ArgoCdExecutor:
         doc: dict[str, Any],
         plan: dict[str, Any],
     ) -> dict[str, Any]:
-        if plan.get("revision") and (doc.get("spec") or {}).get("sources"):
-            raise ExecutorError(
-                f"Argo CD application {app['application']} uses multiple sources; "
-                "a single params.revision cannot pin multi-source syncs"
-            )
         deadline = self._deadline(grant, plan)
         prior_started = ((doc.get("status") or {}).get("operationState") or {}).get("startedAt")
         started: dict[str, Any] | None = None

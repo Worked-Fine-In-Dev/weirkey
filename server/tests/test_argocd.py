@@ -277,16 +277,27 @@ def test_rollback_refuses_missing_history_id() -> None:
 
 
 def test_sync_refuses_revision_on_multi_source_app() -> None:
+    posts = 0
+
     def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if req.method == "POST":
+            posts += 1
+            return httpx.Response(200, json={})
+        if req.url.path.endswith("/payments"):
+            return httpx.Response(200, json={"spec": {"source": {"repoURL": "https://a"}}})
         return httpx.Response(
             200,
             json={"spec": {"sources": [{"repoURL": "https://a"}, {"repoURL": "https://b"}]}},
         )
 
     ex = ArgoCdExecutor(_client(handler), sleep=lambda _: None)
-    grant = _grant(params={"revision": "abc1234"})
+    grant = _grant(
+        resources=["application/payments", "application/web"], params={"revision": "abc1234"}
+    )
     with pytest.raises(ExecutorError, match="multiple sources"):
         ex.run(grant, ex.plan(grant))
+    assert posts == 0
 
 
 def test_sync_stops_before_retry_when_cancelled_during_sleep() -> None:
