@@ -35,4 +35,47 @@ subjects:
     name: {{ include "weirkey.serviceAccountName" $ }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+{{- range $i, $entry := .Values.rbac.fluxApps }}
+{{- if or (not $entry.namespace) (and (not $entry.helmReleases) (not $entry.kustomizations)) }}
+{{- fail "each rbac.fluxApps entry needs namespace and at least one of helmReleases or kustomizations" }}
+{{- end }}
+{{- if or (has "*" ($entry.helmReleases | default list)) (has "*" ($entry.kustomizations | default list)) }}
+{{- fail "rbac.fluxApps names specific helmReleases and kustomizations; no wildcards" }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "weirkey.fullname" $ }}-fluxapp-{{ $i }}
+  namespace: {{ $entry.namespace }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+rules:
+{{- if $entry.helmReleases }}
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    resourceNames: {{ toJson $entry.helmReleases }}
+    verbs: [get, patch]
+{{- end }}
+{{- if $entry.kustomizations }}
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    resourceNames: {{ toJson $entry.kustomizations }}
+    verbs: [get, patch]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "weirkey.fullname" $ }}-fluxapp-{{ $i }}
+  namespace: {{ $entry.namespace }}
+  labels: {{- include "weirkey.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "weirkey.fullname" $ }}-fluxapp-{{ $i }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "weirkey.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
 {{- end }}

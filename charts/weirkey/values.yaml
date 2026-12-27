@@ -152,6 +152,10 @@ rbac:
   # (workspace is the object's spec.workspace, default "default"): Weirkey may get and patch
   # each object and get its JSON plan Secret, nothing else (Flux systems with {"in_cluster": true}).
   fluxTerraforms: []
+  # Flux HelmRelease and Kustomization objects of the flux connector, as
+  # {namespace, helmReleases: [...], kustomizations: [...]}: Weirkey may only get and patch
+  # the named objects (systems of kind flux with {"in_cluster": true}).
+  fluxApps: []
   # Cloud resources Weirkey may create, change and delete through a controller (systems of kind
   # ack, aso, kcc or crossplane), e.g. [{apiGroups: [s3.services.k8s.aws], resources: [buckets]}]. Never a
   # wildcard.

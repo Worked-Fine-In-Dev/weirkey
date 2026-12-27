@@ -31,6 +31,7 @@ flowchart TD
     subgraph Execute["4. Execution &amp; access"]
         direction LR
         DIRECT("<b>Direct execution</b><br/>K8s restart/scale &amp; cloud<br/><i>No credentials issued</i>")
+        GITOPS("<b>GitOps apps</b><br/>Argo CD sync/rollback · Flux<br/><i>No credentials issued</i>")
         TF("<b>Terraform runner</b><br/>Customer-owned runner<br/><i>Plan checked before apply</i>")
         CREDS("<b>Scoped credentials</b><br/>K8s pod logs<br/><i>Ephemeral Role + SA</i>")
     end
@@ -51,11 +52,13 @@ flowchart TD
     OPA -.->|deny| EVIDENCE
 
     HUMAN -->|approved| DIRECT
+    HUMAN -->|approved| GITOPS
     HUMAN -->|approved| TF
     HUMAN -->|approved| CREDS
     HUMAN -.->|denied| EVIDENCE
 
     DIRECT -->|outcome| EVIDENCE
+    GITOPS -->|outcome| EVIDENCE
     TF -->|plan &amp; apply| EVIDENCE
     CREDS -->|expires / cancel| SWEEP -->|revoked| EVIDENCE
 
@@ -68,7 +71,7 @@ flowchart TD
     class AGENTS,HUMANS entry
     class API,AI,OPA control
     class HUMAN approve
-    class DIRECT,TF,CREDS execute
+    class DIRECT,GITOPS,TF,CREDS execute
     class SWEEP,EVIDENCE audit
 ```
 
@@ -83,6 +86,7 @@ the approval:
 | **Kubernetes changes** (restart, scale) | Weirkey server | None | Weirkey performs the exact approved action; RBAC cannot safely narrow a deployment patch. |
 | **Kubernetes reads** (pod logs) | Requester with kubeconfig | Bound `TokenRequest` kubeconfig (shown once) | Ephemeral Role, RoleBinding, and ServiceAccount naming only the approved pods; deleted on expiry or cancel. |
 | **Terraform** (HCP, Spacelift, Atlantis, CI, Flux) | Customer-owned runner | None | Plan is checked against the approved scope before apply; CI/Atlantis runners use a per-run key and a one-time apply ticket bound to the plan's SHA-256. |
+| **GitOps apps** (Argo CD Applications, Flux `HelmRelease` & `Kustomization`) | Weirkey → Argo CD or Flux | None | Explicit application/resource allowlists, optional Argo CD project & revision pinning, opt-in pruning, and least-privilege Flux RBAC (`get`/`patch` on named objects). |
 | **Cloud resources** (AWS, Azure, GCP) | Weirkey → ACK, ASO, Config Connector, Crossplane, or Argo CD | None | Weirkey modifies only Kubernetes objects it owns; cloud IDs and service accounts are normalized and allowlisted. |
 
 ## Request statuses

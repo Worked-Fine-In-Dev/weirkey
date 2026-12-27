@@ -74,6 +74,7 @@ ask and wait for a decision, but it has no way to approve.
 | [AI intake](guides/intake.md) | Built-in rules, or any OpenAI-compatible model |
 | [Policy](guides/policy.md) | Open Policy Agent |
 | [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [GitOps apps](guides/gitops.md) | Argo CD Applications (Helm, Kustomize, YAML) and Flux `HelmRelease` & `Kustomization` |
 | [Terraform](guides/terraform.md) | Approved, plan-checked runs on HCP Terraform, Spacelift, Atlantis, Flux, or your CI/CD: GitHub Actions, GitLab CI, Azure DevOps, Jenkins, Bitbucket Pipelines, CircleCI, AWS CodeBuild, Google Cloud Build, Buildkite, TeamCity, Tekton, Argo Workflows or Harness |
 | [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
 | [Pipelines](guides/pipelines.md) | Airflow, Argo Workflows, Kubeflow, Databricks, Dagster, Prefect, Azure ML, SageMaker and Vertex AI Pipelines |

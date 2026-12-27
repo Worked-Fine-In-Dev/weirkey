@@ -47,6 +47,11 @@ const RUN_ACTIONS: ReadonlySet<string> = new Set([
   "gcp.delete",
   "crossplane.apply",
   "crossplane.delete",
+  "argocd.sync",
+  "argocd.rollback",
+  "flux.reconcile",
+  "flux.suspend",
+  "flux.resume",
 ]);
 
 export function canExecute(req: WeirkeyRequest, me: Actor): boolean {

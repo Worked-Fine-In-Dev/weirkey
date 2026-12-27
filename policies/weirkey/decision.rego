@@ -33,7 +33,7 @@ low_risk_actions := {"kubernetes": {"kubernetes.rollout_restart", "kubernetes.sc
 low_risk if action in low_risk_actions[input.system.kind]
 
 # System kinds a built-in connector serves.
-connector_kinds := {"kubernetes", "terraform", "ack", "aso", "kcc", "crossplane"}
+connector_kinds := {"kubernetes", "terraform", "argocd", "flux", "ack", "aso", "kcc", "crossplane"}
 
 default max_duration_seconds := 28800
 

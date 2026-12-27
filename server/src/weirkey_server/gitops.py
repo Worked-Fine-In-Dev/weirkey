@@ -322,6 +322,61 @@ class ArgoCd:
             raise ExecutorError(f"Argo CD refused to sync ({resp.status_code}): {message}")
         raise ExecutorError(f"Argo CD didn't sync ({resp.status_code}): {message}")
 
+    def sync_app(
+        self,
+        app: dict[str, Any],
+        revision: str | None = None,
+        prune: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any] | None:
+        """Sync an entire Application; None when another operation is still running."""
+        body: dict[str, Any] = {
+            "name": app["application"],
+            "prune": prune,
+            "dryRun": dry_run,
+        }
+        if app["app_namespace"]:
+            body["appNamespace"] = app["app_namespace"]
+        if revision:
+            body["revision"] = revision
+        resp = self._send("POST", app, "/sync", body)
+        if resp.status_code == 200:
+            doc = resp.json()
+            return doc if isinstance(doc, dict) else {}
+        message = _message(resp)
+        if "already in progress" in message:
+            return None
+        if resp.status_code in (401, 403):
+            raise ExecutorError(f"Argo CD refused to sync ({resp.status_code}): {message}")
+        raise ExecutorError(f"Argo CD didn't sync ({resp.status_code}): {message}")
+
+    def rollback(
+        self,
+        app: dict[str, Any],
+        history_id: int,
+        prune: bool = False,
+        dry_run: bool = False,
+    ) -> dict[str, Any] | None:
+        """Roll back an Application to `history_id`; None when another operation is running."""
+        body: dict[str, Any] = {
+            "name": app["application"],
+            "id": history_id,
+            "prune": prune,
+            "dryRun": dry_run,
+        }
+        if app["app_namespace"]:
+            body["appNamespace"] = app["app_namespace"]
+        resp = self._send("POST", app, "/rollback", body)
+        if resp.status_code == 200:
+            doc = resp.json()
+            return doc if isinstance(doc, dict) else {}
+        message = _message(resp)
+        if "already in progress" in message:
+            return None
+        if resp.status_code in (401, 403):
+            raise ExecutorError(f"Argo CD refused to roll back ({resp.status_code}): {message}")
+        raise ExecutorError(f"Argo CD didn't roll back ({resp.status_code}): {message}")
+
 
 def sync_failure(doc: dict[str, Any], revision: str, resource: dict[str, str]) -> str | None:
     """Argo CD's message, if its sync of `revision` failed."""

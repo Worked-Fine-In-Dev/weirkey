@@ -38,6 +38,11 @@ const RUN_ACTIONS = new Set([
     "gcp.delete",
     "crossplane.apply",
     "crossplane.delete",
+    "argocd.sync",
+    "argocd.rollback",
+    "flux.reconcile",
+    "flux.suspend",
+    "flux.resume",
 ]);
 export function canExecute(req, me) {
     return (req.status === "approved" && RUN_ACTIONS.has(req.scope?.action ?? "") && involves(req, me));

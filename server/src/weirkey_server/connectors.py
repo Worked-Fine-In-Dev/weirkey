@@ -225,9 +225,23 @@ def _controller(module: str, cls: str) -> Callable[[_Context, tuple[str, ...]], 
     return build
 
 
+def _argocd(c: _Context, _: tuple[str, ...]) -> Executor:
+    from weirkey_server.argocd import ArgoCdExecutor  # noqa: PLC0415
+
+    return ArgoCdExecutor(c.gitops()[1])
+
+
+def _flux_apps(c: _Context, _: tuple[str, ...]) -> Executor:
+    from weirkey_server.flux import FluxAppsExecutor  # noqa: PLC0415
+
+    return FluxAppsExecutor(c.settings.kubeconfig)
+
+
 BUILTIN: dict[str, Callable[[_Context, tuple[str, ...]], Executor]] = {
     "kubernetes": _kubernetes,
     "terraform": _terraform,
+    "argocd": _argocd,
+    "flux": _flux_apps,
     "ack": _controller("weirkey_server.controllers", "AckExecutor"),
     "aso": _controller("weirkey_server.controllers", "AsoExecutor"),
     "kcc": _controller("weirkey_server.controllers", "KccExecutor"),

@@ -26,6 +26,7 @@ nav = [
     { "Web UI" = "guides/web-ui.md" },
     { "Kubernetes executor" = "guides/kubernetes.md" },
     { "Terraform executor" = "guides/terraform.md" },
+    { "GitOps (Argo CD & Flux)" = "guides/gitops.md" },
     { "Cloud resources" = "guides/cloud-controllers.md" },
     { "Pipelines and ML workflows" = "guides/pipelines.md" },
     { "Agent frameworks" = "guides/agents.md" },

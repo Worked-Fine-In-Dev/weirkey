@@ -3,7 +3,7 @@ package weirkey_test
 import data.weirkey
 
 # The built-in system kind whose connector defines actions with this prefix.
-system_kinds := {"kubernetes": "kubernetes", "terraform": "terraform", "aws": "ack", "azure": "aso", "gcp": "kcc", "crossplane": "crossplane"}
+system_kinds := {"kubernetes": "kubernetes", "terraform": "terraform", "argocd": "argocd", "flux": "flux", "aws": "ack", "azure": "aso", "gcp": "kcc", "crossplane": "crossplane"}
 
 req(action, env, kind) := req_on(system_kinds[split(action, ".")[0]], action, env, kind)
 
@@ -186,4 +186,12 @@ test_reads_count_only_on_their_connectors_kind if {
 
 test_low_risk_writes_count_only_on_kubernetes_systems if {
 	weirkey.decision.outcome == "require_approval" with input as req_on("ack", "kubernetes.rollout_restart", "staging", "human")
+}
+
+test_argocd_and_flux_need_approval_as_builtin_connectors if {
+	every action in {"argocd.sync", "argocd.rollback", "flux.reconcile", "flux.suspend", "flux.resume"} {
+		d := weirkey.decision with input as req(action, "staging", "human")
+		d.outcome == "require_approval"
+		not "actions on systems no built-in connector serves need human approval" in d.reasons
+	}
 }
