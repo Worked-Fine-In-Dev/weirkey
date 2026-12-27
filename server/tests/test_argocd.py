@@ -289,6 +289,40 @@ def test_sync_refuses_revision_on_multi_source_app() -> None:
         ex.run(grant, ex.plan(grant))
 
 
+def test_sync_stops_before_retry_when_cancelled_during_sleep() -> None:
+    posts = 0
+    is_cancelled = False
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if req.method == "POST":
+            posts += 1
+            return httpx.Response(400, json={"message": "another operation is already in progress"})
+        return httpx.Response(200, json={"spec": {"project": "default"}})
+
+    def cancel_on_sleep(_: float) -> None:
+        nonlocal is_cancelled
+        is_cancelled = True
+
+    ex = ArgoCdExecutor(_client(handler), sleep=cancel_on_sleep)
+    grant = Grant(
+        request_id="req-1",
+        system_name="prod-argocd",
+        system_config={"applications": ["payments"]},
+        scope={
+            "action": "argocd.sync",
+            "resources": ["application/payments"],
+            "duration_seconds": 900,
+            "params": {},
+        },
+        expires_at=utcnow() + timedelta(minutes=15),
+        cancelled=lambda: is_cancelled,
+    )
+    with pytest.raises(ExecutorError, match="cancelled while waiting to sync"):
+        ex.run(grant, ex.plan(grant))
+    assert posts == 1
+
+
 def test_run_requires_argocd_config() -> None:
     ex = ArgoCdExecutor(ArgoCd(None, None))
     grant = _grant()

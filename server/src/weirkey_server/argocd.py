@@ -196,6 +196,8 @@ class ArgoCdExecutor:
         prior_started = ((doc.get("status") or {}).get("operationState") or {}).get("startedAt")
         started: dict[str, Any] | None = None
         while started is None:
+            if grant.cancelled():
+                raise ExecutorError(f"cancelled while waiting to sync {app['application']}")
             started = self._argocd.sync_app(
                 app,
                 revision=plan.get("revision"),
@@ -238,6 +240,8 @@ class ArgoCdExecutor:
         prior_started = ((doc.get("status") or {}).get("operationState") or {}).get("startedAt")
         started: dict[str, Any] | None = None
         while started is None:
+            if grant.cancelled():
+                raise ExecutorError(f"cancelled while waiting to roll back {app['application']}")
             started = self._argocd.rollback(
                 app,
                 history_id=history_id,
