@@ -25,13 +25,13 @@ flowchart TD
     end
 
     subgraph Approve["3. Human approval"]
-        HUMAN("<b>Human approver</b><br/>Slack, Web UI, CLI, Backstage · SoD enforced")
+        HUMAN("<b>Human approver</b><br/>Slack, Web UI, CLI, or API · SoD enforced")
     end
 
     subgraph Execute["4. Execution &amp; access"]
         direction LR
         DIRECT("<b>Direct execution</b><br/>K8s restart/scale &amp; cloud<br/><i>No credentials issued</i>")
-        TF("<b>Terraform runner</b><br/>Customer-owned runner<br/><i>Plan checked → apply ticket</i>")
+        TF("<b>Terraform runner</b><br/>Customer-owned runner<br/><i>Plan checked before apply</i>")
         CREDS("<b>Scoped credentials</b><br/>K8s pod logs<br/><i>Ephemeral Role + SA</i>")
     end
 
@@ -46,6 +46,7 @@ flowchart TD
 
     OPA -->|require_approval| HUMAN
     OPA -.->|allow: low-risk| DIRECT
+    OPA -.->|allow: non-prod plan| TF
     OPA -.->|allow: read-only| CREDS
     OPA -.->|deny| EVIDENCE
 
@@ -81,7 +82,7 @@ the approval:
 |---|---|---|---|
 | **Kubernetes changes** (restart, scale) | Weirkey server | None | Weirkey performs the exact approved action; RBAC cannot safely narrow a deployment patch. |
 | **Kubernetes reads** (pod logs) | Requester with kubeconfig | Bound `TokenRequest` kubeconfig (shown once) | Ephemeral Role, RoleBinding, and ServiceAccount naming only the approved pods; deleted on expiry or cancel. |
-| **Terraform** (HCP, Spacelift, Atlantis, CI, Flux) | Customer-owned ephemeral runner | Per-run key, then one-time apply ticket | Plan is checked against the approved scope; apply ticket is bound to the plan's SHA-256 digest. |
+| **Terraform** (HCP, Spacelift, Atlantis, CI, Flux) | Customer-owned runner | None | Plan is checked against the approved scope before apply; CI/Atlantis runners use a per-run key and a one-time apply ticket bound to the plan's SHA-256. |
 | **Cloud resources** (AWS, Azure, GCP) | Weirkey → ACK, ASO, Config Connector, Crossplane, or Argo CD | None | Weirkey modifies only Kubernetes objects it owns; cloud IDs and service accounts are normalized and allowlisted. |
 
 ## Request statuses
