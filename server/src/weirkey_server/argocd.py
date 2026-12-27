@@ -166,10 +166,12 @@ class ArgoCdExecutor:
 
         results: list[dict[str, Any]] = []
         skipped: list[str] = []
-        for app, doc in preflight:
+        for idx, (app, doc) in enumerate(preflight):
             if grant.cancelled():
                 skipped.append(app["application"])
                 continue
+            if idx > 0:
+                doc = self._argocd.get(app)
             if action == "argocd.sync":
                 results.append(self._sync(grant, app, doc, plan))
             else:
