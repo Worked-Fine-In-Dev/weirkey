@@ -30,7 +30,8 @@ flowchart TD
 
     subgraph Execute["4. Execution &amp; access"]
         direction LR
-        DIRECT("<b>Direct execution</b><br/>K8s, GitOps (Argo CD / Flux) &amp; cloud<br/><i>No credentials issued</i>")
+        DIRECT("<b>Direct execution</b><br/>K8s restart/scale &amp; cloud<br/><i>No credentials issued</i>")
+        GITOPS("<b>GitOps apps</b><br/>Argo CD sync/rollback · Flux<br/><i>No credentials issued</i>")
         TF("<b>Terraform runner</b><br/>Customer-owned runner<br/><i>Plan checked before apply</i>")
         CREDS("<b>Scoped credentials</b><br/>K8s pod logs<br/><i>Ephemeral Role + SA</i>")
     end
@@ -51,11 +52,13 @@ flowchart TD
     OPA -.->|deny| EVIDENCE
 
     HUMAN -->|approved| DIRECT
+    HUMAN -->|approved| GITOPS
     HUMAN -->|approved| TF
     HUMAN -->|approved| CREDS
     HUMAN -.->|denied| EVIDENCE
 
     DIRECT -->|outcome| EVIDENCE
+    GITOPS -->|outcome| EVIDENCE
     TF -->|plan &amp; apply| EVIDENCE
     CREDS -->|expires / cancel| SWEEP -->|revoked| EVIDENCE
 
@@ -68,7 +71,7 @@ flowchart TD
     class AGENTS,HUMANS entry
     class API,AI,OPA control
     class HUMAN approve
-    class DIRECT,TF,CREDS execute
+    class DIRECT,GITOPS,TF,CREDS execute
     class SWEEP,EVIDENCE audit
 ```
 

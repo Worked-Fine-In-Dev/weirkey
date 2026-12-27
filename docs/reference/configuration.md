@@ -65,8 +65,8 @@
 | `WEIRKEY_GITOPS_USERNAME`         | `x-access-token`         |
 | `WEIRKEY_GITOPS_AUTHOR_NAME`      | `Weirkey`                |
 | `WEIRKEY_GITOPS_AUTHOR_EMAIL`     | `weirkey@weirkey.invalid` |
-| `WEIRKEY_ARGOCD_URL`              | unset (GitOps changes off) |
-| `WEIRKEY_ARGOCD_TOKEN`            | unset (GitOps changes off) |
+| `WEIRKEY_ARGOCD_URL`              | unset (Argo CD connector and GitOps cloud changes off) |
+| `WEIRKEY_ARGOCD_TOKEN`            | unset (Argo CD connector and GitOps cloud changes off) |
 | `WEIRKEY_SWEEP_INTERVAL_SECONDS`  | `30` (`0` turns it off)  |
 
 `WEIRKEY_BOOTSTRAP_ADMIN_TOKEN`, `WEIRKEY_EVIDENCE_KEY`, `WEIRKEY_RUNNER_TOKEN` and

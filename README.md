@@ -34,11 +34,11 @@ for, checked by policy, approved by a person when it matters, and on the record 
 Not a fit if you need interactive shells or session recording for people (use an access proxy
 such as Teleport), or a secrets store (use Vault). See [How it compares](docs/compare.md).
 
-> Status: 0.4. Kubernetes is the place to start. Terraform runs, cloud resources (AWS, Azure,
-> Google), the CI gate, Slack, Backstage, OIDC sign-in, the web UI, the Python and TypeScript
-> SDKs, the MCP server and pipeline and agent-framework integrations also work today. Upgrading
-> from an earlier version? Read [Upgrading](docs/upgrading.md) first. See the [changelog](CHANGELOG.md)
-> and the [roadmap](#roadmap).
+> Status: 0.4. Kubernetes is the place to start. GitOps app deploys (Argo CD, Flux), Terraform
+> runs, cloud resources (AWS, Azure, Google), the CI gate, Slack, Backstage, OIDC sign-in, the web
+> UI, the Python and TypeScript SDKs, the MCP server and pipeline and agent-framework integrations
+> also work today. Upgrading from an earlier version? Read [Upgrading](docs/upgrading.md) first.
+> See the [changelog](CHANGELOG.md) and the [roadmap](#roadmap).
 
 ```
 ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
@@ -103,6 +103,7 @@ ask and wait, but it has no way to approve. See the [MCP guide](docs/guides/mcp.
 | [MCP server](docs/guides/mcp.md) · [Python SDK](docs/guides/sdk-python.md) · [CLI](docs/guides/cli.md) | Connect agents, scripts and people |
 | [GitHub Action](docs/guides/github-action.md) · [Slack](docs/guides/slack.md) | CI gate and chat approvals |
 | [Kubernetes executor](docs/guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [GitOps apps](docs/guides/gitops.md) | Argo CD Applications (Helm, Kustomize, YAML) and Flux `HelmRelease` & `Kustomization` |
 | [Terraform executor](docs/guides/terraform.md) | Hand approved, plan-checked runs to HCP Terraform, Spacelift, Atlantis, CI/CD or Flux |
 | [Cloud resources](docs/guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
 | [Pipelines](docs/guides/pipelines.md) · [Agent frameworks](docs/guides/agents.md) | Ask for access from Airflow, Argo, Kubeflow, Databricks, cloud ML pipelines and agent frameworks |
@@ -114,9 +115,9 @@ ask and wait, but it has no way to approve. See the [MCP guide](docs/guides/mcp.
 ## Roadmap
 
 Shipped: the core API and evidence log, OPA policy, AI intake, Slack and CLI approvals, the
-Kubernetes executor, Python and TypeScript SDKs, the MCP server, the Helm chart, the CI gate,
-Terraform runs, Backstage, OIDC sign-in, cloud resources, pipeline and agent-framework
-integrations, and the web UI. See the [changelog](CHANGELOG.md).
+Kubernetes executor, GitOps app connectors (Argo CD and Flux), Python and TypeScript SDKs, the MCP
+server, the Helm chart, the CI gate, Terraform runs, Backstage, OIDC sign-in, cloud resources,
+pipeline and agent-framework integrations, and the web UI. See the [changelog](CHANGELOG.md).
 
 Next, driven by what users ask for. 👍 the [roadmap issues](https://github.com/Worked-Fine-In-Dev/weirkey/labels/roadmap)
 you need, or [open one](https://github.com/Worked-Fine-In-Dev/weirkey/issues/new/choose):
