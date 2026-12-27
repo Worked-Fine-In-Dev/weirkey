@@ -1,12 +1,91 @@
 # How Weirkey works
 
-## How a request flows
+## High-level flow
 
+An agent, developer, or CI pipeline asks for an action. Weirkey turns plain language into a narrow
+scope, asks OPA policy to decide, routes risky changes to a human approver, and then either makes
+the change itself or issues short-lived access that expires on its own. Every step is written to
+the tamper-evident evidence log.
+
+```mermaid
+flowchart TD
+    subgraph Entry["1. Who asks"]
+        direction LR
+        AGENTS("<b>AI agents</b><br/>MCP, SDKs, frameworks")
+        HUMANS("<b>Developers &amp; CI</b><br/>CLI, Web UI, Backstage, Slack, CI gate")
+    end
+
+    subgraph Control["2. Intake &amp; policy"]
+        direction LR
+        API("<b>Weirkey API</b><br/>OIDC or API token")
+        AI("<b>AI intake</b> (optional)<br/>Text → narrow scope")
+        OPA("<b>OPA policy</b><br/>Rego · fail-closed")
+        API -->|text-only| AI -->|scope| OPA
+        API -->|explicit scope| OPA
+    end
+
+    subgraph Approve["3. Human approval"]
+        HUMAN("<b>Human approver</b><br/>Slack, Web UI, CLI, or API · SoD enforced")
+    end
+
+    subgraph Execute["4. Execution &amp; access"]
+        direction LR
+        DIRECT("<b>Direct execution</b><br/>K8s restart/scale &amp; cloud<br/><i>No credentials issued</i>")
+        TF("<b>Terraform runner</b><br/>Customer-owned runner<br/><i>Plan checked before apply</i>")
+        CREDS("<b>Scoped credentials</b><br/>K8s pod logs<br/><i>Ephemeral Role + SA</i>")
+    end
+
+    subgraph Audit["5. Lifecycle &amp; audit"]
+        direction LR
+        SWEEP("<b>Expiry &amp; revocation</b><br/>Sweeper + /cancel")
+        EVIDENCE[("<b>Evidence log</b><br/>HMAC-SHA256 chain + signed head")]
+    end
+
+    AGENTS -->|ask| API
+    HUMANS -->|ask / gate| API
+
+    OPA -->|require_approval| HUMAN
+    OPA -.->|allow: low-risk| DIRECT
+    OPA -.->|allow: non-prod plan| TF
+    OPA -.->|allow: read-only| CREDS
+    OPA -.->|deny| EVIDENCE
+
+    HUMAN -->|approved| DIRECT
+    HUMAN -->|approved| TF
+    HUMAN -->|approved| CREDS
+    HUMAN -.->|denied| EVIDENCE
+
+    DIRECT -->|outcome| EVIDENCE
+    TF -->|plan &amp; apply| EVIDENCE
+    CREDS -->|expires / cancel| SWEEP -->|revoked| EVIDENCE
+
+    classDef entry fill:#eff6ff,stroke:#3b82f6,color:#1e3a8a
+    classDef control fill:#f5f3ff,stroke:#8b5cf6,color:#4c1d95
+    classDef approve fill:#fffbeb,stroke:#f59e0b,color:#78350f
+    classDef execute fill:#ecfdf5,stroke:#10b981,color:#064e3b
+    classDef audit fill:#f8fafc,stroke:#64748b,color:#0f172a
+
+    class AGENTS,HUMANS entry
+    class API,AI,OPA control
+    class HUMAN approve
+    class DIRECT,TF,CREDS execute
+    class SWEEP,EVIDENCE audit
 ```
-ask (text) ──► scope ──► policy decision ──► approval (if required) ──► approved ──► executed / credentials ──► revoked
-   │             │              │                     │                     │             │              │
-   └─────────────┴──────────────┴─────────────── evidence log (hash-chained) ┴─────────────┴──────────────┘
-```
+
+## Execution paths and credentials
+
+Weirkey avoids handing out standing credentials. Depending on the target, it either runs the
+approved change itself, verifies a runner's plan, or issues a narrow credential that expires with
+the approval:
+
+| Target | Who executes | Credential given to caller | Guardrail and revocation |
+|---|---|---|---|
+| **Kubernetes changes** (restart, scale) | Weirkey server | None | Weirkey performs the exact approved action; RBAC cannot safely narrow a deployment patch. |
+| **Kubernetes reads** (pod logs) | Requester with kubeconfig | Bound `TokenRequest` kubeconfig (shown once) | Ephemeral Role, RoleBinding, and ServiceAccount naming only the approved pods; deleted on expiry or cancel. |
+| **Terraform** (HCP, Spacelift, Atlantis, CI, Flux) | Customer-owned runner | None | Plan is checked against the approved scope before apply; CI/Atlantis runners use a per-run key and a one-time apply ticket bound to the plan's SHA-256. |
+| **Cloud resources** (AWS, Azure, GCP) | Weirkey → ACK, ASO, Config Connector, Crossplane, or Argo CD | None | Weirkey modifies only Kubernetes objects it owns; cloud IDs and service accounts are normalized and allowlisted. |
+
+## Request statuses
 
 | Status             | Meaning                                                      |
 |--------------------|--------------------------------------------------------------|
