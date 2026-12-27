@@ -323,6 +323,38 @@ def test_sync_stops_before_retry_when_cancelled_during_sleep() -> None:
     assert posts == 1
 
 
+def test_sync_dry_run_failure_raises_executor_error() -> None:
+    polls = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal polls
+        if req.method == "POST":
+            return httpx.Response(
+                200,
+                json={"status": {"operationState": {"phase": "Running", "startedAt": "t1"}}},
+            )
+        polls += 1
+        if polls == 1:
+            return httpx.Response(200, json={"spec": {"project": "default"}})
+        return httpx.Response(
+            200,
+            json={
+                "status": {
+                    "operationState": {
+                        "phase": "Failed",
+                        "startedAt": "t1",
+                        "message": "dry-run validation failed",
+                    }
+                }
+            },
+        )
+
+    ex = ArgoCdExecutor(_client(handler), sleep=lambda _: None)
+    grant = _grant(params={"dry_run": True})
+    with pytest.raises(ExecutorError, match="dry-run validation failed"):
+        ex.run(grant, ex.plan(grant))
+
+
 def test_run_requires_argocd_config() -> None:
     ex = ArgoCdExecutor(ArgoCd(None, None))
     grant = _grant()

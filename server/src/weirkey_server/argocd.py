@@ -214,9 +214,7 @@ class ArgoCdExecutor:
                 )
             self._sleep(POLL_SECONDS)
 
-        if plan["dry_run"]:
-            return _summarize(app["application"], started, plan, synced=True)
-        final = self._wait(grant, app, prior_started, deadline)
+        final = self._finish(grant, app, started, prior_started, deadline)
         return _summarize(app["application"], final, plan)
 
     def _rollback(
@@ -258,14 +256,29 @@ class ArgoCdExecutor:
                 )
             self._sleep(POLL_SECONDS)
 
-        if plan["dry_run"]:
-            out = _summarize(app["application"], started, plan, synced=True)
-            out["history_id"] = history_id
-            return out
-        final = self._wait(grant, app, prior_started, deadline)
+        final = self._finish(grant, app, started, prior_started, deadline)
         out = _summarize(app["application"], final, plan)
         out["history_id"] = history_id
         return out
+
+    def _finish(
+        self,
+        grant: Grant,
+        app: dict[str, Any],
+        started: dict[str, Any],
+        prior_started: Any,
+        deadline: float,
+    ) -> dict[str, Any]:
+        op = (started.get("status") or {}).get("operationState") or {}
+        phase = op.get("phase")
+        started_at = op.get("startedAt")
+        is_new = prior_started is None or started_at != prior_started
+        if is_new and phase in TERMINAL_PHASES:
+            if phase in FAILED_PHASES:
+                msg = str(op.get("message") or phase)[:500]
+                raise ExecutorError(f"Argo CD {app['application']} failed: {msg}")
+            return started
+        return self._wait(grant, app, prior_started, deadline)
 
     def _wait(
         self,
