@@ -20,8 +20,8 @@ from weirkey_server.models import utcnow
 POLL_SECONDS = 5.0
 DEFAULT_WAIT_SECONDS = 600
 MAX_WAIT_SECONDS = 3600
-# Git commit SHA, branch, tag, or Helm chart semver: no whitespace, control chars, or '..'.
-REVISION = re.compile(r"^(?!.*\.\.)[A-Za-z0-9._/@+-]{1,200}$")
+# Git SHA, branch, tag, or chart semver: no leading '-', whitespace, control chars, or '..'.
+REVISION = re.compile(r"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/@+-]{0,199}$")
 KINDS = {"application": "application", "applications": "application", "app": "application"}
 PARAMS = {
     "argocd.sync": {"revision", "prune", "dry_run", "wait_seconds"},
@@ -152,16 +152,7 @@ class ArgoCdExecutor:
         for name in plan["applications"]:
             app = {"application": name, "app_namespace": plan.get("app_namespace")}
             doc = self._argocd.get(app)
-            self._check_project(doc, name, plan.get("project"))
-            if (
-                action == "argocd.sync"
-                and plan.get("revision")
-                and (doc.get("spec") or {}).get("sources")
-            ):
-                raise ExecutorError(
-                    f"Argo CD application {name} uses multiple sources; "
-                    "a single params.revision cannot pin multi-source syncs"
-                )
+            self._check_app(doc, name, plan)
             preflight.append((app, doc))
 
         results: list[dict[str, Any]] = []
@@ -172,6 +163,7 @@ class ArgoCdExecutor:
                 continue
             if idx > 0:
                 doc = self._argocd.get(app)
+                self._check_app(doc, app["application"], plan)
             if action == "argocd.sync":
                 results.append(self._sync(grant, app, doc, plan))
             else:
@@ -182,13 +174,22 @@ class ArgoCdExecutor:
             out["skipped"] = skipped
         return out
 
-    def _check_project(self, doc: dict[str, Any], name: str, project: str | None) -> None:
-        if not project:
-            return
-        actual = (doc.get("spec") or {}).get("project")
-        if actual != project:
+    def _check_app(self, doc: dict[str, Any], name: str, plan: dict[str, Any]) -> None:
+        project = plan.get("project")
+        if project:
+            actual = (doc.get("spec") or {}).get("project")
+            if actual != project:
+                raise ExecutorError(
+                    f"Argo CD application {name} is in project {actual!r}, not {project!r}"
+                )
+        if (
+            plan["action"] == "argocd.sync"
+            and plan.get("revision")
+            and (doc.get("spec") or {}).get("sources")
+        ):
             raise ExecutorError(
-                f"Argo CD application {name} is in project {actual!r}, not {project!r}"
+                f"Argo CD application {name} uses multiple sources; "
+                "a single params.revision cannot pin multi-source syncs"
             )
 
     def _deadline(self, grant: Grant, plan: dict[str, Any]) -> float:

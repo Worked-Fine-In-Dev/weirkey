@@ -181,17 +181,16 @@ class FluxAppsExecutor:
 
         parsed = sorted({parse_resource(r) for r in grant.scope["resources"]})
         allowed_raw = cfg.get("resources")
-        if allowed_raw is not None:
-            if not is_name_list(allowed_raw) or not allowed_raw:
-                raise InvalidInputError(
-                    f"config.resources on {grant.system_name} must be a list of Flux resources"
-                )
-            allowed = {parse_resource(r) for r in allowed_raw}
-            outside = [f"{k}/{n}" for k, n in parsed if (k, n) not in allowed]
-            if outside:
-                raise InvalidInputError(
-                    f"resource(s) {', '.join(outside)} are not allowed on {grant.system_name}"
-                )
+        if not is_name_list(allowed_raw) or not allowed_raw:
+            raise InvalidInputError(
+                f"config.resources on {grant.system_name} must list allowed Flux resources"
+            )
+        allowed = {parse_resource(r) for r in allowed_raw}
+        outside = [f"{k}/{n}" for k, n in parsed if (k, n) not in allowed]
+        if outside:
+            raise InvalidInputError(
+                f"resource(s) {', '.join(outside)} are not allowed on {grant.system_name}"
+            )
 
         reconcile = True
         if action == "flux.resume":

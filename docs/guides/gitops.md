@@ -77,7 +77,7 @@ weirkey system add prod-flux --kind flux --env prod --config '{
 |---|---|---|
 | `namespace` | No | Target namespace (default `"default"`). |
 | `namespaces` | No | Explicit allowlist of namespaces a request may select via `params.namespace`. |
-| `resources` | No | Optional allowlist of `helmrelease/<name>` and `kustomization/<name>` objects. |
+| `resources` | Yes | Explicit allowlist of `helmrelease/<name>` and `kustomization/<name>` objects this system may touch. |
 | `api_versions` | No | Override CRD API versions (defaults: `helmrelease: "v2"`, `kustomization: "v1"`). |
 | `in_cluster` | No | Use the pod's in-cluster Kubernetes config. |
 | `context` | No | Kubeconfig context name when not running in-cluster. |
@@ -118,3 +118,18 @@ rbac:
 Both `argocd` and `flux` are in `connector_kinds` in the starter OPA policy (`starter-2`). All
 five actions require human approval by default; customize `policies/weirkey/decision.rego` if
 you want non-production syncs or reconciles to auto-allow.
+
+## Security & trust boundaries
+
+- **Controller blast radius:** Weirkey gates the trigger (`sync`, `rollback`, `reconcile`,
+  `suspend`, `resume`); Argo CD and Flux hold the cluster credentials and render the manifests.
+  Scope Argo CD `AppProject` destinations and resource whitelists, and assign each Flux
+  `Kustomization` / `HelmRelease` a least-privilege `spec.serviceAccountName` rather than
+  cluster-admin.
+- **Pin immutable revisions for Argo CD:** When setting `require_revision: true`, pass a full
+  Git commit SHA or immutable tag in `params.revision` rather than a mutable branch name so the
+  revision cannot move between approval and execution.
+- **Flux `patch` RBAC scope:** Kubernetes RBAC cannot limit `patch` on a `HelmRelease` or
+  `Kustomization` to only the reconcile annotation or `spec.suspend` (the same trade-off as
+  `rbac.restartableDeployments`). Both `config.resources` and `rbac.fluxApps` therefore require
+  explicit resource names and reject wildcards.

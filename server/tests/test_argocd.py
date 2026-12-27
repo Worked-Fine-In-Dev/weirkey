@@ -67,6 +67,9 @@ def test_plan_enforces_allowlist_and_guardrails() -> None:
     with pytest.raises(InvalidInputError, match="invalid revision"):
         ex.plan(_grant(params={"revision": "main; rm -rf /"}))
 
+    with pytest.raises(InvalidInputError, match="invalid revision"):
+        ex.plan(_grant(params={"revision": "--upload-pack=evil"}))
+
     with pytest.raises(InvalidInputError, match="does not accept params"):
         ex.plan(_grant(params={"unexpected": 1}))
 
@@ -363,6 +366,31 @@ def test_sync_dry_run_failure_raises_executor_error() -> None:
     ex = ArgoCdExecutor(_client(handler), sleep=lambda _: None)
     grant = _grant(params={"dry_run": True})
     with pytest.raises(ExecutorError, match="dry-run validation failed"):
+        ex.run(grant, ex.plan(grant))
+
+
+def test_batch_sync_rechecks_project_after_refresh() -> None:
+    web_gets = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal web_gets
+        if req.method == "POST":
+            return httpx.Response(
+                200,
+                json={"status": {"operationState": {"phase": "Succeeded", "startedAt": "t1"}}},
+            )
+        if req.url.path.endswith("/payments"):
+            return httpx.Response(200, json={"spec": {"project": "prod"}})
+        web_gets += 1
+        project = "prod" if web_gets == 1 else "other-proj"
+        return httpx.Response(200, json={"spec": {"project": project}})
+
+    ex = ArgoCdExecutor(_client(handler), sleep=lambda _: None)
+    grant = _grant(
+        resources=["application/payments", "application/web"],
+        config={"applications": ["payments", "web"], "project": "prod"},
+    )
+    with pytest.raises(ExecutorError, match="is in project 'other-proj', not 'prod'"):
         ex.run(grant, ex.plan(grant))
 
 

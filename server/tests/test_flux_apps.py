@@ -17,7 +17,18 @@ def _grant(
     config: dict[str, Any] | None = None,
     cancelled: bool = False,
 ) -> Grant:
-    cfg = {"namespace": "flux-system"} if config is None else config
+    cfg = (
+        {
+            "namespace": "flux-system",
+            "resources": [
+                "helmrelease/payments",
+                "kustomization/apps",
+                "helmrelease/missing",
+            ],
+        }
+        if config is None
+        else config
+    )
     return Grant(
         request_id="req-1",
         system_name="prod-flux",
@@ -75,6 +86,12 @@ def test_parse_resource_accepts_flux_aliases() -> None:
 
 def test_plan_enforces_namespace_and_resource_allowlist() -> None:
     ex = FluxAppsExecutor(None)
+
+    with pytest.raises(InvalidInputError, match="config.resources"):
+        ex.plan(_grant(config={"namespace": "flux-system"}))
+
+    with pytest.raises(InvalidInputError, match="config.resources"):
+        ex.plan(_grant(config={"namespace": "flux-system", "resources": []}))
 
     with pytest.raises(InvalidInputError, match="not allowed"):
         ex.plan(
