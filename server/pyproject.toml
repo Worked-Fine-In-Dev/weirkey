@@ -22,7 +22,7 @@ classifiers = [
 ]
 dependencies = [
     "alembic>=1.13",
-    "botocore>=1.40",
+    "botocore>=1.45.3",
     "google-auth[urllib3]>=2.63.5",
     "urllib3>=2.5",
     "fastapi>=0.133",
