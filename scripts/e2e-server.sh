@@ -8,7 +8,7 @@
 set -euo pipefail
 : "${WEIRKEY_BOOTSTRAP_ADMIN_TOKEN:?set WEIRKEY_BOOTSTRAP_ADMIN_TOKEN}"
 api=http://127.0.0.1:8000
-keycloak=quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
+keycloak=quay.io/keycloak/keycloak:26.8.4-2@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
 realm=$(cd "$(dirname "$0")/../deploy/keycloak" && pwd)
 tls=${RUNNER_TEMP:-$(mktemp -d)}/keycloak
 issuer=https://localhost:8443/realms/weirkey

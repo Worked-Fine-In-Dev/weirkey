@@ -18,7 +18,7 @@ CERTS = ROOT / "deploy" / "keycloak" / "trial-certs.sh"
 QUICKSTART = ROOT / "docs" / "quickstart.md"
 E2E = ROOT / "scripts" / "e2e-server.sh"
 COMPOSE = ROOT / "docker-compose.keycloak.yml"
-PINNED_KEYCLOAK = re.compile(r"quay\.io/keycloak/keycloak:[\w.]+@sha256:[0-9a-f]{64}")
+PINNED_KEYCLOAK = re.compile(r"quay\.io/keycloak/keycloak:[\w.-]+@sha256:[0-9a-f]{64}")
 
 
 def test_nothing_runs_a_script_it_downloaded_from_the_repository() -> None:
