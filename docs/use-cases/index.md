@@ -2,16 +2,16 @@
 
 ## How every enterprise AI use case connects to Weirkey
 
-Whether an enterprise runs vendor observability AI (like Datadog Bits AI), custom SRE agents, coding copilots, CI/CD release pipelines, or data/ML workflows, **every caller enters the same deterministic control plane** — holding zero standing infrastructure credentials.
+Whether an enterprise runs coding agents (Claude Code, Cursor, Codex, Devin, Copilot, Windsurf), vendor observability AI (Datadog Bits AI, PagerDuty AI), custom agents on any framework or LLM (MCP, HTTP, SDKs), self-service IDPs (Backstage, Port, Cortex), or CI/CD and data/ML pipelines, **every caller enters the same deterministic control plane** — holding zero standing infrastructure credentials.
 
 ```mermaid
 flowchart TB
-    subgraph Callers["1. Any enterprise AI, pipeline, or developer"]
+    subgraph Callers["1. Any enterprise AI, coding agent, IDP, pipeline, or developer"]
         direction LR
-        VENDOR["<b>Vendor &amp; observability AI</b><br/><i>Org-owned service agents</i><br/>Datadog Bits AI · PagerDuty AI<br/>Shared SRE bots (no single-human kill switch)"]
-        AGENTS["<b>AI agents &amp; copilots</b><br/><i>Human-owned or org-owned</i><br/>MCP · OpenAI Agents · LangGraph<br/>CrewAI · LlamaIndex · ADK · Bedrock · Foundry"]
+        CODING["<b>Coding agents &amp; IDEs</b><br/><i>Human-owned or org-owned</i><br/>Claude Code · Cursor · Codex · Devin<br/>Copilot · Windsurf · any MCP / CLI agent"]
+        VENDOR["<b>Vendor &amp; custom AI</b><br/><i>Any model, framework, or SaaS AI</i><br/>Datadog Bits AI · PagerDuty AI · LangGraph · CrewAI<br/>LlamaIndex · ADK · Bedrock · Foundry · any HTTP / MCP AI"]
         AUTO["<b>CI/CD &amp; data/ML pipelines</b><br/><i>Automated release &amp; job gates</i><br/>GitHub Actions · GitLab · Atlantis · Spacelift<br/>Airflow · Dagster · Prefect · Databricks · Kubeflow"]
-        HUMANS["<b>Engineers (self-service)</b><br/><i>Human actors</i><br/>Backstage · Web UI · CLI"]
+        IDP["<b>Self-service IDPs &amp; humans</b><br/><i>Portal AI assistants &amp; engineers</i><br/>Backstage · Port · Cortex · Web UI · CLI"]
     end
 
     subgraph Auth["2. Federated identity &amp; lifecycle (zero standing infra keys)"]
@@ -46,13 +46,14 @@ flowchart TB
 
     AUDIT[("<b>5. Tamper-evident audit evidence</b><br/>HMAC-SHA256 hash chain + signed head · <code>/v1/evidence/verify</code> · SIEM export")]
 
+    CODING --> WOIDC
+    CODING --> HOIDC
     VENDOR --> WOIDC
     VENDOR --> HOIDC
-    AGENTS --> WOIDC
-    AGENTS --> HOIDC
     AUTO --> WOIDC
     AUTO --> HOIDC
-    HUMANS --> HOIDC
+    IDP --> WOIDC
+    IDP --> HOIDC
 
     WOIDC --> SCOPE
     HOIDC --> SCOPE
@@ -75,7 +76,7 @@ flowchart TB
     classDef deny fill:#fef2f2,stroke:#ef4444,color:#7f1d1d
     classDef audit fill:#f8fafc,stroke:#64748b,color:#0f172a
 
-    class VENDOR,AGENTS,AUTO,HUMANS entry
+    class CODING,VENDOR,AUTO,IDP entry
     class WOIDC,HOIDC,SCOPE,OPA control
     class APPROVE approve
     class EXEC_GATE,K8S,GITOPS,TF,CLOUD execute
