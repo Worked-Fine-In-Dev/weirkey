@@ -18,6 +18,7 @@ jobs:
     outputs:
       lint: ${{ steps.filter.outputs.lint }}
       test: ${{ steps.filter.outputs.test }}
+      docs-tests: ${{ steps.filter.outputs.docs-tests }}
       prefect: ${{ steps.filter.outputs.prefect }}
       dagster: ${{ steps.filter.outputs.dagster }}
       crewai: ${{ steps.filter.outputs.crewai }}
@@ -60,8 +61,13 @@ jobs:
               - examples/**
               - actions/**
               - scripts/server-requirements.sh
+            docs-tests:
+              - *workflow
               - README.md
+              - server/README.md
               - docs/**/*.md
+              - server/tests/test_install.py
+              - server/tests/test_oidc_trial.py
             prefect:
               - *sdk
               - examples/prefect/**
@@ -213,6 +219,19 @@ jobs:
         env:
           WEIRKEY_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && env.PG_URL || '' }}
         run: uv run pytest -q
+
+  docs-tests:
+    needs: changes
+    if: needs.changes.outputs.docs-tests == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - name: Docs consistency tests
+        run: uv run pytest -q server/tests/test_install.py server/tests/test_oidc_trial.py
 
   prefect:
     needs: changes
