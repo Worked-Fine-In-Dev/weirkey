@@ -10,6 +10,17 @@ nav = [
   { "Home" = "index.md" },
   { "Quickstart" = "quickstart.md" },
   { "How it works" = "concepts.md" },
+  { "Production use cases" = [
+    "use-cases/index.md",
+    { "AI SRE & incident remediation" = "use-cases/ai-sre.md" },
+    { "Guarded GitOps (Argo CD & Flux)" = "use-cases/gitops.md" },
+    { "Plan-verified Terraform" = "use-cases/terraform.md" },
+    { "CI/CD release gates" = "use-cases/ci-cd-gates.md" },
+    { "Multi-cloud governance" = "use-cases/multi-cloud.md" },
+    { "Self-service developer access" = "use-cases/developer-access.md" },
+    { "Data & ML pipeline gates" = "use-cases/data-ml-pipelines.md" },
+    { "Compliance & AI offboarding" = "use-cases/compliance-offboarding.md" },
+  ] },
   { "How it compares" = "compare.md" },
   { "Security model" = "security.md" },
   { "Guides" = [
