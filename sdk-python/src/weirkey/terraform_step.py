@@ -275,10 +275,7 @@ def _seal(data: bytes) -> int | None:
         return None
     import fcntl
 
-    try:
-        fd = os.memfd_create("weirkey-plan", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
-    except OSError as exc:
-        _fail(f"could not seal the plan for Terraform: {exc}")
+    fd = os.memfd_create("weirkey-plan", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
         view = memoryview(data)
         while view:
@@ -295,9 +292,9 @@ def _seal(data: bytes) -> int | None:
             ]
         )
         fcntl.fcntl(fd, add_seals, seals)
-    except OSError as exc:
+    except OSError:
         os.close(fd)
-        _fail(f"could not seal the plan for Terraform: {exc}")
+        raise
     return fd
 
 
@@ -310,11 +307,8 @@ class _PlanBytes:
     """
 
     def __init__(self, planfile: str) -> None:
-        try:
-            with open(planfile, "rb") as f:
-                data = f.read()
-        except OSError as exc:
-            _fail(f"could not read the plan file: {exc}")
+        with open(planfile, "rb") as f:
+            data = f.read()
         self.planfile = planfile
         self.digest = hashlib.sha256(data).hexdigest()
         self.fd = _seal(data)
@@ -422,7 +416,14 @@ def _plan(
         failed = {"run_key": key, "commit": commit, "ok": False, "detail": "terraform plan failed"}
         _call(http, f"/v1/terraform/runs/{rid}/result", failed)
         _fail("terraform plan failed")
-    with _PlanBytes(planfile) as plan:
+    try:
+        plan = _PlanBytes(planfile)
+    except OSError as exc:
+        error = f"could not read and seal the plan file: {exc}"
+        failed = {"run_key": key, "commit": commit, "ok": False, "detail": error}
+        _call(http, f"/v1/terraform/runs/{rid}/result", failed)
+        _fail(error)
+    with plan:
         shown = _terraform(terraform, "show", "-json", plan.path, capture=True, pass_fds=plan.fds)
         detail = None
         if shown.returncode != 0:
@@ -456,7 +457,11 @@ def _apply(
     http: httpx.Client, rid: str, ticket: str, planfile: str, commit: str | None, terraform: str
 ) -> None:
     """Trade the one-time apply ticket, with the plan file's digest, for the apply."""
-    with _PlanBytes(planfile) as plan:
+    try:
+        plan = _PlanBytes(planfile)
+    except OSError as exc:
+        _fail(f"could not read and seal the plan file: {exc}")
+    with plan:
         body = {"apply_ticket": ticket, "plan_digest": plan.digest, "commit": commit}
         started = _call(http, f"/v1/terraform/runs/{rid}/apply", body)
         args = (terraform, "apply", "-input=false", plan.path)

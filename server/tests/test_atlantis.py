@@ -309,8 +309,7 @@ def test_a_plan_that_cannot_be_sealed_is_never_applied(client, fake, ask, monkey
 
     monkeypatch.setattr(terraform_step.os, "memfd_create", no_memfd)
     r = ask.execute(ask())
-    assert r.status_code == 502, r.text
-    assert "could not seal the plan" in fake.outputs[-1]
+    assert r.status_code == 502 and "could not read and seal the plan" in r.json()["detail"], r.text
     assert fake.terraform_calls() == ["plan"]
 
 
