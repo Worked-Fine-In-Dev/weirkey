@@ -233,6 +233,44 @@ def test_files_weirkey_did_not_write_are_left_alone(argo: FakeArgo, tmp_path: Pa
     assert commits(argo.bare) == before and not argo.syncs
 
 
+def test_gitops_custom_managed_labels_adopt_existing_file(argo: FakeArgo, tmp_path: Path) -> None:
+    work = tmp_path / "existing"
+    git(tmp_path, "clone", "--quiet", str(argo.bare), str(work))
+    (work / FILE).parent.mkdir(parents=True)
+    (work / FILE).write_text(
+        json.dumps({"metadata": {"name": "logs", "labels": {"team": "payments"}}, "spec": {}})
+    )
+    git(work, "add", ".")
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "seed")
+    git(work, "push", "--quiet", "origin", "main")
+
+    ex = executor(argo)
+    wrong = grant(
+        system_config={
+            "namespace": "cloud",
+            "kinds": [BUCKETS],
+            "gitops": GITOPS,
+            "managed_labels": {"team": "other"},
+        }
+    )
+    before = commits(argo.bare)
+    with pytest.raises(ExecutorError, match="not written by Weirkey"):
+        ex.run(wrong, ex.plan(wrong))
+    assert commits(argo.bare) == before and not argo.syncs
+
+    matching = grant(
+        system_config={
+            "namespace": "cloud",
+            "kinds": [BUCKETS],
+            "gitops": GITOPS,
+            "managed_labels": {"team": "payments"},
+        }
+    )
+    out = ex.run(matching, ex.plan(matching))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is True
+    assert len(argo.syncs) == 1
+
+
 def test_live_objects_weirkey_did_not_create_are_refused_before_committing(
     argo: FakeArgo,
 ) -> None:

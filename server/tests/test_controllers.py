@@ -618,6 +618,54 @@ def test_objects_weirkey_did_not_create_are_left_alone(fake: FakeCluster) -> Non
     assert fake.applied == [] and "logs" in fake.objects
 
 
+def test_custom_managed_labels_adopt_existing_objects_and_refuse_others(
+    fake: FakeCluster,
+) -> None:
+    fake.react = ready
+    cfg = {
+        "namespace": "cloud",
+        "kinds": [BUCKETS],
+        "managed_labels": {"team": "payments", "managed-by": "platform"},
+    }
+    # Missing one of the required labels must still be refused.
+    fake.objects["logs"] = {
+        "metadata": {"generation": 3, "resourceVersion": "7", "labels": {"team": "payments"}}
+    }
+    for g in (grant(system_config=cfg), grant(action="aws.delete", params={}, system_config=cfg)):
+        with pytest.raises(ExecutorError, match="managed_labels"):
+            run(g)
+    assert fake.applied == [] and "logs" in fake.objects
+
+    fake.objects["logs"] = {
+        "metadata": {
+            "generation": 3,
+            "resourceVersion": "8",
+            "uid": "u2",
+            "labels": {"team": "payments", "managed-by": "platform", "env": "prod"},
+        }
+    }
+    out = run(grant(system_config=cfg))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is True
+    assert fake.applied[-1]["metadata"]["labels"] == {
+        "team": "payments",
+        "managed-by": "platform",
+    }
+
+    del_out = run(grant(action="aws.delete", params={}, system_config=cfg))
+    assert del_out["resources"][f"{BUCKETS}/logs"]["deleted"] is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{}, {"team": ""}, {"": "payments"}, "team=payments", {"team": 1}],
+)
+def test_managed_labels_validation_refuses_empty_or_non_string(bad: Any) -> None:
+    ex = AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(system_config={"namespace": "cloud", "kinds": [BUCKETS], "managed_labels": bad})
+    with pytest.raises(InvalidInputError, match="managed_labels"):
+        ex.plan(g)
+
+
 def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
     fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
     g = grant(action="aws.delete", resources=[f"{BUCKETS}/logs", f"{BUCKETS}/gone"], params={})
