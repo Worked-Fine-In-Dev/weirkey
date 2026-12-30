@@ -1,3 +1,4 @@
+import hmac
 import logging
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -88,13 +89,35 @@ def refuse_mismatched_evidence_key(session: Session, key: bytes | None) -> None:
         created_at=last.created_at,
     )
     signed = head is not None and head.mac is not None
+    last_matches_key = (
+        key is not None
+        and last is not None
+        and hmac.compare_digest(
+            last.hash,
+            compute_hash(
+                seq=last.seq,
+                prev_hash=last.prev_hash,
+                event_type=last.event_type,
+                request_id=last.request_id,
+                actor_id=last.actor_id,
+                payload=last.payload,
+                created_at=last.created_at,
+                key=key,
+            ),
+        )
+    )
     session.rollback()
     if key is None and signed:
         raise RuntimeError(
             "the evidence log was signed with WEIRKEY_EVIDENCE_KEY, which is not set: "
             "restore the key it was signed with"
         )
-    if key is not None and head is not None and head.mac is not None and not head_ok(head, key):
+    if (
+        key is not None
+        and head is not None
+        and head.mac is not None
+        and (not head_ok(head, key) or (last is not None and not last_matches_key))
+    ):
         raise RuntimeError(
             "WEIRKEY_EVIDENCE_KEY does not match the key that signed the evidence log: "
             "restore the key it was signed with"

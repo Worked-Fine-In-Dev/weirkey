@@ -295,7 +295,92 @@ def test_app_refuses_a_different_key_for_a_signed_chain(settings) -> None:  # ty
         pass
     with wrong.state.session_factory() as s:
         assert s.get(EvidenceChainHead, 1).seq == 1  # type: ignore[union-attr]
+        # Even if head.mac were re-signed with the wrong key, startup still rejects it because
+        # the last event was signed with the original key.
+        head = s.get(EvidenceChainHead, 1)
+        assert head is not None
+        head.mac = evidence.head_mac(b"x" * 32, head.seq, head.hash)
+        s.commit()
+    with (
+        pytest.raises(RuntimeError, match="WEIRKEY_EVIDENCE_KEY does not match"),
+        TestClient(wrong),
+    ):
+        pass
     Base.metadata.drop_all(wrong.state.engine)
+
+
+def test_head_mac_migration_rejects_wrong_key_and_recovers_with_original(
+    tmp_path, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    import pytest
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+
+    from weirkey_server.config import get_settings
+    from weirkey_server.evidence import compute_hash
+    from weirkey_server.models import utcnow
+
+    db_url = f"sqlite:///{tmp_path / 'mig.db'}"
+    monkeypatch.setenv("WEIRKEY_DATABASE_URL", db_url)
+    get_settings.cache_clear()
+
+    server_dir = Path(__file__).resolve().parents[1]
+    cfg = Config(str(server_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(server_dir / "migrations"))
+    command.upgrade(cfg, "5b9d2e7a4c18")
+
+    orig_key = "k" * 32
+    wrong_key = "x" * 32
+    now = utcnow()
+    digest = compute_hash(
+        seq=1,
+        prev_hash="0" * 64,
+        event_type="evt",
+        request_id=None,
+        actor_id=None,
+        payload={"ok": True},
+        created_at=now,
+        key=orig_key.encode(),
+    )
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO evidence_events "
+                "(seq, prev_hash, event_type, request_id, actor_id, payload, created_at, hash) "
+                "VALUES (1, :prev, 'evt', NULL, NULL, :payload, :created_at, :hash)"
+            ),
+            {
+                "prev": "0" * 64,
+                "payload": '{"ok":true}',
+                "created_at": now.isoformat(),
+                "hash": digest,
+            },
+        )
+        conn.execute(
+            sa.text("INSERT INTO evidence_chain_head (id, seq, hash) VALUES (1, 1, :hash)"),
+            {"hash": digest},
+        )
+    engine.dispose()
+
+    monkeypatch.setenv("WEIRKEY_EVIDENCE_KEY", wrong_key)
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="WEIRKEY_EVIDENCE_KEY does not match"):
+        command.upgrade(cfg, "c4d8a2e6f1b7")
+
+    monkeypatch.setenv("WEIRKEY_EVIDENCE_KEY", orig_key)
+    get_settings.cache_clear()
+    command.upgrade(cfg, "c4d8a2e6f1b7")
+
+    engine = sa.create_engine(db_url)
+    with engine.connect() as conn:
+        mac = conn.execute(sa.text("SELECT mac FROM evidence_chain_head WHERE id = 1")).scalar_one()
+    engine.dispose()
+    assert mac == evidence.head_mac(orig_key.encode(), 1, digest)
+    get_settings.cache_clear()
 
 
 def test_app_starts_with_the_key_of_a_signed_chain(app) -> None:  # type: ignore[no-untyped-def]
