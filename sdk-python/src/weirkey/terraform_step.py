@@ -277,8 +277,8 @@ def _seal(data: bytes) -> int | None:
 
     try:
         fd = os.memfd_create("weirkey-plan", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
-    except OSError:
-        return None
+    except OSError as exc:
+        _fail(f"could not seal the plan for Terraform: {exc}")
     try:
         view = memoryview(data)
         while view:
@@ -295,9 +295,9 @@ def _seal(data: bytes) -> int | None:
             ]
         )
         fcntl.fcntl(fd, add_seals, seals)
-    except OSError:
+    except OSError as exc:
         os.close(fd)
-        return None
+        _fail(f"could not seal the plan for Terraform: {exc}")
     return fd
 
 

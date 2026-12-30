@@ -300,6 +300,20 @@ def test_apply_applies_only_the_plan_it_hashed(client, fake, ask, sealing) -> No
         assert "the plan file changed while terraform apply read it" in r.json()["detail"]
 
 
+def test_a_plan_that_cannot_be_sealed_is_never_applied(client, fake, ask, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    if sys.platform != "linux":
+        pytest.skip("sealed plans need Linux")
+
+    def no_memfd(*_: object) -> int:
+        raise OSError(38, "Function not implemented")
+
+    monkeypatch.setattr(terraform_step.os, "memfd_create", no_memfd)
+    r = ask.execute(ask())
+    assert r.status_code == 502, r.text
+    assert "could not seal the plan" in fake.outputs[-1]
+    assert fake.terraform_calls() == ["plan"]
+
+
 def test_terraform_cannot_change_a_sealed_plan(tmp_path: Path) -> None:
     if sys.platform != "linux":
         pytest.skip("sealed plans need Linux")
