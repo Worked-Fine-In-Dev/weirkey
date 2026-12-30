@@ -34,8 +34,9 @@ How it's secured:
 - Weirkey verifies every ID token against the signing keys your provider publishes. It checks
   the issuer, the audience (your client ID), expiry and issue time, and accepts only asymmetric
   signatures, never `none` or shared-secret ones. It reads the keys before touching the database.
-- Only linked, enabled human actors can sign in this way. Agents always use API tokens, and the
-  same approval rules apply, so nobody can approve their own request.
+- Only linked, enabled human actors can sign in through human OIDC (`WEIRKEY_OIDC_ISSUER`). AI
+  agents and CI workloads authenticate with API tokens or [federated workload OIDC JWTs](#workload-oidc-for-ai-agents-and-ci)
+  (`WEIRKEY_WORKLOAD_OIDC_ISSUERS`), and the same approval and Segregation of Duties rules apply.
 - An ID token can't create or rotate API tokens.
 - `weirkey login` saves the token, readable only by you, in `~/.weirkey/login.json`, and sends
   it only to the Weirkey server you signed in to, over https (plain http only to localhost). It
@@ -52,6 +53,32 @@ How it's secured:
 - Weirkey reads the provider's configuration when it starts, retrying every 30 seconds until it
   loads. Until then it answers ID tokens with 503 and `Retry-After` instead of waiting on the
   provider, and API tokens keep working.
+
+## Workload OIDC for AI agents and CI
+
+AI agents, coding bots, and CI/CD runners can authenticate with short-lived federated OIDC JWTs
+instead of static API tokens (for example GitHub Actions OIDC, Kubernetes projected service-account
+tokens, SPIFFE/SPIRE, AWS/GCP/Azure workload identity, or vendor SaaS AI issuers).
+
+1. Configure one or more trusted issuers via `WEIRKEY_WORKLOAD_OIDC_ISSUERS` (a JSON array of
+   `{"name", "issuer", "audience"}` objects with `https://` issuer/JWKS URLs):
+
+```bash
+export WEIRKEY_WORKLOAD_OIDC_ISSUERS='[
+  {"name": "github", "issuer": "https://token.actions.githubusercontent.com", "audience": "https://weirkey.example.com"}
+]'
+```
+
+2. Link an `agent` actor (human-owned or org-owned) to `workload:<name>:<sub>`:
+
+```bash
+weirkey actors add deploy-bot --kind agent \
+  --external-id "workload:github:repo:acme/infra:ref:refs/heads/main"
+```
+
+Weirkey verifies asymmetric JWT signatures (`RS*`, `ES*`, `PS*`, `EdDSA`), `iss`, `aud`, `exp`,
+`sub`, and `azp` (for multi-audience tokens), accepts only enabled `agent` actors, and still blocks
+agents whose human owner is disabled. See [Configuration reference](../reference/configuration.md).
 
 ## Try it with Keycloak
 

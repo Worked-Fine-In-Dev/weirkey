@@ -8,6 +8,7 @@ ends on its own. The evidence log shows who asked, who approved and what ran.
 
 [Try it in 5 minutes](quickstart.md){ .md-button .md-button--primary }
 [How it works](concepts.md){ .md-button }
+[Production use cases](use-cases/index.md){ .md-button }
 [Security model](security.md){ .md-button }
 [Star on GitHub](https://github.com/Worked-Fine-In-Dev/weirkey){ .md-button }
 
@@ -47,7 +48,8 @@ See the [Kubernetes guide](guides/kubernetes.md) for a real cluster.
 
 ## Connect your agent
 
-With an agent token from `weirkey actors add my-agent --kind agent --owner <your actor id>`,
+With an agent token from `weirkey actors add my-agent --kind agent --owner <your actor id>`
+(omit `--owner` for an org-owned service agent, or authenticate via [Workload OIDC](guides/oidc.md#workload-oidc-for-ai-agents-and-ci)),
 add Weirkey to Claude Code:
 
 ```bash
@@ -61,22 +63,22 @@ ask and wait for a decision, but it has no way to approve.
 
 | | |
 |---|---|
-| [MCP server](guides/mcp.md) | Claude Desktop, Claude Code, Cursor, VS Code, Windsurf and any MCP client |
-| [Agent frameworks](guides/agents.md) | LangChain, OpenAI Agents SDK, Microsoft Agent Framework, Google ADK, CrewAI and LlamaIndex |
-| [Managed agent platforms](guides/agents.md#managed-agent-platforms) | Amazon Bedrock Agents, Azure AI Foundry and Vertex AI Agent Engine |
+| [MCP server](guides/mcp.md) | Claude Code, Cursor, Codex, Windsurf, VS Code, Claude Desktop and any MCP client |
+| [Agent frameworks](guides/agents.md) | LangChain, OpenAI Agents SDK, Microsoft Agent Framework, Google ADK, CrewAI, LlamaIndex and any HTTP/SDK AI |
+| [Managed agent platforms](guides/agents.md#managed-agent-platforms) | Amazon Bedrock Agents, Azure AI Foundry, Vertex AI Agent Engine and vendor SaaS AI (e.g. Datadog Bits AI) |
 | [Python SDK](guides/sdk-python.md) · [TypeScript SDK](guides/sdk-typescript.md) | Scripts and services in Python, Node.js, Deno and Bun |
-| [CLI](guides/cli.md) | Humans and any CI system |
+| [CLI](guides/cli.md) | Humans, coding agents and any CI system |
 | [Web UI](guides/web-ui.md) | Ask, approve and audit from a browser |
 | [Slack](guides/slack.md) | Approve and deny from a channel |
-| [Backstage](guides/backstage.md) | Ask from your developer portal |
-| [OIDC sign-in](guides/oidc.md) | Okta, Entra ID, Google, Auth0, PingOne, Keycloak, and Amazon Cognito for the web UI |
+| [Backstage](guides/backstage.md) | Ask from Backstage and self-service IDPs |
+| [OIDC & Workload OIDC](guides/oidc.md) | Okta, Entra ID, Google, Auth0, PingOne, Keycloak, Cognito (human sign-in) + federated Workload OIDC JWTs for AI agents & CI |
 | [GitHub Action](guides/github-action.md) | Approval gate before a deploy step |
 | [AI intake](guides/intake.md) | Built-in rules, or any OpenAI-compatible model |
 | [Policy](guides/policy.md) | Open Policy Agent |
-| [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access |
+| [Kubernetes](guides/kubernetes.md) | Restarts, scaling and scoped log access on existing clusters |
 | [GitOps apps](guides/gitops.md) | Argo CD Applications (Helm, Kustomize, YAML) and Flux `HelmRelease` & `Kustomization` |
 | [Terraform](guides/terraform.md) | Approved, plan-checked runs on HCP Terraform, Spacelift, Atlantis, Flux, or your CI/CD: GitHub Actions, GitLab CI, Azure DevOps, Jenkins, Bitbucket Pipelines, CircleCI, AWS CodeBuild, Google Cloud Build, Buildkite, TeamCity, Tekton, Argo Workflows or Harness |
-| [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD |
+| [Cloud resources](guides/cloud-controllers.md) | AWS, Azure and Google resources through ACK, ASO, Config Connector, Crossplane or Argo CD (including existing CRDs via `config.managed_labels`) |
 | [Pipelines](guides/pipelines.md) | Airflow, Argo Workflows, Kubeflow, Databricks, Dagster, Prefect, Azure ML, SageMaker and Vertex AI Pipelines |
 
 Weirkey is open source under Apache-2.0: the `ghcr.io/worked-fine-in-dev/weirkey-server`

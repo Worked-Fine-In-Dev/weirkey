@@ -17,6 +17,7 @@ ends on its own. The evidence log shows who asked, who approved and what ran.
 **[Documentation](https://worked-fine-in-dev.github.io/weirkey/)** ·
 **[5-minute quickstart](docs/quickstart.md)** ·
 [How it works](docs/concepts.md) ·
+[Production use cases](docs/use-cases/index.md) ·
 [How it compares](docs/compare.md) ·
 [Security model](docs/security.md) ·
 [Install](docs/deploy/install.md)
@@ -72,7 +73,8 @@ approves, the evidence is verified, and the change is made on a local kind clust
 
 ## Connect your agent
 
-Create an agent token (`weirkey actors add my-agent --kind agent --owner <your actor id>`), then
+Create an agent token (`weirkey actors add my-agent --kind agent --owner <your actor id>`, or omit
+`--owner` for an org-owned service agent; agents can also authenticate with [Workload OIDC](docs/guides/oidc.md#workload-oidc-for-ai-agents-and-ci)), then
 for Claude Code:
 
 ```bash
