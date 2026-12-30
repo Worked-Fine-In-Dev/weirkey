@@ -75,6 +75,8 @@ flowchart TD
     class SWEEP,EVIDENCE audit
 ```
 
+For end-to-end flowcharts of each real-world workflow (AI SRE, GitOps, Terraform, CI/CD release gates, multi-cloud controllers, Backstage self-service, ML/data pipelines, and compliance/offboarding), see [Production use cases](use-cases.md).
+
 ## Execution paths and credentials
 
 Weirkey avoids handing out standing credentials. Depending on the target, it either runs the
