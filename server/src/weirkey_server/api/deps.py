@@ -113,6 +113,7 @@ def current_caller(
         # would otherwise be held while signing keys are fetched.
         ref = sub = None
         workload: tuple[str, str] | None = None
+        oidc_unavailable = False
         if not cred.startswith(TOKEN_PREFIX):
             if backstage is not None:
                 ref = backstage.user_ref(cred, request.method, api_path(request))
@@ -135,11 +136,13 @@ def current_caller(
                 try:
                     sub = oidc.subject(cred)
                 except DiscoveryUnavailable:
-                    raise HTTPException(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "can't reach the identity provider; try again shortly",
-                        headers={"Retry-After": "30"},
-                    ) from None
+                    if workload is None:
+                        raise HTTPException(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "can't reach the identity provider; try again shortly",
+                            headers={"Retry-After": "30"},
+                        ) from None
+                    oidc_unavailable = True
         if backstage is not None and ref is not None:
             actor = backstage.actor_for(session, ref)
             if actor is not None:
@@ -148,6 +151,12 @@ def current_caller(
             actor = workload_oidc.actor_for(session, workload[0], workload[1])
             if actor is not None:
                 return Caller(actor, None)
+        if oidc_unavailable:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "can't reach the identity provider; try again shortly",
+                headers={"Retry-After": "30"},
+            )
         if oidc is not None and sub is not None:
             actor = oidc.actor_for(session, sub)
             if actor is not None:

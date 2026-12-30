@@ -274,6 +274,44 @@ def test_workload_oidc_discovery_unavailable_returns_503(settings: Settings) -> 
         Base.metadata.drop_all(app.state.engine)
 
 
+def test_verified_workload_succeeds_when_shared_human_oidc_discovery_fails(
+    settings: Settings,
+) -> None:
+    def failing(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    workload = WorkloadOidcAuth(
+        [WorkloadOidcProvider("shared", HUMAN_ISSUER, AUDIENCE, jwks=StaticJWKS(KEY_A))]
+    )
+    human_oidc = OidcAuth(
+        HUMAN_ISSUER,
+        AUDIENCE,
+        http=httpx.Client(transport=httpx.MockTransport(failing)),
+    )
+    app = create_app(settings, oidc=human_oidc, workload_oidc=workload)
+    Base.metadata.drop_all(app.state.engine)
+    Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
+    try:
+        with TestClient(app) as client:
+            agent = client.post(
+                "/v1/actors",
+                json={
+                    "kind": "agent",
+                    "name": "shared-bot",
+                    "external_id": "workload:shared:bot-sub",
+                },
+                headers=auth(ADMIN_TOKEN),
+            ).json()
+            token = make_jwt(issuer=HUMAN_ISSUER, sub="bot-sub", aud=AUDIENCE, key=KEY_A)
+            r = client.get("/v1/actors/me", headers=auth(token))
+            assert r.status_code == 200, r.text
+            assert r.json()["id"] == agent["id"]
+    finally:
+        Base.metadata.drop_all(app.state.engine)
+
+
 def test_workload_oidc_config_validation() -> None:
     valid = json.dumps(
         [
