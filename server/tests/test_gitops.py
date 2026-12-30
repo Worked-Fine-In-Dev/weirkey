@@ -233,6 +233,110 @@ def test_files_weirkey_did_not_write_are_left_alone(argo: FakeArgo, tmp_path: Pa
     assert commits(argo.bare) == before and not argo.syncs
 
 
+def test_gitops_custom_managed_labels_adopt_existing_file(argo: FakeArgo, tmp_path: Path) -> None:
+    work = tmp_path / "existing"
+    git(tmp_path, "clone", "--quiet", str(argo.bare), str(work))
+    (work / FILE).parent.mkdir(parents=True)
+    (work / FILE).write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "name": "logs",
+                    "labels": {"team": "payments", "env": "prod"},
+                    "annotations": {"services.k8s.aws/deletion-policy": "retain"},
+                },
+                "spec": {},
+            }
+        )
+    )
+    git(work, "add", ".")
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "seed")
+    git(work, "push", "--quiet", "origin", "main")
+
+    ex = executor(argo)
+    wrong = grant(
+        system_config={
+            "namespace": "cloud",
+            "kinds": [BUCKETS],
+            "gitops": GITOPS,
+            "managed_labels": {"team": "other"},
+        }
+    )
+    before = commits(argo.bare)
+    with pytest.raises(ExecutorError, match="not written by Weirkey"):
+        ex.run(wrong, ex.plan(wrong))
+    assert commits(argo.bare) == before and not argo.syncs
+
+    matching = grant(
+        system_config={
+            "namespace": "cloud",
+            "kinds": [BUCKETS],
+            "gitops": GITOPS,
+            "managed_labels": {"team": "payments"},
+        }
+    )
+    out = ex.run(matching, ex.plan(matching))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is True
+    assert len(argo.syncs) == 1
+    committed = json.loads(git(argo.bare, "show", f"main:{FILE}"))
+    assert committed["metadata"]["labels"] == {"team": "payments", "env": "prod"}
+    assert committed["metadata"]["annotations"]["services.k8s.aws/deletion-policy"] == "retain"
+
+
+def test_gitops_refuses_manifest_annotated_to_skip_apply(argo: FakeArgo, tmp_path: Path) -> None:
+    from weirkey_server.controllers import AsoExecutor
+
+    rg = "resourcegroups.resources.azure.com"
+    path = f"clusters/prod/weirkey/cloud/{rg}/logs.json"
+    work = tmp_path / "paused"
+    git(tmp_path, "clone", "--quiet", str(argo.bare), str(work))
+    (work / path).parent.mkdir(parents=True)
+    (work / path).write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "name": "logs",
+                    "labels": {"team": "payments"},
+                    "annotations": {"serviceoperator.azure.com/reconcile-policy": "skip"},
+                },
+                "spec": {},
+            }
+        )
+    )
+    git(work, "add", ".")
+    git(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "seed")
+    git(work, "push", "--quiet", "origin", "main")
+
+    argo.cluster.group, argo.cluster.plural, argo.cluster.kind = (
+        "resources.azure.com",
+        "resourcegroups",
+        "ResourceGroup",
+    )
+    ex = AsoExecutor(
+        api_client=lambda cfg: object(),  # type: ignore[arg-type, return-value]
+        sleep=lambda s: None,
+        git=GitRepo("git-token", "x-access-token", "Weirkey", "w@example.com"),
+        argocd=ArgoCd(
+            "https://argocd.example.com", "argo-token", httpx.MockTransport(argo.handler)
+        ),
+    )
+    g = grant(
+        action="azure.apply",
+        resources=[f"{rg}/logs"],
+        params={"spec": {"location": "eastus"}},
+        system_config={
+            "namespace": "cloud",
+            "kinds": [rg],
+            "gitops": GITOPS,
+            "managed_labels": {"team": "payments"},
+        },
+    )
+    before = commits(argo.bare)
+    with pytest.raises(ExecutorError, match="won't apply its spec"):
+        ex.run(g, ex.plan(g))
+    assert commits(argo.bare) == before and not argo.syncs
+
+
 def test_live_objects_weirkey_did_not_create_are_refused_before_committing(
     argo: FakeArgo,
 ) -> None:

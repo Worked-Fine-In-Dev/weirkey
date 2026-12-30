@@ -20,9 +20,11 @@ weirkey execute $REQ    # after approval; waits until ACK reports the bucket rea
 | `aws.delete` | one or more `<plural>.<group>/<name>` |                 | deletes the objects, then waits for ACK to delete the AWS resources |
 
 Approvers see the whole spec, and policy can check it via `input.request.scope.params.spec`.
-Weirkey only changes objects it created (labelled `app.kubernetes.io/managed-by: weirkey`), so
-resources managed by GitOps or by hand are refused. An `ACK.Terminal` condition fails the
-request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
+By default Weirkey only changes objects labelled `app.kubernetes.io/managed-by: weirkey` (added
+automatically when Weirkey creates an object), so resources managed by another tool or by hand are
+refused. To adopt existing CRDs without re-tagging them, set `config.managed_labels` on the system
+to match your existing labels (for example `{"team": "payments"}`). An `ACK.Terminal` condition
+fails the request with ACK's message. If the resource isn't ready by `wait_seconds` (or the end of the
 approval window), the request still completes, recording `"ready": false`. If something else
 changes the spec before it's ready, it records `superseded_by_generation` instead. A delete of
 an object with ACK's `retain` deletion policy records `"cloud_resource_kept": true`. Cancelling
@@ -38,7 +40,10 @@ Each system's `config`:
 ```
 
 `kinds` lists the resource types requests may use; anything else is refused. `annotations` go on
-every object. Requests can't set annotations, since ACK reads them for the region, the AWS
+every object. `managed_labels` (optional, defaults to `{"app.kubernetes.io/managed-by": "weirkey"}`)
+sets the label(s) existing objects must match before Weirkey will modify or delete them, and applies
+those labels to objects Weirkey creates; it must be a non-empty map so ownership checks cannot be
+turned off. Requests can't set annotations, since ACK reads them for the region, the AWS
 account and adopting existing resources. `context`, `in_cluster`, `namespace` and `namespaces`
 work as for `kubernetes` systems. Weirkey's own identity needs get, create, patch and delete on
 those resource types (the Helm chart's `rbac.cloudResources`).

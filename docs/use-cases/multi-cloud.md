@@ -11,7 +11,7 @@ flowchart TD
     subgraph Control["1. Unified multi-cloud control plane"]
         API("<b>Weirkey API + OPA</b><br/>Single Rego policy across<br/>AWS · Azure · GCP")
         HUMAN("<b>Human approver</b><br/>Slack / Web UI · SoD enforced")
-        NORM("<b>Controller guardrails</b><br/>• Normalizes cloud IDs &amp; service accounts<br/>• Enforces allowlists<br/>• Modifies only Weirkey-owned CRDs")
+        NORM("<b>Controller guardrails</b><br/>• Normalizes cloud IDs &amp; service accounts<br/>• Enforces allowlists<br/>• Modifies only CRDs matching managed_labels")
         API -->|require_approval| HUMAN --> NORM
         API -->|allow: non-prod| NORM
     end

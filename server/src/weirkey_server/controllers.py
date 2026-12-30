@@ -179,6 +179,7 @@ class ControllerExecutor:
             isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
         ):
             raise InvalidInputError("config.annotations must map strings to strings")
+        managed_labels = _parse_managed_labels(cfg.get("managed_labels"))
         defaults = sorted(set(self.explicit_annotations) - set(annotations))
         annotations = {**self.explicit_annotations, **annotations}
         wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
@@ -194,6 +195,8 @@ class ControllerExecutor:
             "annotations": annotations,
             "wait_seconds": wait,
         }
+        if cfg.get("managed_labels") is not None:
+            plan["managed_labels"] = managed_labels
         if defaults:
             plan["default_annotations"] = defaults
         if "gitops" in cfg:
@@ -241,11 +244,19 @@ class ControllerExecutor:
                 plural, group, name = parse_resource(ref, self.group_suffix, self.example)
                 version, kind, categories = self._discover(apis, objects, group, plural)
                 obj = _Object(objects, group, version, ns, plural, name, categories)
+                managed = plan.get("managed_labels") or MANAGED_BY
                 current = obj.get()
-                if current is not None and not _ours(current):
+                if current is not None and not _ours(current, managed):
+                    if managed == MANAGED_BY:
+                        raise ExecutorError(
+                            f"{ref} exists and was not created by Weirkey; refusing to change it"
+                        )
                     raise ExecutorError(
-                        f"{ref} exists and was not created by Weirkey; refusing to change it"
+                        f"{ref} exists and does not match the system's managed_labels; "
+                        "refusing to change it"
                     )
+                if current is not None:
+                    self._check_existing(ref, current, plan)
                 if plan.get("gitops"):
                     done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
                 elif plan["action"].endswith(".apply"):
@@ -268,6 +279,9 @@ class ControllerExecutor:
                     ) from exc
                 raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
         return {"namespace": ns, "resources": done}
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        return
 
     def _check_apply(self, ref: str, current: dict[str, Any] | None, plan: dict[str, Any]) -> None:
         found = ((current or {}).get("metadata") or {}).get("annotations") or {}
@@ -298,7 +312,7 @@ class ControllerExecutor:
             "metadata": {
                 "name": obj.name,
                 "namespace": plan["namespace"],
-                "labels": MANAGED_BY,
+                "labels": plan.get("managed_labels") or MANAGED_BY,
                 "annotations": {**plan["annotations"], **kept},
             },
             "spec": plan["spec"],
@@ -323,7 +337,8 @@ class ControllerExecutor:
         apply = plan["action"].endswith(".apply")
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
         auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
-        content, digest = None, None
+        content: Any = None
+        digest = None
         spec: Any = None
         # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
         kept = not apply and current is not None and self._kept(current)
@@ -337,7 +352,15 @@ class ControllerExecutor:
                 **(manifest["metadata"]["annotations"] or {}),
                 SPEC_DIGEST: digest,
             }
-            content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            defaults = plan.get("default_annotations", ())
+
+            def _build_content(existing: str | None) -> str:
+                if existing is not None:
+                    self._check_apply(ref, json.loads(existing), plan)
+                return _merge_gitops_manifest(manifest, existing, defaults)
+
+            content = _build_content
+        managed = plan.get("managed_labels") or MANAGED_BY
         verb = "apply" if apply else "delete"
         commit, existed = self._git.change(
             cfg["repo"],
@@ -345,7 +368,7 @@ class ControllerExecutor:
             path,
             content,
             f"weirkey: {verb} {ref} in {ns}\n\nWeirkey request {plan['request_id']}",
-            lambda found: gitops.ours(found, MANAGED_BY),
+            lambda found: gitops.ours(found, managed),
         )
         result: dict[str, Any] = {"commit": commit, "path": path}
         if not apply and current is None and not existed:
@@ -368,7 +391,7 @@ class ControllerExecutor:
                 and _applied(found, digest)
                 and _within(plan["spec"], found.get("spec"))
             ):
-                if not _ours(found):
+                if not _ours(found, managed):
                     raise ExecutorError(f"{ref} was replaced by an object Weirkey didn't create")
                 return {**result, **self._wait_ready(obj, found, deadline)}
             if not apply and found is None:
@@ -468,9 +491,74 @@ class ControllerExecutor:
         return {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
 
 
-def _ours(obj: dict[str, Any]) -> bool:
+_K8S_LABEL_NAME = re.compile(r"^[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$")
+_K8S_LABEL_PREFIX = re.compile(
+    r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$"
+)
+
+
+def _valid_k8s_label_key(key: str) -> bool:
+    if "/" in key:
+        prefix, _, name = key.partition("/")
+        if (
+            "/" in name
+            or not prefix
+            or len(prefix) > 253
+            or not _K8S_LABEL_PREFIX.fullmatch(prefix)
+        ):
+            return False
+    else:
+        name = key
+    return bool(_K8S_LABEL_NAME.fullmatch(name))
+
+
+def _parse_managed_labels(raw: Any) -> dict[str, str]:
+    if raw is None:
+        return dict(MANAGED_BY)
+    if (
+        not isinstance(raw, dict)
+        or not raw
+        or not all(
+            isinstance(k, str)
+            and _valid_k8s_label_key(k)
+            and isinstance(v, str)
+            and _K8S_LABEL_NAME.fullmatch(v)
+            for k, v in raw.items()
+        )
+    ):
+        raise InvalidInputError(
+            "config.managed_labels must be a non-empty map of valid Kubernetes label keys to "
+            "non-empty label values"
+        )
+    return dict(raw)
+
+
+def _merge_gitops_manifest(
+    manifest: dict[str, Any], existing: str | None, default_annotations: Any = ()
+) -> str:
+    if existing is None:
+        return json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    prior_meta = (json.loads(existing).get("metadata") or {}) if existing else {}
+    prior_labels = prior_meta.get("labels") or {}
+    prior_annotations = prior_meta.get("annotations") or {}
+    merged = {
+        **manifest,
+        "metadata": {
+            **manifest["metadata"],
+            "labels": {**prior_labels, **(manifest["metadata"].get("labels") or {})},
+            "annotations": {
+                **prior_annotations,
+                **(manifest["metadata"].get("annotations") or {}),
+                **{k: prior_annotations[k] for k in default_annotations if k in prior_annotations},
+            },
+        },
+    }
+    return json.dumps(merged, indent=2, sort_keys=True) + "\n"
+
+
+def _ours(obj: dict[str, Any], managed: dict[str, str] = MANAGED_BY) -> bool:
     labels = (obj.get("metadata") or {}).get("labels") or {}
-    return all(labels.get(k) == v for k, v in MANAGED_BY.items())
+    return all(labels.get(k) == v for k, v in managed.items())
 
 
 class _Object:
@@ -881,6 +969,30 @@ class KccExecutor(ControllerExecutor):
                 "object's name, so approvers see it; set config.allow_resource_id to allow it"
             )
         return plan
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        project = plan["annotations"][KCC_PROJECT]
+        annotations = (current.get("metadata") or {}).get("annotations") or {}
+        if annotations.get(KCC_PROJECT) != project or any(
+            a in annotations for a in KCC_OTHER_SCOPES
+        ):
+            raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
+        spec = current.get("spec")
+        if isinstance(spec, dict):
+            if any(k in spec for k in KCC_SCOPE_FIELDS):
+                raise ExecutorError(
+                    f"{ref} is not scoped to project {project}; refusing to change it"
+                )
+            if "projectRef" in spec:
+                pref = spec["projectRef"]
+                if (
+                    not isinstance(pref, dict)
+                    or set(pref) != {"external"}
+                    or not _kcc_is_own_project(pref["external"], (project,))
+                ):
+                    raise ExecutorError(
+                        f"{ref} is not scoped to project {project}; refusing to change it"
+                    )
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         ready = conditions.get("Ready")

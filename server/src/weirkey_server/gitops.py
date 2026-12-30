@@ -95,7 +95,7 @@ class GitRepo:
         repo: str,
         branch: str,
         path: str,
-        content: str | None,
+        content: str | Callable[[str | None], str] | None,
         message: str,
         owned: Callable[[str], bool],
     ) -> tuple[str, bool]:
@@ -148,13 +148,14 @@ class GitRepo:
                         f"{path} in the GitOps repository was not written by Weirkey; refusing "
                         "to change it"
                     )
-                if current == content:
+                desired = content(current) if callable(content) else content
+                if current == desired:
                     return _git(env, work, "rev-parse", "HEAD").strip(), existed
-                if content is None:
+                if desired is None:
                     _git(env, work, "rm", "--quiet", "--", path)
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(content)
+                    target.write_text(desired)
                     _git(env, work, "add", "--", path)
                 _git(
                     env,

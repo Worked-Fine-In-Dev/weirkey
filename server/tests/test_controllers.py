@@ -618,6 +618,67 @@ def test_objects_weirkey_did_not_create_are_left_alone(fake: FakeCluster) -> Non
     assert fake.applied == [] and "logs" in fake.objects
 
 
+def test_custom_managed_labels_adopt_existing_objects_and_refuse_others(
+    fake: FakeCluster,
+) -> None:
+    fake.react = ready
+    cfg = {
+        "namespace": "cloud",
+        "kinds": [BUCKETS],
+        "managed_labels": {"team": "payments", "managed-by": "platform"},
+    }
+    # Missing one of the required labels must still be refused.
+    fake.objects["logs"] = {
+        "metadata": {"generation": 3, "resourceVersion": "7", "labels": {"team": "payments"}}
+    }
+    for g in (grant(system_config=cfg), grant(action="aws.delete", params={}, system_config=cfg)):
+        with pytest.raises(ExecutorError, match="managed_labels"):
+            run(g)
+    assert fake.applied == [] and "logs" in fake.objects
+
+    fake.objects["logs"] = {
+        "metadata": {
+            "generation": 3,
+            "resourceVersion": "8",
+            "uid": "u2",
+            "labels": {"team": "payments", "managed-by": "platform", "env": "prod"},
+        }
+    }
+    out = run(grant(system_config=cfg))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is True
+    assert fake.applied[-1]["metadata"]["labels"] == {
+        "team": "payments",
+        "managed-by": "platform",
+    }
+
+    del_out = run(grant(action="aws.delete", params={}, system_config=cfg))
+    assert del_out["resources"][f"{BUCKETS}/logs"]["deleted"] is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"team": ""},
+        {"": "payments"},
+        "team=payments",
+        {"team": 1},
+        {"bad key": "payments"},
+        {"team": "bad value!"},
+        {"-bad": "ok"},
+        {"a/b/c": "ok"},
+        {"BAD.PREFIX/team": "ok"},
+        {"a" * 64: "ok"},
+        {"team": "v" * 64},
+    ],
+)
+def test_managed_labels_validation_refuses_empty_or_non_string(bad: Any) -> None:
+    ex = AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(system_config={"namespace": "cloud", "kinds": [BUCKETS], "managed_labels": bad})
+    with pytest.raises(InvalidInputError, match="managed_labels"):
+        ex.plan(g)
+
+
 def test_delete_waits_for_the_controller(fake: FakeCluster) -> None:
     fake.objects["logs"] = {"metadata": {**MINE, "uid": "u1"}}
     g = grant(action="aws.delete", resources=[f"{BUCKETS}/logs", f"{BUCKETS}/gone"], params={})
@@ -1299,11 +1360,74 @@ def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
         "metadata": {
             **MINE,
             "uid": "u1",
-            "annotations": {"cnrm.cloud.google.com/deletion-policy": "abandon"},
+            "annotations": {
+                "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                "cnrm.cloud.google.com/deletion-policy": "abandon",
+            },
         }
     }
     out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
     assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        {"metadata": {"uid": "u1", "labels": {"team": "payments"}}},
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {"cnrm.cloud.google.com/project-id": "other-project"},
+            }
+        },
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {
+                    "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                    "cnrm.cloud.google.com/folder-id": "12345",
+                },
+            }
+        },
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+            },
+            "spec": {"projectRef": {"external": "other-project"}},
+        },
+    ],
+)
+def test_kcc_adopted_object_from_another_project_is_refused(
+    fake: FakeCluster, existing: dict[str, Any]
+) -> None:
+    fake.objects["logs"] = existing
+    cfg = {"managed_labels": {"team": "payments"}}
+    for kw in ({"action": "gcp.delete", "params": {}}, {"action": "gcp.apply"}):
+        with pytest.raises(ExecutorError, match="not scoped to project acme-weirkey"):
+            kcc_run(fake, lambda obj: None, config=cfg, **kw)
+    assert "logs" in fake.objects and fake.applied == []
+
+
+def test_kcc_adopted_object_with_own_project_ref_is_allowed(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {
+        "metadata": {
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "5",
+            "labels": {"team": "payments"},
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+        },
+        "spec": {"projectRef": {"external": "projects/acme-weirkey"}},
+    }
+    cfg = {"managed_labels": {"team": "payments"}}
+    out = kcc_run(fake, ready, config=cfg, action="gcp.apply")
+    assert out["resources"][f"{GCS}/logs"]["ready"] is True
+    del_out = kcc_run(fake, lambda obj: None, config=cfg, action="gcp.delete", params={})
+    assert del_out["resources"][f"{GCS}/logs"]["deleted"] is True
 
 
 @pytest.mark.parametrize("number", ["12a", "", True, ["1"]])
