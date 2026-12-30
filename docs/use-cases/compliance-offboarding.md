@@ -20,11 +20,11 @@ flowchart TD
         VERIFY -->|altered or truncated| TAMPER
     end
 
-    subgraph Offboard["B. Employee offboarding → instant AI agent cutoff"]
+    subgraph Offboard["B. Employee offboarding → instant AI agent cutoff (or safe handoff)"]
         direction TB
-        HR("<b>Employee leaves or changes role</b><br/>Admin runs PATCH /v1/actors/{human}<br/>disabled: true (or DELETE .../tokens)")
-        LOCK("<b>Immediate server-side enforcement</b><br/>• Human tokens rejected (401)<br/>• All AI agents owned by human<br/>  immediately locked out (401)")
-        AUDIT2[("<b>Offboarding recorded</b><br/>Written to HMAC evidence chain")]
+        HR("<b>Employee leaves or changes role</b><br/>Admin disables human via PATCH /v1/actors/{human}<br/>(or transfers shared agents first with --owner / --clear-owner)")
+        LOCK("<b>Immediate server-side enforcement</b><br/>• Human tokens &amp; OIDC rejected (401)<br/>• Human-owned AI agents immediately locked out (401)<br/>• Org-owned &amp; transferred service agents keep running safely")
+        AUDIT2[("<b>Offboarding &amp; transfers recorded</b><br/>Written to HMAC evidence chain")]
 
         HR --> LOCK --> AUDIT2
     end

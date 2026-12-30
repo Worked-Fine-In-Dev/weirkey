@@ -1,7 +1,89 @@
 # Production use cases
 
-Weirkey enforces the same deterministic control loop across every infrastructure surface:
-**ask → narrow scope → OPA policy → independent human approval → zero-key execution or short-lived access → tamper-evident evidence**.
+## How every enterprise AI use case connects to Weirkey
+
+Whether an enterprise runs vendor observability AI (like Datadog Bits AI), custom SRE agents, coding copilots, CI/CD release pipelines, or data/ML workflows, **every caller enters the same deterministic control plane** — holding zero standing infrastructure credentials.
+
+```mermaid
+flowchart TB
+    subgraph Callers["1. Any enterprise AI, pipeline, or developer"]
+        direction LR
+        VENDOR["<b>Vendor &amp; observability AI</b><br/><i>Org-owned service agents</i><br/>Datadog Bits AI · PagerDuty AI<br/>Shared SRE bots (no single-human kill switch)"]
+        AGENTS["<b>AI agents &amp; copilots</b><br/><i>Human-owned or org-owned</i><br/>MCP · OpenAI Agents · LangGraph<br/>CrewAI · LlamaIndex · ADK · Bedrock · Foundry"]
+        AUTO["<b>CI/CD &amp; data/ML pipelines</b><br/><i>Automated release &amp; job gates</i><br/>GitHub Actions · GitLab · Atlantis · Spacelift<br/>Airflow · Dagster · Prefect · Databricks · Kubeflow"]
+        HUMANS["<b>Engineers (self-service)</b><br/><i>Human actors</i><br/>Backstage · Web UI · CLI"]
+    end
+
+    subgraph Auth["2. Federated identity &amp; lifecycle (zero standing infra keys)"]
+        direction LR
+        WOIDC("<b>Workload OIDC JWTs</b><br/>GitHub · K8s · SPIFFE · Cloud/Vendor<br/><code>workload:&lt;issuer&gt;:&lt;sub&gt;</code>")
+        HOIDC("<b>Human OIDC / Backstage / API tokens</b><br/>Okta · Entra ID · Keycloak · TTL tokens<br/>Transferable ownership &amp; instant offboarding")
+    end
+
+    subgraph Control["3. Weirkey deterministic control plane (outside the AI loop)"]
+        direction LR
+        SCOPE("<b>Structured scope</b><br/>system · action · resources · params · TTL<br/><i>Raw prompt text never reaches policy</i>")
+        OPA{"<b>OPA / Rego policy</b><br/><i>Fail-closed</i>"}
+        APPROVE("<b>Independent human approval</b><br/>Slack · Web UI · CLI<br/><i>SoD blocks requester, owner &amp; token minter</i>")
+        DENY("<b>Blocked (403 / denied)</b><br/>Never reaches infrastructure")
+
+        SCOPE --> OPA
+        OPA -->|safe non-prod| EXEC_GATE
+        OPA -->|prod or high-impact| APPROVE
+        OPA -->|out of policy| DENY
+        APPROVE -->|approved| EXEC_GATE
+        APPROVE -->|denied or expired| DENY
+        EXEC_GATE(("<b>Authorized</b>"))
+    end
+
+    subgraph Targets["4. Zero-key execution &amp; short-lived access (credentials stay server-side)"]
+        direction LR
+        K8S["<b>Kubernetes</b><br/>rollout_restart · scale<br/>short-TTL pods.logs"]
+        GITOPS["<b>GitOps</b><br/>Argo CD sync &amp; rollback<br/>Flux HelmRelease &amp; Kustomization"]
+        TF["<b>Terraform</b><br/>Sealed plan-byte verification<br/>Single-use apply ticket"]
+        CLOUD["<b>Multi-cloud &amp; plugins</b><br/>AWS ACK · Azure ASO · GCP KCC<br/>Crossplane · custom connectors"]
+    end
+
+    AUDIT[("<b>5. Tamper-evident audit evidence</b><br/>HMAC-SHA256 hash chain + signed head · <code>/v1/evidence/verify</code> · SIEM export")]
+
+    VENDOR --> WOIDC
+    VENDOR --> HOIDC
+    AGENTS --> WOIDC
+    AGENTS --> HOIDC
+    AUTO --> WOIDC
+    AUTO --> HOIDC
+    HUMANS --> HOIDC
+
+    WOIDC --> SCOPE
+    HOIDC --> SCOPE
+
+    EXEC_GATE --> K8S
+    EXEC_GATE --> GITOPS
+    EXEC_GATE --> TF
+    EXEC_GATE --> CLOUD
+
+    K8S --> AUDIT
+    GITOPS --> AUDIT
+    TF --> AUDIT
+    CLOUD --> AUDIT
+    DENY --> AUDIT
+
+    classDef entry fill:#eff6ff,stroke:#3b82f6,color:#1e3a8a
+    classDef control fill:#f5f3ff,stroke:#8b5cf6,color:#4c1d95
+    classDef approve fill:#fffbeb,stroke:#f59e0b,color:#78350f
+    classDef execute fill:#ecfdf5,stroke:#10b981,color:#064e3b
+    classDef deny fill:#fef2f2,stroke:#ef4444,color:#7f1d1d
+    classDef audit fill:#f8fafc,stroke:#64748b,color:#0f172a
+
+    class VENDOR,AGENTS,AUTO,HUMANS entry
+    class WOIDC,HOIDC,SCOPE,OPA control
+    class APPROVE approve
+    class EXEC_GATE,K8S,GITOPS,TF,CLOUD execute
+    class DENY deny
+    class AUDIT audit
+```
+
+## Detailed workflow flowcharts by use case
 
 Choose a workflow below to see its end-to-end production flowchart, guardrails, and related guides:
 
@@ -14,4 +96,4 @@ Choose a workflow below to see its end-to-end production flowchart, guardrails, 
 | **[Multi-cloud governance](multi-cloud.md)** | Multi-cloud Platform | AWS ACK, Azure ASO, GCP KCC, Crossplane | One OPA & approval plane across all 3 clouds; zero standing cloud keys |
 | **[Self-service developer access](developer-access.md)** | IDP, Developers | Backstage, Web UI, CLI, OIDC (Okta/Entra/Keycloak) | Peer approval in Slack; ephemeral credentials auto-revoked at TTL |
 | **[Data & ML pipeline gates](data-ml-pipelines.md)** | Data, ML Engineering | Airflow, Dagster, Prefect, Databricks, Kubeflow | Human checkpoint before prod backfills or model promotions |
-| **[Compliance, audit & AI offboarding](compliance-offboarding.md)** | Security, CISO, GRC | Evidence chain, SIEM, Actor/Agent lifecycle | HMAC-SHA256 signed chain; disabling a human locks out owned AI agents |
+| **[Compliance, audit & AI offboarding](compliance-offboarding.md)** | Security, CISO, GRC | Evidence chain, SIEM, Actor/Agent lifecycle | HMAC-SHA256 signed chain; offboarding locks out owned agents while org-owned/transferred agents stay live |
