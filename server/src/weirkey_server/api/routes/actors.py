@@ -165,6 +165,8 @@ def update_actor(
     if linking:
         record_control(session, actor, linker, "external_id", changes["external_id"])
     if "owner_id" in changes:
+        if actor.kind is not ActorKind.AGENT:
+            raise InvalidInputError("only agents may change owner_id")
         _check_owner(session, changes["owner_id"], actor.kind)
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")

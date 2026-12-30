@@ -112,10 +112,11 @@ def test_agent_owner_transfer_and_detach(client: TestClient, make_actor, staging
     assert client.patch(f"/v1/actors/{alice['id']}", json={"disabled": True}).status_code == 200
     assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
 
-    # Transferring to a disabled human or another agent is refused.
+    # Transferring to a disabled human, another agent, or updating a human's owner is refused.
     r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": alice["id"]})
     assert r.status_code == 422
     assert client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": bot["id"]}).status_code == 422
+    assert client.patch(f"/v1/actors/{bob['id']}", json={"owner_id": bob["id"]}).status_code == 422
 
     # Detaching to org-owned (owner_id: null) survives disabling Bob too.
     r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": None})
