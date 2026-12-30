@@ -1412,6 +1412,24 @@ def test_kcc_adopted_object_from_another_project_is_refused(
     assert "logs" in fake.objects and fake.applied == []
 
 
+def test_kcc_adopted_object_with_own_project_ref_is_allowed(fake: FakeCluster) -> None:
+    fake.objects["logs"] = {
+        "metadata": {
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "5",
+            "labels": {"team": "payments"},
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+        },
+        "spec": {"projectRef": {"external": "projects/acme-weirkey"}},
+    }
+    cfg = {"managed_labels": {"team": "payments"}}
+    out = kcc_run(fake, ready, config=cfg, action="gcp.apply")
+    assert out["resources"][f"{GCS}/logs"]["ready"] is True
+    del_out = kcc_run(fake, lambda obj: None, config=cfg, action="gcp.delete", params={})
+    assert del_out["resources"][f"{GCS}/logs"]["deleted"] is True
+
+
 @pytest.mark.parametrize("number", ["12a", "", True, ["1"]])
 def test_kcc_plan_refuses_a_bad_project_number(number: Any) -> None:
     with pytest.raises(InvalidInputError, match="config.project_number"):

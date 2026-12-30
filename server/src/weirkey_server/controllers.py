@@ -972,13 +972,21 @@ class KccExecutor(ControllerExecutor):
         ):
             raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
         spec = current.get("spec")
-        if isinstance(spec, dict) and (
-            any(k in spec for k in KCC_SCOPE_FIELDS)
-            or (
-                "projectRef" in spec and not _kcc_is_own_project(spec.get("projectRef"), (project,))
-            )
-        ):
-            raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
+        if isinstance(spec, dict):
+            if any(k in spec for k in KCC_SCOPE_FIELDS):
+                raise ExecutorError(
+                    f"{ref} is not scoped to project {project}; refusing to change it"
+                )
+            if "projectRef" in spec:
+                pref = spec["projectRef"]
+                if (
+                    not isinstance(pref, dict)
+                    or set(pref) != {"external"}
+                    or not _kcc_is_own_project(pref["external"], (project,))
+                ):
+                    raise ExecutorError(
+                        f"{ref} is not scoped to project {project}; refusing to change it"
+                    )
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         ready = conditions.get("Ready")
