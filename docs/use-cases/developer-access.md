@@ -1,6 +1,6 @@
 # Self-service IDPs & developer access (Backstage, Port, Web UI & CLI)
 
-**Who uses it:** Internal Developer Platform (IDP) teams letting engineers — and AI assistants embedded inside their portal — request temporary production debugging access (such as 15-minute pod logs) or scoped service actions without filing manual Jira/IT tickets.
+**Who uses it:** Internal Developer Platform (IDP) teams letting engineers (and AI assistants embedded inside their portal) request temporary production debugging access (such as 15-minute pod logs) or scoped service actions without filing manual Jira/IT tickets.
 
 **What it prevents:** Permanent standing production cluster access, self-approved break-glass sessions, or forgotten credentials that never expire.
 

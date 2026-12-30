@@ -1,7 +1,7 @@
 # GitOps (Argo CD & Flux)
 
-Weirkey includes two built-in connectors for Kubernetes GitOps application deployments — Helm
-charts, Kustomize overlays, and plain manifests — without handing cluster or Argo CD credentials
+Weirkey includes two built-in connectors for Kubernetes GitOps application deployments (Helm
+charts, Kustomize overlays, and plain manifests) without handing cluster or Argo CD credentials
 to callers:
 
 - **`argocd`**: approved `argocd.sync` and `argocd.rollback` on allowlisted Argo CD Applications.

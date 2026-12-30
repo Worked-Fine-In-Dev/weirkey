@@ -1,6 +1,6 @@
 # SOC 2 & change-control CI/CD release gates (`weirkey gate`)
 
-**Who uses it:** Engineering and release teams enforcing formal production change approval across GitHub Actions, GitLab CI, Azure DevOps, Jenkins, CircleCI, Buildkite, Bitbucket, Harness, TeamCity, Tekton, or Argo Workflows — including pull requests opened by coding agents (Claude Code, Cursor, Codex, Devin).
+**Who uses it:** Engineering and release teams enforcing formal production change approval across GitHub Actions, GitLab CI, Azure DevOps, Jenkins, CircleCI, Buildkite, Bitbucket, Harness, TeamCity, Tekton, or Argo Workflows, including pull requests opened by coding agents (Claude Code, Cursor, Codex, Devin).
 
 **What it prevents:** Unreviewed production deploys, developers or agents approving their own pipelines, or missing audit trails during SOC 2 / ISO 27001 audits.
 

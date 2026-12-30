@@ -2,7 +2,7 @@
 
 ## How every enterprise AI use case connects to Weirkey
 
-Whether an enterprise runs coding agents (Claude Code, Cursor, Codex, Devin, Copilot, Windsurf), vendor observability AI (Datadog Bits AI, PagerDuty AI), custom agents on any framework or LLM (MCP, HTTP, SDKs), self-service IDPs (Backstage, Port, Cortex), or CI/CD and data/ML pipelines, **every caller enters the same deterministic control plane** — holding zero standing infrastructure credentials.
+Whether an enterprise runs coding agents (Claude Code, Cursor, Codex, Devin, Copilot, Windsurf), vendor observability AI (Datadog Bits AI, PagerDuty AI), custom agents on any framework or LLM (MCP, HTTP, SDKs), self-service IDPs (Backstage, Port, Cortex), or CI/CD and data/ML pipelines, **every caller enters the same deterministic control plane**, holding zero standing infrastructure credentials.
 
 ```mermaid
 flowchart TB
@@ -85,7 +85,7 @@ flowchart TB
 ```
 
 !!! tip "Works on existing infrastructure out of the box"
-    - **Zero tags needed** for Kubernetes, Terraform, Argo CD, Flux, CI/CD, and Data/ML pipelines — Weirkey governs whatever infrastructure you already run.
+    - **Zero tags needed** for Kubernetes, Terraform, Argo CD, Flux, CI/CD, and Data/ML pipelines: Weirkey governs whatever infrastructure you already run.
     - **Cloud-controller CRDs (ACK / ASO / KCC / Crossplane):** default to `app.kubernetes.io/managed-by: weirkey` as a safety lock, and accept optional `config.managed_labels` so you can adopt existing CRDs by matching your own labels without re-tagging them.
     - **Audit & SIEM:** pull the signed hash chain incrementally via `GET /v1/evidence?after_seq=...` and verify integrity with `GET /v1/evidence/verify`.
 

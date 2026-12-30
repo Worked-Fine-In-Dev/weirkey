@@ -1,6 +1,6 @@
 # Multi-cloud infrastructure governance (AWS ACK, Azure ASO, GCP KCC, Crossplane)
 
-**Who uses it:** Multi-cloud platform teams governing AWS, Azure, and GCP resources through Kubernetes cloud controllers under one policy and approval layer — including adopting existing CRDs without re-tagging them via `config.managed_labels`.
+**Who uses it:** Multi-cloud platform teams governing AWS, Azure, and GCP resources through Kubernetes cloud controllers under one policy and approval layer, including adopting existing CRDs without re-tagging them via `config.managed_labels`.
 
 **What it prevents:** Issuing standing AWS IAM keys, Azure service principals, or GCP service account JSON files to developers or AI agents, or accidentally modifying resources outside the configured label and project boundaries.
 
