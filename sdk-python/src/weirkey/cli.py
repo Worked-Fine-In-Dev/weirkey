@@ -647,8 +647,10 @@ def actors_update(
         _fail("use either --external-id or --unlink")
     if clear_owner and owner is not None:
         _fail("use either --owner or --clear-owner")
+    if owner is not None and not owner:
+        _fail("--owner cannot be empty; use --clear-owner to remove the owner")
     link: str | None | Unset = None if unlink else (external_id or UNSET)
-    new_owner: str | None | Unset = None if clear_owner else (owner or UNSET)
+    new_owner: str | None | Unset = None if clear_owner else (UNSET if owner is None else owner)
     actor = _api(
         lambda c: c.update_actor(
             actor_id, external_id=link, owner=new_owner, approver=approver, disabled=disable
