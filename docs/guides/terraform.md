@@ -127,7 +127,10 @@ one-time apply ticket, bound to the run and to the SHA-256 digest of the saved p
 leaves only that beside the plan for the apply phase (a CI job's separate `weirkey terraform
 apply` step, or Atlantis's apply). The apply step removes the file, then trades the ticket and
 the plan file's digest for the apply and the token its outcome is reported with; a plan file
-that isn't the one Weirkey checked is refused. Atlantis's apply plans again first: that step
+that isn't the one Weirkey checked is refused. The step reads the plan file once and hashes those
+bytes; on Linux Terraform's `show` and `apply` read a sealed in-memory copy of them that nothing
+can change, and elsewhere the run fails if the file changed while Terraform read it, so a
+provider can't swap in another plan after Weirkey checks it. Atlantis's apply plans again first: that step
 uses the ticket to claim the run once more and gets a new key, and Weirkey gives the new plan a
 new ticket. On Atlantis a ticket works only once Weirkey has asked Atlantis to apply. An early
 ticket, or a claim with the key or claim code once the run is claimed, shows that something else

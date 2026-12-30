@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+from types import TracebackType
 from typing import Annotated, Any, NoReturn
 
 import httpx
@@ -268,12 +269,78 @@ def _forget_ticket(planfile: str) -> None:
         os.unlink(_ticket_file(planfile))
 
 
-def _digest(planfile: str) -> str:
+def _seal(data: bytes) -> int | None:
+    """A sealed in-memory file holding `data`, which no process can change; None off Linux."""
+    if not hasattr(os, "memfd_create"):
+        return None
+    import fcntl
+
     try:
-        with open(planfile, "rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
-    except OSError as exc:
-        _fail(f"could not read the plan file: {exc}")
+        fd = os.memfd_create("weirkey-plan", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    except OSError:
+        return None
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view) :]
+        # Linux's values, for Python builds whose fcntl lacks the names.
+        add_seals = getattr(fcntl, "F_ADD_SEALS", 1033)
+        seals = sum(
+            getattr(fcntl, name, value)
+            for name, value in [
+                ("F_SEAL_SEAL", 1),
+                ("F_SEAL_SHRINK", 2),
+                ("F_SEAL_GROW", 4),
+                ("F_SEAL_WRITE", 8),
+            ]
+        )
+        fcntl.fcntl(fd, add_seals, seals)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+class _PlanBytes:
+    """The plan file, read once: its digest, and a path where Terraform reads those same bytes.
+
+    Terraform's providers and modules run as this user and could replace the file while
+    Terraform reads it, so on Linux Terraform reads a sealed copy instead. Elsewhere it reads
+    the file, and `changed` tells whether the file still has the digest once Terraform exits.
+    """
+
+    def __init__(self, planfile: str) -> None:
+        try:
+            with open(planfile, "rb") as f:
+                data = f.read()
+        except OSError as exc:
+            _fail(f"could not read the plan file: {exc}")
+        self.planfile = planfile
+        self.digest = hashlib.sha256(data).hexdigest()
+        self.fd = _seal(data)
+        self.path = planfile if self.fd is None else f"/proc/self/fd/{self.fd}"
+        self.fds = () if self.fd is None else (self.fd,)
+
+    def changed(self) -> bool:
+        if self.fd is not None:
+            return False
+        try:
+            with open(self.planfile, "rb") as f:
+                return hashlib.file_digest(f, "sha256").hexdigest() != self.digest
+        except OSError:
+            return True
+
+    def __enter__(self) -> "_PlanBytes":
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
 
 
 def _binary(terraform: str | None) -> str:
@@ -307,10 +374,12 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _terraform(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
+def _terraform(
+    *args: str, capture: bool = False, pass_fds: tuple[int, ...] = ()
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(  # noqa: S603
-            args, check=False, text=True, capture_output=capture, env=_env()
+            args, check=False, text=True, capture_output=capture, env=_env(), pass_fds=pass_fds
         )
     except OSError as exc:
         _fail(f"could not run {args[0]}: {exc}")
@@ -353,17 +422,23 @@ def _plan(
         failed = {"run_key": key, "commit": commit, "ok": False, "detail": "terraform plan failed"}
         _call(http, f"/v1/terraform/runs/{rid}/result", failed)
         _fail("terraform plan failed")
-    shown = _terraform(terraform, "show", "-json", planfile, capture=True)
-    if shown.returncode != 0:
-        failed = {"run_key": key, "commit": commit, "ok": False, "detail": "terraform show failed"}
+    with _PlanBytes(planfile) as plan:
+        shown = _terraform(terraform, "show", "-json", plan.path, capture=True, pass_fds=plan.fds)
+        detail = None
+        if shown.returncode != 0:
+            detail = "terraform show failed"
+        elif plan.changed():
+            detail = "the plan file changed while terraform show read it"
+    if detail:
+        failed = {"run_key": key, "commit": commit, "ok": False, "detail": detail}
         _call(http, f"/v1/terraform/runs/{rid}/result", failed)
-        _fail(f"terraform show failed: {shown.stderr.strip()}")
+        _fail(f"{detail}: {shown.stderr.strip()}" if shown.returncode else detail)
     report = {
         "run_key": key,
         "commit": commit,
         "url": url,
         "resource_changes": _resource_changes(json.loads(shown.stdout)),
-        "plan_digest": _digest(planfile),
+        "plan_digest": plan.digest,
     }
     verdict = _call(http, f"/v1/terraform/runs/{rid}/plan", report)
     if verdict["state"] == "refused":
@@ -381,19 +456,26 @@ def _apply(
     http: httpx.Client, rid: str, ticket: str, planfile: str, commit: str | None, terraform: str
 ) -> None:
     """Trade the one-time apply ticket, with the plan file's digest, for the apply."""
-    body = {"apply_ticket": ticket, "plan_digest": _digest(planfile), "commit": commit}
-    started = _call(http, f"/v1/terraform/runs/{rid}/apply", body)
-    code = _terraform(terraform, "apply", "-input=false", planfile).returncode
+    with _PlanBytes(planfile) as plan:
+        body = {"apply_ticket": ticket, "plan_digest": plan.digest, "commit": commit}
+        started = _call(http, f"/v1/terraform/runs/{rid}/apply", body)
+        args = (terraform, "apply", "-input=false", plan.path)
+        code = _terraform(*args, pass_fds=plan.fds).returncode
+        changed = plan.changed()
     result = {
         "commit": commit,
-        "ok": code == 0,
+        "ok": code == 0 and not changed,
         "apply_token": started["apply_token"],
     }
     if code != 0:
         result["detail"] = f"terraform apply exited {code}"
+    elif changed:
+        result["detail"] = "the plan file changed while terraform apply read it"
     _call(http, f"/v1/terraform/runs/{rid}/result", result)
     if code != 0:
         raise typer.Exit(code)
+    if changed:
+        _fail(result["detail"])
 
 
 @app.command()
