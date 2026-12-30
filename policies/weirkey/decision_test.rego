@@ -245,3 +245,7 @@ test_auto_resource_cap_is_unlimited_by_default_and_optional if {
 	d_big := weirkey.decision with input as big_scale_many with weirkey.max_auto_resources as 2 with weirkey.max_auto_resources_outcome as "deny"
 	d_big.outcome == "require_approval"
 }
+
+test_non_integer_replicas_need_approval if {
+	weirkey.decision.outcome == "require_approval" with input as scale(1.5)
+}
