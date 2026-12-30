@@ -61,6 +61,10 @@ def test_assets_are_served_and_nothing_else(client: TestClient) -> None:
         assert r.headers["content-type"] == "text/javascript; charset=utf-8"
         assert r.headers["x-content-type-options"] == "nosniff"
     assert client.get("/ui/style.css").headers["content-type"] == "text/css; charset=utf-8"
+    for path in ("/ui/favicon.png", "/favicon.ico"):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert r.headers["content-type"] == "image/png"
     for path in ("/ui/missing.js", "/ui/..%2Fapi%2Fapp.py", "/ui/__init__.py"):
         assert client.get(path).status_code == 404, path
 

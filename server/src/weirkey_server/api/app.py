@@ -1,3 +1,4 @@
+import hmac
 import logging
 import threading
 from collections.abc import AsyncIterator, Callable
@@ -25,7 +26,7 @@ from weirkey_server.bootstrap import ensure_bootstrap_admin
 from weirkey_server.config import Settings, get_settings
 from weirkey_server.db import make_engine, make_session_factory
 from weirkey_server.errors import WeirkeyError
-from weirkey_server.evidence import compute_hash
+from weirkey_server.evidence import compute_hash, head_ok
 from weirkey_server.execution import CLEANUP_PENDING, Executor, recover, runs_itself, sweep
 from weirkey_server.intake import LLMProposer, Proposer, RuleBasedProposer
 from weirkey_server.models import (
@@ -88,10 +89,37 @@ def refuse_mismatched_evidence_key(session: Session, key: bytes | None) -> None:
         created_at=last.created_at,
     )
     signed = head is not None and head.mac is not None
+    last_matches_key = (
+        key is not None
+        and last is not None
+        and hmac.compare_digest(
+            last.hash,
+            compute_hash(
+                seq=last.seq,
+                prev_hash=last.prev_hash,
+                event_type=last.event_type,
+                request_id=last.request_id,
+                actor_id=last.actor_id,
+                payload=last.payload,
+                created_at=last.created_at,
+                key=key,
+            ),
+        )
+    )
     session.rollback()
     if key is None and signed:
         raise RuntimeError(
             "the evidence log was signed with WEIRKEY_EVIDENCE_KEY, which is not set: "
+            "restore the key it was signed with"
+        )
+    if (
+        key is not None
+        and head is not None
+        and head.mac is not None
+        and (not head_ok(head, key) or (last is not None and not last_matches_key))
+    ):
+        raise RuntimeError(
+            "WEIRKEY_EVIDENCE_KEY does not match the key that signed the evidence log: "
             "restore the key it was signed with"
         )
     if key is not None and not signed and unkeyed:
