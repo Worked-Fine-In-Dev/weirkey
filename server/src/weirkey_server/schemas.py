@@ -178,7 +178,11 @@ class Scope(BaseModel):
         Annotated[str, StringConstraints(min_length=1, max_length=253), AfterValidator(_printable)]
     ] = Field(min_length=1, max_length=MAX_SCOPE_RESOURCES, examples=[["deployment/payments"]])
     duration_seconds: int = Field(gt=0)
-    params: dict[str, Any] = Field(default_factory=dict)
+    # Identifier-like (e.g. replicas, app/tier), so a name can't make one parameter look like
+    # part of another.
+    params: dict[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_./-]{0,63}$")], Any
+    ] = Field(default_factory=dict, json_schema_extra={"additionalProperties": False})
 
     @field_validator("params")
     @classmethod
