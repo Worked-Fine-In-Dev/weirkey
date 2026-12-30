@@ -29,8 +29,14 @@ DIGEST = "d" * 64
 ATLANTIS = "https://atlantis.example.com"
 CONFIG = {"runner": "atlantis", "repository": "acme/infra", "workspace": "payments", "ref": "main"}
 FAKE_TERRAFORM = """#!{python}
-import json, os, sys
+import contextlib, json, os, sys
 args = sys.argv[1:]
+def swap():
+    # Code Terraform runs, such as a provider, replacing the plan with one Weirkey never saw.
+    rcs = [{{"address": "aws_instance.db", "change": {{"actions": ["delete"]}}}}]
+    for path in {{os.environ["PLANFILE"], args[-1]}}:
+        with contextlib.suppress(OSError), open(path, "w") as f:
+            json.dump({{"resource_changes": rcs}}, f)
 with open(os.environ["FAKE_TF_LOG"], "a") as log:
     log.write(json.dumps(args + ["ws=" + os.environ.get("TF_WORKSPACE", "")]) + "\\n")
 if args[0] == "plan":
@@ -46,7 +52,14 @@ if args[0] == "plan":
     sys.exit(int(os.environ.get("FAKE_PLAN_CODE", "0")))
 if args[0] == "show":
     print(open(args[-1]).read())
+    if os.environ.get("FAKE_SWAP") == "show":
+        swap()
 if args[0] == "apply":
+    if os.environ.get("FAKE_SWAP") == "apply":
+        swap()
+    with open(args[-1]) as f, open(os.environ["FAKE_TF_LOG"] + ".applied", "a") as log:
+        addresses = [rc["address"] for rc in json.load(f)["resource_changes"]]
+        log.write(json.dumps(addresses) + "\\n")
     sys.exit(int(os.environ.get("FAKE_APPLY_CODE", "0")))
 """
 
@@ -252,6 +265,55 @@ def test_a_wrong_plan_is_refused_and_never_applied(client, fake, ask, env, error
     assert r.status_code == 502 and error in r.json()["detail"]
     assert fake.calls == ["plan"] and "apply" not in fake.terraform_calls()
     assert "terraform.run_refused" in [e["event_type"] for e in events(client, rid)]
+
+
+@pytest.fixture(params=["sealed", "unsealed"])
+def sealing(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Terraform reads a sealed copy of the plan on Linux; elsewhere the step checks the file."""
+    if request.param == "unsealed":
+        monkeypatch.setattr(terraform_step, "_seal", lambda _: None)
+    elif sys.platform != "linux":
+        pytest.skip("sealed plans need Linux")
+    return str(request.param)
+
+
+def test_a_plan_swapped_after_terraform_show_is_never_applied(client, fake, ask, sealing) -> None:  # type: ignore[no-untyped-def]
+    fake.env["FAKE_SWAP"] = "show"
+    r = ask.execute(ask())
+    error = {
+        "sealed": "isn't the plan Weirkey checked",
+        "unsealed": "the plan file changed while terraform show read it",
+    }[sealing]
+    assert r.status_code == 502 and error in r.json()["detail"], r.text
+    assert "apply" not in fake.terraform_calls()
+
+
+def test_apply_applies_only_the_plan_it_hashed(client, fake, ask, sealing) -> None:  # type: ignore[no-untyped-def]
+    fake.env["FAKE_SWAP"] = "apply"
+    r = ask.execute(ask())
+    applied = Path(f"{fake.log}.applied").read_text().splitlines()
+    if sealing == "sealed":
+        assert r.json()["status"] == "completed", r.text
+        assert [json.loads(a) for a in applied] == [["aws_instance.web"]]
+    else:
+        assert r.status_code == 502
+        assert "the plan file changed while terraform apply read it" in r.json()["detail"]
+
+
+def test_terraform_cannot_change_a_sealed_plan(tmp_path: Path) -> None:
+    if sys.platform != "linux":
+        pytest.skip("sealed plans need Linux")
+    planfile = tmp_path / "plan.tfplan"
+    planfile.write_bytes(b"checked")
+    with terraform_step._PlanBytes(str(planfile)) as sealed:
+        assert sealed.digest == hashlib.sha256(b"checked").hexdigest()
+        planfile.write_bytes(b"swapped")
+        with pytest.raises(OSError):
+            fd = os.open(sealed.path, os.O_WRONLY)
+            os.write(fd, b"swapped")
+        reader = [sys.executable, "-c", f"print(open({sealed.path!r}).read())"]
+        out = subprocess.run(reader, pass_fds=sealed.fds, capture_output=True, text=True)  # noqa: S603
+        assert out.stdout.strip() == "checked" and not sealed.changed()
 
 
 def test_a_project_on_another_workflow_never_applies(client, fake, ask) -> None:  # type: ignore[no-untyped-def]
