@@ -13,6 +13,7 @@ _TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    ".png": "image/png",
 }
 _FILES = {
     f.name: f
@@ -66,6 +67,11 @@ def to_ui() -> RedirectResponse:
 @router.api_route("/ui/", methods=["GET", "HEAD"])
 def index(request: Request) -> Response:
     return _serve(request, "index.html")
+
+
+@router.api_route("/favicon.ico", methods=["GET", "HEAD"])
+def favicon(request: Request) -> Response:
+    return _serve(request, "favicon.png")
 
 
 @router.api_route("/ui/{name}", methods=["GET", "HEAD"])

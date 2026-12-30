@@ -54,7 +54,7 @@ def head_mac(key: bytes, seq: int, digest: str) -> str:
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
-def _head_ok(head: EvidenceChainHead, key: bytes) -> bool:
+def head_ok(head: EvidenceChainHead, key: bytes) -> bool:
     return hmac.compare_digest(head.mac or "", head_mac(key, head.seq, head.hash))
 
 
@@ -114,7 +114,7 @@ def record(
         created_at=created_at,
     )
     # A head that fails its MAC stays unsigned, so later appends can't launder a rewound head.
-    sign = key is not None and _head_ok(head, key)
+    sign = key is not None and head_ok(head, key)
     head.seq, head.hash = seq, digest
     head.mac = head_mac(key, seq, digest) if key is not None and sign else None
     session.add(event)
@@ -170,6 +170,6 @@ def verify_chain(session: Session) -> VerifyResult:
             False, count, count + 1, "chain head does not match last event", key is not None
         )
     # Without this, a database writer could delete the newest events and move the head back.
-    if key is not None and head is not None and not _head_ok(head, key):
+    if key is not None and head is not None and not head_ok(head, key):
         return VerifyResult(False, count, count + 1, "chain head MAC does not match", True)
     return VerifyResult(True, count, keyed=key is not None)

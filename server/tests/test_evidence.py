@@ -272,6 +272,32 @@ def test_app_refuses_a_key_for_an_unkeyed_chain(settings) -> None:  # type: igno
     Base.metadata.drop_all(keyed.state.engine)
 
 
+def test_app_refuses_a_different_key_for_a_signed_chain(settings) -> None:  # type: ignore[no-untyped-def]
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from weirkey_server.api.app import create_app
+    from weirkey_server.db import Base
+
+    keyed = create_app(settings.model_copy(update={"evidence_key": SecretStr("k" * 32)}))
+    Base.metadata.drop_all(keyed.state.engine)
+    Base.metadata.create_all(keyed.state.engine)
+    with keyed.state.session_factory() as s:
+        evidence.record(s, "evt")
+        s.commit()
+    keyed.state.engine.dispose()
+
+    wrong = create_app(settings.model_copy(update={"evidence_key": SecretStr("x" * 32)}))
+    with (
+        pytest.raises(RuntimeError, match="WEIRKEY_EVIDENCE_KEY does not match"),
+        TestClient(wrong),
+    ):
+        pass
+    with wrong.state.session_factory() as s:
+        assert s.get(EvidenceChainHead, 1).seq == 1  # type: ignore[union-attr]
+    Base.metadata.drop_all(wrong.state.engine)
+
+
 def test_app_starts_with_the_key_of_a_signed_chain(app) -> None:  # type: ignore[no-untyped-def]
     from fastapi.testclient import TestClient
 
