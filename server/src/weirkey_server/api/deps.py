@@ -12,7 +12,7 @@ from weirkey_server.config import Settings
 from weirkey_server.execution import Executor
 from weirkey_server.intake import Proposer
 from weirkey_server.models import Actor, ApiToken
-from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth
+from weirkey_server.oidc import DiscoveryUnavailable, OidcAuth, WorkloadOidcAuth
 from weirkey_server.policy import PolicyEngine
 from weirkey_server.slack import Notifier, SlackClient
 
@@ -108,30 +108,60 @@ def current_caller(
         cred = creds.credentials
         backstage: BackstageAuth | None = request.app.state.backstage
         oidc: OidcAuth | None = request.app.state.oidc
+        workload_oidc: WorkloadOidcAuth | None = request.app.state.workload_oidc
         # Verified before the first query: on SQLite that query takes the write lock, which
         # would otherwise be held while signing keys are fetched.
         ref = sub = None
+        workload: tuple[str, str] | None = None
+        oidc_unavailable = False
         if not cred.startswith(TOKEN_PREFIX):
             if backstage is not None:
                 ref = backstage.user_ref(cred, request.method, api_path(request))
-            if ref is None and oidc is not None:
+            if ref is None and workload_oidc is not None:
                 try:
-                    sub = oidc.subject(cred)
+                    workload = workload_oidc.verify(cred)
                 except DiscoveryUnavailable:
                     raise HTTPException(
                         status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "can't reach the identity provider; try again shortly",
+                        "can't reach the workload identity provider; try again shortly",
                         headers={"Retry-After": "30"},
                     ) from None
+            same_issuer = (
+                oidc is not None
+                and workload is not None
+                and workload_oidc is not None
+                and workload_oidc.issuer_for(workload[0]) == oidc.issuer
+            )
+            if ref is None and oidc is not None and (workload is None or same_issuer):
+                try:
+                    sub = oidc.subject(cred)
+                except DiscoveryUnavailable:
+                    if workload is None:
+                        raise HTTPException(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "can't reach the identity provider; try again shortly",
+                            headers={"Retry-After": "30"},
+                        ) from None
+                    oidc_unavailable = True
         if backstage is not None and ref is not None:
             actor = backstage.actor_for(session, ref)
             if actor is not None:
                 return Caller(actor, None, via_backstage=True)
-        elif oidc is not None and sub is not None:
+        if workload_oidc is not None and workload is not None:
+            actor = workload_oidc.actor_for(session, workload[0], workload[1])
+            if actor is not None:
+                return Caller(actor, None)
+        if oidc_unavailable:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "can't reach the identity provider; try again shortly",
+                headers={"Retry-After": "30"},
+            )
+        if oidc is not None and sub is not None:
             actor = oidc.actor_for(session, sub)
             if actor is not None:
                 return Caller(actor, None)
-        else:
+        if ref is None and workload is None and sub is None:
             token = token_for(session, cred)
             if token is not None:
                 return Caller(token.actor, token)

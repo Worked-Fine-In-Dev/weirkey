@@ -6,6 +6,7 @@ the provider's published keys, its issuer, audience and expiry, then acts as the
 whose `external_id` is `oidc:<value of the configured claim>`.
 """
 
+import json
 import logging
 import re
 import threading
@@ -18,6 +19,7 @@ import jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from weirkey_server.auth import is_disabled
 from weirkey_server.models import Actor, ActorKind
 
 log = logging.getLogger(__name__)
@@ -50,6 +52,14 @@ def _origin(url: object) -> str | None:
 def external_id(value: str) -> str:
     """The `external_id` an actor needs so Weirkey knows which provider user it is."""
     return f"oidc:{value}"
+
+
+WORKLOAD_ISSUER_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+
+
+def workload_external_id(provider: str, sub: str) -> str:
+    """The `external_id` an agent actor needs so Weirkey knows which workload identity it is."""
+    return f"workload:{provider}:{sub}"
 
 
 class DiscoveryUnavailable(Exception):
@@ -212,5 +222,230 @@ class OidcAuth:
             select(Actor).where(Actor.external_id == external_id(value))
         ).first()
         if actor is None or actor.kind is not ActorKind.HUMAN or actor.disabled:
+            return None
+        return actor
+
+
+class WorkloadOidcProvider:
+    """One trusted OIDC workload issuer (GitHub Actions, Kubernetes, SPIFFE, cloud/vendor AI)."""
+
+    def __init__(
+        self,
+        name: str,
+        issuer: str,
+        audience: str,
+        *,
+        jwks_uri: str | None = None,
+        jwks: jwt.PyJWKClient | None = None,
+        http: httpx.Client | None = None,
+        retry_after: float = 30.0,
+    ) -> None:
+        if not WORKLOAD_ISSUER_NAME.fullmatch(name):
+            raise ValueError(
+                f"workload OIDC issuer name {name!r} must match [a-z0-9][a-z0-9._-]{{0,63}}"
+            )
+        if not issuer.startswith("https://"):
+            raise ValueError(f"workload OIDC issuer {name!r} must be an https:// URL")
+        if not audience:
+            raise ValueError(f"workload OIDC issuer {name!r} must set a non-empty audience")
+        if jwks_uri is not None and not jwks_uri.startswith("https://"):
+            raise ValueError(f"workload OIDC issuer {name!r} jwks_uri must be an https:// URL")
+        self.name = name
+        self.issuer = issuer
+        self.audience = audience
+        self._jwks_uri = jwks_uri
+        self._jwks = jwks or (
+            jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10) if jwks_uri else None
+        )
+        self._doc: dict[str, Any] | None = {} if (jwks is not None or jwks_uri) else None
+        self._http = http
+        self._retry_after = retry_after
+        self._retry_at = 0.0
+        self._fetching = threading.Lock()
+        self.loaded = threading.Event()
+        if self._doc is not None:
+            self.loaded.set()
+
+    def _download(self) -> tuple[dict[str, Any], jwt.PyJWKClient | None]:
+        url = f"{self.issuer.rstrip('/')}/.well-known/openid-configuration"
+        http = self._http or httpx.Client(timeout=10)
+        try:
+            resp = http.get(url)
+            resp.raise_for_status()
+            doc = resp.json()
+        finally:
+            if self._http is None:
+                http.close()
+        if not isinstance(doc, dict):
+            raise ValueError(f"{url} isn't a JSON object")
+        if doc.get("issuer") != self.issuer:
+            raise ValueError(f"{url} names issuer {doc.get('issuer')!r}")
+        if self._jwks is not None:
+            return doc, None
+        jwks_uri = str(doc.get("jwks_uri"))
+        if not jwks_uri.startswith("https://"):
+            raise ValueError(f"{self.issuer} has a jwks_uri that isn't https://")
+        return doc, jwt.PyJWKClient(jwks_uri, lifespan=300, timeout=10)
+
+    def _fetch(self) -> None:
+        if self._doc is not None:
+            return
+        if time.monotonic() < self._retry_at:
+            raise DiscoveryUnavailable(f"{self.issuer} failed recently; retrying later")
+        if not self._fetching.acquire(blocking=False):
+            raise DiscoveryUnavailable(f"{self.issuer} is being fetched")
+        try:
+            if self._doc is not None:
+                return
+            try:
+                doc, jwks = self._download()
+            except (httpx.HTTPError, ValueError) as exc:
+                self._retry_at = time.monotonic() + self._retry_after
+                log.warning(
+                    "could not read the workload OIDC configuration of %s: %s", self.issuer, exc
+                )
+                raise DiscoveryUnavailable(str(exc)) from exc
+            if jwks is not None:
+                self._jwks = jwks
+            self._doc = doc
+            self.loaded.set()
+        finally:
+            self._fetching.release()
+
+    def start(self, stop: threading.Event) -> None:
+        if self._doc is not None:
+            return
+
+        def loop() -> None:
+            while self._doc is None and not stop.is_set():
+                try:
+                    self._fetch()
+                except DiscoveryUnavailable:
+                    stop.wait(max(self._retry_at - time.monotonic(), 1.0))
+
+        threading.Thread(
+            target=loop, name=f"weirkey-workload-oidc-{self.name}", daemon=True
+        ).start()
+
+    def _keys(self) -> jwt.PyJWKClient:
+        if self._jwks is None:
+            self._fetch()
+        if self._jwks is None:
+            raise DiscoveryUnavailable(f"{self.issuer} has no signing keys loaded")
+        return self._jwks
+
+    def subject(self, token: str) -> str | None:
+        try:
+            key = self._keys().get_signing_key_from_jwt(token)
+            if key.algorithm_name not in ALGORITHMS:
+                return None
+            claims = jwt.decode(
+                token,
+                key.key,
+                algorithms=[key.algorithm_name],
+                audience=self.audience,
+                issuer=self.issuer,
+                options={"require": ["exp", "iss", "aud", "sub"]},
+            )
+        except jwt.PyJWKClientConnectionError:
+            log.warning("could not fetch signing keys for workload OIDC issuer %s", self.issuer)
+            return None
+        except jwt.PyJWTError:
+            return None
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            log.warning("could not read the signing keys of %s: %s", self.issuer, exc)
+            return None
+        aud = claims["aud"]
+        if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != self.audience:
+            return None
+        sub = claims.get("sub")
+        return sub if isinstance(sub, str) and sub else None
+
+
+class WorkloadOidcAuth:
+    """Federated OIDC / JWT workload authentication for `agent` actors."""
+
+    def __init__(self, providers: list[WorkloadOidcProvider]) -> None:
+        by_name: dict[str, WorkloadOidcProvider] = {}
+        by_issuer: dict[str, WorkloadOidcProvider] = {}
+        for provider in providers:
+            if provider.name in by_name:
+                raise ValueError(f"duplicate workload OIDC issuer name: {provider.name!r}")
+            if provider.issuer in by_issuer:
+                raise ValueError(f"duplicate workload OIDC issuer URL: {provider.issuer!r}")
+            by_name[provider.name] = provider
+            by_issuer[provider.issuer] = provider
+        self.providers = list(providers)
+        self._by_name = by_name
+        self._by_issuer = by_issuer
+
+    def issuer_for(self, name: str) -> str | None:
+        provider = self._by_name.get(name)
+        return provider.issuer if provider is not None else None
+
+    @classmethod
+    def from_json(cls, raw: str) -> "WorkloadOidcAuth":
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"WEIRKEY_WORKLOAD_OIDC_ISSUERS must be valid JSON: {exc}") from exc
+        if not isinstance(data, list):
+            raise ValueError("WEIRKEY_WORKLOAD_OIDC_ISSUERS must be a JSON array of objects")
+        providers: list[WorkloadOidcProvider] = []
+        for idx, item in enumerate(data):
+            if not isinstance(item, dict):
+                raise ValueError(f"WEIRKEY_WORKLOAD_OIDC_ISSUERS[{idx}] must be an object")
+            unknown = set(item) - {"name", "issuer", "audience", "jwks_uri"}
+            if unknown:
+                raise ValueError(
+                    f"WEIRKEY_WORKLOAD_OIDC_ISSUERS[{idx}] has unknown keys: "
+                    f"{', '.join(sorted(unknown))}"
+                )
+            for field in ("name", "issuer", "audience"):
+                if not isinstance(item.get(field), str) or not item[field]:
+                    raise ValueError(
+                        f"WEIRKEY_WORKLOAD_OIDC_ISSUERS[{idx}].{field} must be a non-empty string"
+                    )
+            jwks_uri = item.get("jwks_uri")
+            if jwks_uri is not None and not isinstance(jwks_uri, str):
+                raise ValueError(f"WEIRKEY_WORKLOAD_OIDC_ISSUERS[{idx}].jwks_uri must be a string")
+            providers.append(
+                WorkloadOidcProvider(
+                    name=item["name"],
+                    issuer=item["issuer"],
+                    audience=item["audience"],
+                    jwks_uri=jwks_uri,
+                )
+            )
+        return cls(providers)
+
+    def start(self) -> threading.Event:
+        stop = threading.Event()
+        for provider in self.providers:
+            provider.start(stop)
+        return stop
+
+    def verify(self, token: str) -> tuple[str, str] | None:
+        """Return `(provider_name, sub)` for a verified workload JWT, or None."""
+        try:
+            jwt.get_unverified_header(token)
+            unverified = jwt.decode(token, options={"verify_signature": False, "verify_exp": False})
+        except jwt.PyJWTError:
+            return None
+        iss = unverified.get("iss") if isinstance(unverified, dict) else None
+        if not isinstance(iss, str):
+            return None
+        provider = self._by_issuer.get(iss)
+        if provider is None:
+            return None
+        sub = provider.subject(token)
+        return (provider.name, sub) if sub is not None else None
+
+    def actor_for(self, session: Session, provider_name: str, sub: str) -> Actor | None:
+        """The enabled agent actor linked to a verified workload identity."""
+        actor = session.scalars(
+            select(Actor).where(Actor.external_id == workload_external_id(provider_name, sub))
+        ).first()
+        if actor is None or actor.kind is not ActorKind.AGENT or is_disabled(session, actor):
             return None
         return actor

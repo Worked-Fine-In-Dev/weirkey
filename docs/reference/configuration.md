@@ -25,6 +25,7 @@
 | `WEIRKEY_OIDC_ISSUER`             | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_CLIENT_ID`          | unset (OIDC sign-in off) |
 | `WEIRKEY_OIDC_USER_CLAIM`         | `sub`                    |
+| `WEIRKEY_WORKLOAD_OIDC_ISSUERS`   | unset (workload OIDC for agents off; JSON array of `{"name", "issuer", "audience", "jwks_uri"?}`) |
 | `WEIRKEY_ALLOW_ENROLLED_TOKENS`   | `false` (`true` lets admins sign in with tokens they made and enrolled by hash, until OIDC is ready; read the [risks](../security.md#signing-in-without-oidc) first) |
 | `WEIRKEY_UI_ENABLED`              | `true` (web UI at `/ui/`) |
 | `WEIRKEY_CONNECTORS`              | unset (every built-in connector; see [Choose connectors](../deploy/connectors.md)) |
@@ -123,6 +124,16 @@ or with a token that was, records that sign-in: relinking or unlinking it revoke
 tokens, including ones minted for other actors, since whoever held the sign-in saw them.
 Tokens minted with other API tokens keep working; disabling an actor still revokes its and
 its agents' tokens.
+
+**Workload OIDC for agents.** Set `WEIRKEY_WORKLOAD_OIDC_ISSUERS` to a JSON array of trusted
+`https://` OIDC issuers (for example GitHub Actions, Kubernetes ServiceAccount OIDC, SPIFFE, or
+cloud/vendor workload issuers) so `agent` actors can authenticate with short-lived signed JWTs
+instead of static API tokens. Each entry sets `name` (`[a-z0-9][a-z0-9._-]{0,63}`), `issuer`,
+`audience`, and optional `jwks_uri` (if omitted, keys are discovered from
+`/.well-known/openid-configuration`). Link an agent by setting its `external_id` to
+`workload:<name>:<sub>`. Asymmetric JWT algorithms only (`RS*`, `ES*`, `PS*`, `EdDSA`); disabling
+the agent or its human owner immediately rejects its workload JWTs, and the admin who linked the
+workload identity stays subject to Segregation of Duties.
 
 **Capacity.** `weirkey execute` on a `terraform` system holds one of the replica's 40 request
 threads while it waits for the run, so a replica serves about 40 runs at once; further calls
