@@ -657,7 +657,20 @@ def test_custom_managed_labels_adopt_existing_objects_and_refuse_others(
 
 @pytest.mark.parametrize(
     "bad",
-    [{}, {"team": ""}, {"": "payments"}, "team=payments", {"team": 1}],
+    [
+        {},
+        {"team": ""},
+        {"": "payments"},
+        "team=payments",
+        {"team": 1},
+        {"bad key": "payments"},
+        {"team": "bad value!"},
+        {"-bad": "ok"},
+        {"a/b/c": "ok"},
+        {"BAD.PREFIX/team": "ok"},
+        {"a" * 64: "ok"},
+        {"team": "v" * 64},
+    ],
 )
 def test_managed_labels_validation_refuses_empty_or_non_string(bad: Any) -> None:
     ex = AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]

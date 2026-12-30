@@ -478,17 +478,44 @@ class ControllerExecutor:
         return {"deleted": True, "cloud_resource_kept": True} if kept else {"deleted": True}
 
 
+_K8S_LABEL_NAME = re.compile(r"^[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$")
+_K8S_LABEL_PREFIX = re.compile(
+    r"^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*$"
+)
+
+
+def _valid_k8s_label_key(key: str) -> bool:
+    if "/" in key:
+        prefix, _, name = key.partition("/")
+        if (
+            "/" in name
+            or not prefix
+            or len(prefix) > 253
+            or not _K8S_LABEL_PREFIX.fullmatch(prefix)
+        ):
+            return False
+    else:
+        name = key
+    return bool(_K8S_LABEL_NAME.fullmatch(name))
+
+
 def _parse_managed_labels(raw: Any) -> dict[str, str]:
     if raw is None:
         return dict(MANAGED_BY)
     if (
         not isinstance(raw, dict)
         or not raw
-        or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in raw.items())
+        or not all(
+            isinstance(k, str)
+            and _valid_k8s_label_key(k)
+            and isinstance(v, str)
+            and _K8S_LABEL_NAME.fullmatch(v)
+            for k, v in raw.items()
+        )
     ):
         raise InvalidInputError(
-            "config.managed_labels must be a non-empty map of non-empty strings to non-empty "
-            "strings"
+            "config.managed_labels must be a non-empty map of valid Kubernetes label keys to "
+            "non-empty label values"
         )
     return dict(raw)
 
