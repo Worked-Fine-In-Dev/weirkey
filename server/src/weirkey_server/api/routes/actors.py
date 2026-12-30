@@ -319,7 +319,11 @@ def _check_external_id_free(session: Session, external_id: str | None) -> None:
 def _check_owner(session: Session, owner_id: str | None, kind: ActorKind) -> None:
     if owner_id is None:
         return
-    owner = session.get(Actor, owner_id)
+    # Lock the owner row so a concurrent disable of that owner serializes with creation/transfer
+    # and cannot miss revoking this agent's tokens on PostgreSQL.
+    owner = session.get(
+        Actor, owner_id, with_for_update={"key_share": True}, populate_existing=True
+    )
     if owner is None or owner.kind is not ActorKind.HUMAN:
         raise InvalidInputError("owner_id must reference a human actor")
     if owner.disabled and kind is ActorKind.AGENT:
