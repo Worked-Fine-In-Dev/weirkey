@@ -129,6 +129,7 @@ approval_reasons contains "deletes need human approval" if {
 
 scale_within_limit if {
 	is_number(scope.params.replicas)
+	round(scope.params.replicas) == scope.params.replicas
 	scope.params.replicas >= min_auto_replicas
 	scope.params.replicas <= max_auto_replicas
 }
