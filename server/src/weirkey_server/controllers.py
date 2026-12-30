@@ -332,7 +332,8 @@ class ControllerExecutor:
         apply = plan["action"].endswith(".apply")
         # Checked before anything is committed: a change Argo CD won't deploy never lands.
         auto, position = self._argocd.check(self._argocd.get(app), cfg["repo"], path)
-        content, digest = None, None
+        content: Any = None
+        digest = None
         spec: Any = None
         # Also checked first: Argo CD's prune can't be taken back once Weirkey commits.
         kept = not apply and current is not None and self._kept(current)
@@ -346,7 +347,8 @@ class ControllerExecutor:
                 **(manifest["metadata"]["annotations"] or {}),
                 SPEC_DIGEST: digest,
             }
-            content = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            defaults = plan.get("default_annotations", ())
+            content = lambda existing: _merge_gitops_manifest(manifest, existing, defaults)  # noqa: E731
         managed = plan.get("managed_labels") or MANAGED_BY
         verb = "apply" if apply else "delete"
         commit, existed = self._git.change(
@@ -518,6 +520,29 @@ def _parse_managed_labels(raw: Any) -> dict[str, str]:
             "non-empty label values"
         )
     return dict(raw)
+
+
+def _merge_gitops_manifest(
+    manifest: dict[str, Any], existing: str | None, default_annotations: Any = ()
+) -> str:
+    if existing is None:
+        return json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    prior_meta = (json.loads(existing).get("metadata") or {}) if existing else {}
+    prior_labels = prior_meta.get("labels") or {}
+    prior_annotations = prior_meta.get("annotations") or {}
+    merged = {
+        **manifest,
+        "metadata": {
+            **manifest["metadata"],
+            "labels": {**prior_labels, **(manifest["metadata"].get("labels") or {})},
+            "annotations": {
+                **prior_annotations,
+                **(manifest["metadata"].get("annotations") or {}),
+                **{k: prior_annotations[k] for k in default_annotations if k in prior_annotations},
+            },
+        },
+    }
+    return json.dumps(merged, indent=2, sort_keys=True) + "\n"
 
 
 def _ours(obj: dict[str, Any], managed: dict[str, str] = MANAGED_BY) -> bool:
