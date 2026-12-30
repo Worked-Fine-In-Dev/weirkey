@@ -1360,11 +1360,56 @@ def test_kcc_delete_says_when_gcp_keeps_the_resource(fake: FakeCluster) -> None:
         "metadata": {
             **MINE,
             "uid": "u1",
-            "annotations": {"cnrm.cloud.google.com/deletion-policy": "abandon"},
+            "annotations": {
+                "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                "cnrm.cloud.google.com/deletion-policy": "abandon",
+            },
         }
     }
     out = kcc_run(fake, lambda obj: None, action="gcp.delete", params={})
     assert out["resources"] == {f"{GCS}/logs": {"deleted": True, "cloud_resource_kept": True}}
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        {"metadata": {"uid": "u1", "labels": {"team": "payments"}}},
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {"cnrm.cloud.google.com/project-id": "other-project"},
+            }
+        },
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {
+                    "cnrm.cloud.google.com/project-id": "acme-weirkey",
+                    "cnrm.cloud.google.com/folder-id": "12345",
+                },
+            }
+        },
+        {
+            "metadata": {
+                "uid": "u1",
+                "labels": {"team": "payments"},
+                "annotations": {"cnrm.cloud.google.com/project-id": "acme-weirkey"},
+            },
+            "spec": {"projectRef": {"external": "other-project"}},
+        },
+    ],
+)
+def test_kcc_adopted_object_from_another_project_is_refused(
+    fake: FakeCluster, existing: dict[str, Any]
+) -> None:
+    fake.objects["logs"] = existing
+    cfg = {"managed_labels": {"team": "payments"}}
+    for kw in ({"action": "gcp.delete", "params": {}}, {"action": "gcp.apply"}):
+        with pytest.raises(ExecutorError, match="not scoped to project acme-weirkey"):
+            kcc_run(fake, lambda obj: None, config=cfg, **kw)
+    assert "logs" in fake.objects and fake.applied == []
 
 
 @pytest.mark.parametrize("number", ["12a", "", True, ["1"]])

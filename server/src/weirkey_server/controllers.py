@@ -255,6 +255,8 @@ class ControllerExecutor:
                         f"{ref} exists and does not match the system's managed_labels; "
                         "refusing to change it"
                     )
+                if current is not None:
+                    self._check_existing(ref, current, plan)
                 if plan.get("gitops"):
                     done[ref] = self._run_gitops(plan, obj, current, group, version, kind, deadline)
                 elif plan["action"].endswith(".apply"):
@@ -277,6 +279,9 @@ class ControllerExecutor:
                     ) from exc
                 raise ExecutorError(f"Kubernetes request failed: {exc}{what}") from exc
         return {"namespace": ns, "resources": done}
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        return
 
     def _check_apply(self, ref: str, current: dict[str, Any] | None, plan: dict[str, Any]) -> None:
         found = ((current or {}).get("metadata") or {}).get("annotations") or {}
@@ -958,6 +963,22 @@ class KccExecutor(ControllerExecutor):
                 "object's name, so approvers see it; set config.allow_resource_id to allow it"
             )
         return plan
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        project = plan["annotations"][KCC_PROJECT]
+        annotations = (current.get("metadata") or {}).get("annotations") or {}
+        if annotations.get(KCC_PROJECT) != project or any(
+            a in annotations for a in KCC_OTHER_SCOPES
+        ):
+            raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
+        spec = current.get("spec")
+        if isinstance(spec, dict) and (
+            any(k in spec for k in KCC_SCOPE_FIELDS)
+            or (
+                "projectRef" in spec and not _kcc_is_own_project(spec.get("projectRef"), (project,))
+            )
+        ):
+            raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         ready = conditions.get("Ready")
