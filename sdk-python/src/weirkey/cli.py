@@ -575,7 +575,12 @@ def actors_list(as_json: JsonOpt = False) -> None:
 def actors_add(
     name: str,
     kind: Annotated[str, typer.Option(help="human or agent.")] = "human",
-    owner: Annotated[str | None, typer.Option(help="Owner id, required for agents.")] = None,
+    owner: Annotated[
+        str | None,
+        typer.Option(
+            help="Human owner id (omit for org-owned service agents like Datadog or CI bots)."
+        ),
+    ] = None,
     external_id: Annotated[
         str | None, typer.Option(help="Identity elsewhere, e.g. slack:U0123ABCD.")
     ] = None,
@@ -621,6 +626,12 @@ def actors_update(
     external_id: Annotated[
         str | None, typer.Option(help="Link an identity elsewhere, e.g. slack:U0123ABCD.")
     ] = None,
+    owner: Annotated[
+        str | None, typer.Option(help="Transfer an agent's ownership to this human actor id.")
+    ] = None,
+    clear_owner: Annotated[
+        bool, typer.Option("--clear-owner", help="Make an agent org-owned (no single human owner).")
+    ] = False,
     approver: Annotated[
         bool | None, typer.Option("--approver/--no-approver", help="Grant or remove approval.")
     ] = None,
@@ -634,9 +645,14 @@ def actors_update(
     """Change an existing actor (admin)."""
     if unlink and external_id is not None:
         _fail("use either --external-id or --unlink")
+    if clear_owner and owner is not None:
+        _fail("use either --owner or --clear-owner")
     link: str | None | Unset = None if unlink else (external_id or UNSET)
+    new_owner: str | None | Unset = None if clear_owner else (owner or UNSET)
     actor = _api(
-        lambda c: c.update_actor(actor_id, external_id=link, approver=approver, disabled=disable)
+        lambda c: c.update_actor(
+            actor_id, external_id=link, owner=new_owner, approver=approver, disabled=disable
+        )
     )
     if as_json:
         _print_json(actor)

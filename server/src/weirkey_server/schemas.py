@@ -57,9 +57,7 @@ class ActorCreate(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _agents_have_owners(self) -> "ActorCreate":
-        if self.kind is ActorKind.AGENT and self.owner_id is None:
-            raise ValueError("agents must have an owner_id")
+    def _agents_cannot_be_privileged(self) -> "ActorCreate":
         if self.kind is ActorKind.AGENT and self.is_admin:
             raise ValueError("agents cannot be admins")
         if self.kind is ActorKind.AGENT and self.is_approver:
@@ -71,6 +69,7 @@ class ActorUpdate(BaseModel):
     """Fields an admin may change. Omitted fields are left as they are."""
 
     external_id: str | None = Field(default=None, max_length=500)
+    owner_id: str | None = None
     # Optional, but never null: omit a flag to leave it unchanged.
     is_approver: bool | SkipJsonSchema[None] = None
     disabled: bool | SkipJsonSchema[None] = None

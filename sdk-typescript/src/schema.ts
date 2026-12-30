@@ -495,6 +495,8 @@ export interface components {
             external_id?: string | null;
             /** Is Approver */
             is_approver?: boolean;
+            /** Owner Id */
+            owner_id?: string | null;
         };
         /** ActorWithToken */
         ActorWithToken: {

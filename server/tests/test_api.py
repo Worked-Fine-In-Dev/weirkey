@@ -28,12 +28,107 @@ def test_only_admins_create_actors(client: TestClient, make_actor) -> None:  # t
     assert r.status_code == 403
 
 
-def test_agent_requires_human_owner(client: TestClient, make_actor) -> None:  # type: ignore[no-untyped-def]
-    r = client.post("/v1/actors", json={"kind": "agent", "name": "bot"})
-    assert r.status_code == 422
-    bot = make_actor("bot", kind="agent", owner_id=make_actor("dev")["id"])
+def test_agent_owner_optional_and_must_be_human(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    # Org-owned / vendor AI agent (e.g. Datadog Bits AI) needs no individual human owner.
+    r = client.post("/v1/actors", json={"kind": "agent", "name": "datadog-bits-ai"})
+    assert r.status_code == 201, r.text
+    svc = r.json()
+    assert svc["owner_id"] is None
+
+    # Cannot spoof on_behalf_of_id when org-owned.
+    dev = make_actor("dev")
+    r = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE, "on_behalf_of_id": dev["id"]},
+        headers=auth(svc["token"]),
+    )
+    assert r.status_code == 403
+
+    # Can submit requests on its own (on_behalf_of_id stays null); cannot approve.
+    r = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(svc["token"]),
+    )
+    assert r.status_code == 201, r.text
+    req = r.json()
+    assert req["on_behalf_of_id"] is None
+    assert (
+        client.post(
+            f"/v1/requests/{req['id']}/approvals",
+            json={"verdict": "approve"},
+            headers=auth(svc["token"]),
+        ).status_code
+        == 403
+    )
+
+    # Admin who minted the org-owned agent is still blocked by credential-controller SoD,
+    # while an independent human approver can approve it.
+    approver = make_actor("approver", approver=True)
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+    )
+    assert r.status_code == 403
+    r = client.post(
+        f"/v1/requests/{req['id']}/approvals",
+        json={"verdict": "approve"},
+        headers=auth(approver["token"]),
+    )
+    assert r.status_code == 200, r.text
+
+    # An explicit owner_id must still reference a human actor, never another agent.
+    bot = make_actor("bot", kind="agent", owner_id=dev["id"])
     r = client.post("/v1/actors", json={"kind": "agent", "name": "bot2", "owner_id": bot["id"]})
     assert r.status_code == 422
+
+
+def test_agent_owner_transfer_and_detach(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
+    alice, bob = make_actor("alice", approver=True), make_actor("bob", approver=True)
+    bot = make_actor("bot", kind="agent", owner_id=alice["id"])
+
+    # Submit a request while Alice owns bot, then transfer ownership to Bob.
+    req = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(bot["token"]),
+    ).json()
+    assert req["on_behalf_of_id"] == alice["id"]
+
+    r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": bob["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["owner_id"] == bob["id"]
+
+    # SoD still blocks both the original owner (on_behalf_of_id) and the new owner.
+    for person in (alice, bob):
+        r = client.post(
+            f"/v1/requests/{req['id']}/approvals",
+            json={"verdict": "approve"},
+            headers=auth(person["token"]),
+        )
+        assert r.status_code == 403
+
+    # Disabling Alice no longer locks out bot now that Bob owns it.
+    assert client.patch(f"/v1/actors/{alice['id']}", json={"disabled": True}).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
+
+    # Transferring to a disabled human or another agent is refused.
+    r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": alice["id"]})
+    assert r.status_code == 422
+    assert client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": bot["id"]}).status_code == 422
+
+    # Detaching to org-owned (owner_id: null) survives disabling Bob too.
+    r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["owner_id"] is None
+    assert client.patch(f"/v1/actors/{bob['id']}", json={"disabled": True}).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
+    r = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": SCOPE},
+        headers=auth(bot["token"]),
+    )
+    assert r.status_code == 201 and r.json()["on_behalf_of_id"] is None
 
 
 def test_scoped_request_flows_to_approval(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
