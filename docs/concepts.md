@@ -123,8 +123,9 @@ What these protect against, and what they don't: [Security model](security.md).
 - **Agents are first-class actors.** An agent can be owned by a human (recorded as acting on that
   owner's behalf and automatically cut off if that human is disabled) or run as an org-owned
   service agent with no individual owner (such as Datadog Bits AI or a shared SRE bot). Ownership
-  can be transferred or cleared via `PATCH /v1/actors/{id}`, and agents can never be admins or
-  approvers.
+  can be transferred or cleared via `PATCH /v1/actors/{id}`, agents can authenticate with static
+  API tokens or federated workload OIDC JWTs (`WEIRKEY_WORKLOAD_OIDC_ISSUERS`, linked via
+  `workload:<issuer-name>:<sub>`), and agents can never be admins or approvers.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
   the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
 - **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,

@@ -36,7 +36,7 @@ from weirkey_server.models import (
     RequestStatus,
     System,
 )
-from weirkey_server.oidc import OidcAuth
+from weirkey_server.oidc import OidcAuth, WorkloadOidcAuth
 from weirkey_server.policy import OPAPolicy, PolicyEngine, RequireApprovalPolicy
 from weirkey_server.slack import Notifier, SlackClient, SlackNotifier
 
@@ -188,6 +188,7 @@ def create_app(
     executors: dict[str, Executor] | None = None,
     backstage: BackstageAuth | None = None,
     oidc: OidcAuth | None = None,
+    workload_oidc: WorkloadOidcAuth | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     enabled = connectors.select(settings.connectors)
@@ -200,6 +201,8 @@ def create_app(
         if not (settings.oidc_issuer and settings.oidc_client_id):
             raise ValueError("set both WEIRKEY_OIDC_ISSUER and WEIRKEY_OIDC_CLIENT_ID")
         oidc = OidcAuth(settings.oidc_issuer, settings.oidc_client_id, settings.oidc_user_claim)
+    if workload_oidc is None and settings.workload_oidc_issuers:
+        workload_oidc = WorkloadOidcAuth.from_json(settings.workload_oidc_issuers)
     key = settings.evidence_key.get_secret_value().encode() if settings.evidence_key else None
     if key is None:
         if not settings.allow_unkeyed_evidence:
@@ -226,6 +229,7 @@ def create_app(
         )
         app.state.recovering.start()
         stop_oidc = oidc.start() if oidc is not None else None
+        stop_workload_oidc = workload_oidc.start() if workload_oidc is not None else None
         stop = None
         if settings.sweep_interval_seconds > 0:
             stop = start_sweeper(
@@ -237,6 +241,8 @@ def create_app(
             stop.set()
         if stop_oidc is not None:
             stop_oidc.set()
+        if stop_workload_oidc is not None:
+            stop_workload_oidc.set()
         engine.dispose()
 
     app = FastAPI(title="Weirkey", version=__version__, lifespan=lifespan)
@@ -259,6 +265,7 @@ def create_app(
         backstage = BackstageAuth(settings.backstage_public_key)
     app.state.backstage = backstage
     app.state.oidc = oidc
+    app.state.workload_oidc = workload_oidc
 
     @app.exception_handler(WeirkeyError)
     async def _domain_error(_: Request, exc: WeirkeyError) -> JSONResponse:

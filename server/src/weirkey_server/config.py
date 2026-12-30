@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_client_id: str | None = None
     oidc_user_claim: str = "sub"
+    # JSON array of trusted workload OIDC issuers for `agent` actors:
+    # [{"name": "github", "issuer": "https://...", "audience": "...", "jwks_uri": "https://..."}]
+    workload_oidc_issuers: str | None = None
     # Off: admins sign in with OIDC. On: they may also sign in with tokens they enrolled by hash.
     allow_enrolled_tokens: bool = False
     ui_enabled: bool = True
