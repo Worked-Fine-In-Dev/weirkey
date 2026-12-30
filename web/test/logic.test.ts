@@ -67,7 +67,7 @@ test("scopes and reasons read plainly", () => {
   const scaled = req({
     scope: { action: "kubernetes.scale", resources: ["deployment/a"], duration_seconds: 900, params: { replicas: 3 } },
   });
-  assert.equal(describeScope(scaled), "kubernetes.scale on deployment/a for 15 min (replicas=3)");
+  assert.equal(describeScope(scaled), 'kubernetes.scale on deployment/a for 15 min ("replicas"=3)');
   const odd = req({ scope: { action: "kubernetes.logs", resources: ["pod/x"], duration_seconds: 3629 } });
   assert.equal(describeScope(odd), "kubernetes.logs on pod/x for 3629 s");
   assert.equal(describeScope(req({ scope: null })), "Scope not proposed yet");
@@ -86,11 +86,11 @@ test("the scope line quotes string params and shows hidden characters as escapes
   const line = describeScope(tricky);
   assert.equal(
     line,
-    'kubernetes.scale on deployment/a for 1 h (note="\\u202e x\\u2066", replicas=50, k\\u2028=["\\u200b"])',
+    'kubernetes.scale on deployment/a for 1 h ("note"="\\u202e x\\u2066", "replicas"=50, "k\\u2028"=["\\u200b"])',
   );
   assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
   const looksLikeTwo = req({ scope: { ...tricky.scope!, params: { workspace: "dev, replicas=1" } } });
-  assert.match(describeScope(looksLikeTwo), /\(workspace="dev, replicas=1"\)$/);
+  assert.match(describeScope(looksLikeTwo), /\("workspace"="dev, replicas=1"\)$/);
 });
 
 test("actors show as you, a name, or a short ID", () => {
@@ -105,4 +105,19 @@ test("API errors show the server's detail", () => {
   assert.equal(errorMessage(403, { detail: "segregation of duties" }), "segregation of duties");
   assert.equal(errorMessage(422, { detail: [{ msg: "too long" }, { msg: "bad" }] }), "too long; bad");
   assert.equal(errorMessage(502, null), "request failed (HTTP 502)");
+});
+
+test("the scope line quotes param names so a crafted name can't hide a real param", () => {
+  const disguised = req({
+    scope: {
+      action: "kubernetes.scale",
+      resources: ["deployment/a"],
+      duration_seconds: 3600,
+      params: { 'reason="was': true, replicas: 500, 'before" , replicas': 1 },
+    },
+  });
+  assert.equal(
+    describeScope(disguised),
+    'kubernetes.scale on deployment/a for 1 h ("reason=\\"was"=true, "replicas"=500, "before\\" , replicas"=1)',
+  );
 });

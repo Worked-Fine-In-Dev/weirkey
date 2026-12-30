@@ -50,7 +50,7 @@ test("describes the scope and policy reasons", () => {
   };
   assert.equal(
     describeScope(req({ scope: scale })),
-    'kubernetes.scale on deployment/web for 10 min (replicas=0, labels=["a"])',
+    'kubernetes.scale on deployment/web for 10 min ("replicas"=0, "labels"=["a"])',
   );
   assert.deepEqual(policyReasons(req()), ["production"]);
   assert.deepEqual(policyReasons(req({ decisions: [] })), []);
@@ -68,9 +68,24 @@ test("the scope line quotes string params and shows hidden characters as escapes
   const line = describeScope(tricky);
   assert.equal(
     line,
-    'kubernetes.scale on deployment/a for 1 h (note="\\u202e x\\u2066", replicas=50, k\\u2028=["\\u200b"])',
+    'kubernetes.scale on deployment/a for 1 h ("note"="\\u202e x\\u2066", "replicas"=50, "k\\u2028"=["\\u200b"])',
   );
   assert.doesNotMatch(line, /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u);
   const looksLikeTwo = req({ scope: { ...tricky.scope!, params: { workspace: "dev, replicas=1" } } });
-  assert.match(describeScope(looksLikeTwo), /\(workspace="dev, replicas=1"\)$/);
+  assert.match(describeScope(looksLikeTwo), /\("workspace"="dev, replicas=1"\)$/);
+});
+
+test("the scope line quotes param names so a crafted name can't hide a real param", () => {
+  const disguised = req({
+    scope: {
+      action: "kubernetes.scale",
+      resources: ["deployment/a"],
+      duration_seconds: 3600,
+      params: { 'reason="was': true, replicas: 500, 'before" , replicas': 1 },
+    },
+  });
+  assert.equal(
+    describeScope(disguised),
+    'kubernetes.scale on deployment/a for 1 h ("reason=\\"was"=true, "replicas"=500, "before\\" , replicas"=1)',
+  );
 });

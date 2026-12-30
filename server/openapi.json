@@ -1523,7 +1523,9 @@
             "type": "integer"
           },
           "params": {
-            "additionalProperties": true,
+            "patternProperties": {
+              "^[A-Za-z][A-Za-z0-9_./-]{0,63}$": {}
+            },
             "title": "Params",
             "type": "object"
           },

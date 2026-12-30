@@ -32,8 +32,10 @@ export function describeScope(req: WeirkeyRequest): string {
   const minutes = Math.round(scope.duration_seconds / 60);
   const time = minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
   // Parameters change what runs (e.g. replicas, workspace), so reviewers see all of them.
-  // Values are JSON, so a string value can't pass for another parameter.
-  const params = Object.entries(scope.params ?? {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`);
+  // Names and values are JSON, so neither can pass for another parameter.
+  const params = Object.entries(scope.params ?? {}).map(
+    ([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`,
+  );
   const base = `${scope.action} on ${scope.resources.join(", ")} for ${time}`;
   return showHidden(params.length ? `${base} (${params.join(", ")})` : base);
 }

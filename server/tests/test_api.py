@@ -325,6 +325,33 @@ def test_scope_resource_with_control_characters_is_rejected(  # type: ignore[no-
     assert client.get("/v1/requests").json() == []
 
 
+def test_scope_param_names_must_be_identifiers(  # type: ignore[no-untyped-def]
+    client: TestClient, make_actor, staging
+) -> None:
+    dev = make_actor("dev")
+    base = {"action": "kubernetes.scale", "resources": ["deployment/a"], "duration_seconds": 60}
+    # Names that could make one parameter look like part of another's value to an approver.
+    crafted = ('reason="was', 'before" , replicas', "a,b", "a=b", "a b", "", "1x", "/x", "k\u2028")
+    for bad in (*crafted, "x" * 65):
+        scope = {**base, "params": {bad: 1, "replicas": 500}}
+        r = client.post(
+            "/v1/requests",
+            json={"system_id": staging["id"], "scope": scope},
+            headers=auth(dev["token"]),
+        )
+        assert r.status_code == 422, (repr(bad), r.text)
+    assert client.get("/v1/requests").json() == []
+    names = ("replicas", "appNamespace", "history_id", "app/tier", "app.kubernetes.io/name")
+    names = (*names, "x" * 64)
+    scope = {**base, "params": dict.fromkeys(names, 1)}
+    r = client.post(
+        "/v1/requests",
+        json={"system_id": staging["id"], "scope": scope},
+        headers=auth(dev["token"]),
+    )
+    assert r.status_code == 201, r.text
+
+
 def test_admin_minted_token_cannot_approve_admins_request(
     client: TestClient,
     make_actor,
