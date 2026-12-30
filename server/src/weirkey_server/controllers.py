@@ -353,7 +353,13 @@ class ControllerExecutor:
                 SPEC_DIGEST: digest,
             }
             defaults = plan.get("default_annotations", ())
-            content = lambda existing: _merge_gitops_manifest(manifest, existing, defaults)  # noqa: E731
+
+            def _build_content(existing: str | None) -> str:
+                if existing is not None:
+                    self._check_apply(ref, json.loads(existing), plan)
+                return _merge_gitops_manifest(manifest, existing, defaults)
+
+            content = _build_content
         managed = plan.get("managed_labels") or MANAGED_BY
         verb = "apply" if apply else "delete"
         commit, existed = self._git.change(
