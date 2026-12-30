@@ -1,16 +1,16 @@
-# Self-service developer access (Backstage, Web UI & CLI)
+# Self-service IDPs & developer access (Backstage, Port, Web UI & CLI)
 
-**Who uses it:** Internal Developer Platform (IDP) teams letting engineers request temporary production debugging access (such as 15-minute pod logs) or scoped service actions without filing manual Jira/IT tickets.
+**Who uses it:** Internal Developer Platform (IDP) teams letting engineers (and AI assistants embedded inside their portal) request temporary production debugging access (such as 15-minute pod logs) or scoped service actions without filing manual Jira/IT tickets.
 
 **What it prevents:** Permanent standing production cluster access, self-approved break-glass sessions, or forgotten credentials that never expire.
 
 ```mermaid
 flowchart TD
-    subgraph Auth["1. Enterprise identity sign-in"]
+    subgraph Auth["1. Enterprise identity & IDP entry"]
         direction LR
         IDP("<b>OIDC IdP</b><br/>Okta · Entra ID · Keycloak<br/><i>PKCE + asymmetric JWTs only</i>")
         UI("<b>Weirkey Web UI / CLI</b><br/>Bearer token · strict CSP · no cookies")
-        BS("<b>Backstage plugin</b><br/>Ed25519-signed assertion<br/><i>Request-only; approvals outside Backstage</i>")
+        BS("<b>Self-service IDP &amp; portal AI</b><br/>Backstage (Ed25519) · Port · Cortex<br/><i>Acts on_behalf_of engineer; approvals stay outside</i>")
         IDP --> UI
         IDP --> BS
     end

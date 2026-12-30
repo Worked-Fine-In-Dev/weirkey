@@ -1,6 +1,6 @@
 # AI SRE & on-call incident remediation (Kubernetes)
 
-**Who uses it:** Platform and SRE teams running AI agents (MCP, LangGraph, CrewAI, LlamaIndex, OpenAI Agents, Google ADK, Bedrock, or Azure AI Foundry) to triage and remediate cluster incidents.
+**Who uses it:** Platform and SRE teams running coding agents (Claude Code, Cursor, Codex, Devin), vendor observability AI (Datadog Bits AI, PagerDuty AI), or custom agents on any framework/LLM (MCP, HTTP, SDKs, LangGraph, CrewAI, LlamaIndex, OpenAI Agents, Google ADK, Bedrock, Azure AI Foundry) to triage and remediate cluster incidents.
 
 **What it prevents:** Giving AI agents standing `kubeconfig` credentials, allowing prompt-injected restarts in production, or letting an agent scale a deployment to zero without human confirmation.
 
@@ -9,12 +9,12 @@ flowchart TD
     subgraph Ask["1. Incident triage & request"]
         direction LR
         ALERT("<b>Incident alert</b><br/>High latency / crash loop")
-        AGENT("<b>AI SRE agent</b><br/>MCP · LangGraph · CrewAI · SDK<br/><i>Holds Weirkey agent token only</i>")
+        AGENT("<b>AI SRE or coding agent</b><br/>Datadog AI · Claude Code · Cursor · MCP · SDK<br/><i>Workload OIDC JWT or Weirkey token only</i>")
         ALERT --> AGENT
     end
 
     subgraph Decide["2. Scope & OPA policy"]
-        API("<b>Weirkey API</b><br/>Auth + owner-active check")
+        API("<b>Weirkey API</b><br/>Auth (human-owned or org-owned agent)")
         INTAKE("<b>AI intake</b> (optional)<br/>Untrusted text → structured scope")
         OPA{"<b>OPA policy</b><br/>Rego · fail-closed"}
         API -->|plain text| INTAKE --> OPA
@@ -23,7 +23,7 @@ flowchart TD
 
     subgraph Gate["3. Human override & SoD"]
         SLACK("<b>Slack / Web UI / CLI</b><br/>Independent on-call engineer")
-        SOD{"<b>Segregation of Duties</b><br/>Not requester, not agent,<br/>not agent's human owner"}
+        SOD{"<b>Segregation of Duties</b><br/>Not requester, not agent,<br/>not agent's owner (if human-owned)"}
         SLACK --> SOD
     end
 

@@ -11,13 +11,13 @@ the tamper-evident evidence log.
 flowchart TD
     subgraph Entry["1. Who asks"]
         direction LR
-        AGENTS("<b>AI agents</b><br/>MCP, SDKs, frameworks")
-        HUMANS("<b>Developers &amp; CI</b><br/>CLI, Web UI, Backstage, Slack, CI gate")
+        AGENTS("<b>Coding agents &amp; AI</b><br/>Claude Code · Cursor · Codex · Devin<br/>Datadog AI · MCP · SDKs · any HTTP AI")
+        HUMANS("<b>Developers, IDPs &amp; CI</b><br/>Backstage · Port · CLI · Web UI · CI gate")
     end
 
     subgraph Control["2. Intake &amp; policy"]
         direction LR
-        API("<b>Weirkey API</b><br/>OIDC or API token")
+        API("<b>Weirkey API</b><br/>Workload OIDC, Human OIDC,<br/>or API token")
         AI("<b>AI intake</b> (optional)<br/>Text → narrow scope")
         OPA("<b>OPA policy</b><br/>Rego · fail-closed")
         API -->|text-only| AI -->|scope| OPA
@@ -89,7 +89,7 @@ the approval:
 | **Kubernetes reads** (pod logs) | Requester with kubeconfig | Bound `TokenRequest` kubeconfig (shown once) | Ephemeral Role, RoleBinding, and ServiceAccount naming only the approved pods; deleted on expiry or cancel. |
 | **Terraform** (HCP, Spacelift, Atlantis, CI, Flux) | Customer-owned runner | None | Plan is checked against the approved scope before apply; CI/Atlantis runners use a per-run key and a one-time apply ticket bound to the plan's SHA-256. |
 | **GitOps apps** (Argo CD Applications, Flux `HelmRelease` & `Kustomization`) | Weirkey → Argo CD or Flux | None | Explicit application/resource allowlists, optional Argo CD project & revision pinning, opt-in pruning, and least-privilege Flux RBAC (`get`/`patch` on named objects). |
-| **Cloud resources** (AWS, Azure, GCP) | Weirkey → ACK, ASO, Config Connector, Crossplane, or Argo CD | None | Weirkey modifies only Kubernetes objects it owns; cloud IDs and service accounts are normalized and allowlisted. |
+| **Cloud resources** (AWS, Azure, GCP) | Weirkey → ACK, ASO, Config Connector, Crossplane, or Argo CD | None | Weirkey modifies only Kubernetes objects matching `config.managed_labels` (defaulting to `app.kubernetes.io/managed-by: weirkey`); cloud IDs, KCC project scopes, and service accounts are normalized and allowlisted. |
 
 ## Request statuses
 
