@@ -182,7 +182,7 @@ class Scope(BaseModel):
     # part of another.
     params: dict[
         Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_./-]{0,63}$")], Any
-    ] = Field(default_factory=dict)
+    ] = Field(default_factory=dict, json_schema_extra={"additionalProperties": False})
 
     @field_validator("params")
     @classmethod

@@ -1523,6 +1523,7 @@
             "type": "integer"
           },
           "params": {
+            "additionalProperties": false,
             "patternProperties": {
               "^[A-Za-z][A-Za-z0-9_./-]{0,63}$": {}
             },
