@@ -120,8 +120,11 @@ What these protect against, and what they don't: [Security model](security.md).
   when access is used: collecting credentials or running the change is refused with a token or
   sign-in issued or linked by an approver of the request or by anyone who controls the
   credential an approver approved with, directly or through an admin they set up.
-- **Agents are first-class actors.** Every agent has a human owner and is recorded as acting
-  on that owner's behalf.
+- **Agents are first-class actors.** An agent can be owned by a human (recorded as acting on that
+  owner's behalf and automatically cut off if that human is disabled) or run as an org-owned
+  service agent with no individual owner (such as Datadog Bits AI or a shared SRE bot). Ownership
+  can be transferred or cleared via `PATCH /v1/actors/{id}`, and agents can never be admins or
+  approvers.
 - **Request text is untrusted.** It is stored verbatim and never used as policy input. Only
   the scope it is turned into reaches policy, tagged `scope_source: "ai" | "requester"`.
 - **Tamper-evident evidence.** Each event's HMAC-SHA256, keyed with `WEIRKEY_EVIDENCE_KEY`,

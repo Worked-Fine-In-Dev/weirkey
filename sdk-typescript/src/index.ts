@@ -370,14 +370,21 @@ export class Client {
 
   /**
    * Change an actor (admin). Only the fields you pass are changed; pass
-   * `externalId: null` to unlink the actor's identity.
+   * `externalId: null` to unlink the actor's identity or `owner: null` to make
+   * an agent org-owned.
    */
   updateActor(
     actorId: string,
-    changes: { externalId?: string | null; approver?: boolean; disabled?: boolean },
+    changes: {
+      externalId?: string | null;
+      owner?: string | null;
+      approver?: boolean;
+      disabled?: boolean;
+    },
   ): Promise<Actor> {
     const body: Schemas["ActorUpdate"] = {};
     if (changes.externalId !== undefined) body.external_id = changes.externalId;
+    if (changes.owner !== undefined) body.owner_id = changes.owner;
     if (changes.approver !== undefined) body.is_approver = changes.approver;
     if (changes.disabled !== undefined) body.disabled = changes.disabled;
     return this.#call("PATCH", `/v1/actors/${seg(actorId)}`, { body });

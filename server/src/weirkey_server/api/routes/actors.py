@@ -51,12 +51,7 @@ def create_actor(
     _check_external_id_free(session, body.external_id)
     if body.external_id:
         _refuse_linking_with_bootstrap_chain(session, caller)
-    if body.owner_id is not None:
-        owner = session.get(Actor, body.owner_id)
-        if owner is None or owner.kind is not ActorKind.HUMAN:
-            raise InvalidInputError("owner_id must reference a human actor")
-        if owner.disabled and body.kind is ActorKind.AGENT:
-            raise InvalidInputError("owner is disabled")
+    _check_owner(session, body.owner_id, body.kind)
     if body.token_sha256 is not None:
         _check_enrollable(session, settings, body)
     actor = Actor(
@@ -169,6 +164,10 @@ def update_actor(
         actor.external_id_set_by_id = linker.id  # re-linked: it was linked before we recorded who
     if linking:
         record_control(session, actor, linker, "external_id", changes["external_id"])
+    if "owner_id" in changes:
+        if actor.kind is not ActorKind.AGENT:
+            raise InvalidInputError("only agents may change owner_id")
+        _check_owner(session, changes["owner_id"], actor.kind)
     if changes.get("is_approver") and actor.kind is not ActorKind.HUMAN:
         raise InvalidInputError("agents cannot be approvers")
     if changes.get("disabled") and actor.id == admin.id:
@@ -317,3 +316,17 @@ def _check_external_id_free(session: Session, external_id: str | None) -> None:
         and session.scalars(select(Actor).where(Actor.external_id == external_id)).first()
     ):
         raise ConflictError(f"an actor with external_id {external_id} already exists")
+
+
+def _check_owner(session: Session, owner_id: str | None, kind: ActorKind) -> None:
+    if owner_id is None:
+        return
+    # Lock the owner row so a concurrent disable of that owner serializes with creation/transfer
+    # and cannot miss revoking this agent's tokens on PostgreSQL.
+    owner = session.get(
+        Actor, owner_id, with_for_update={"key_share": True}, populate_existing=True
+    )
+    if owner is None or owner.kind is not ActorKind.HUMAN:
+        raise InvalidInputError("owner_id must reference a human actor")
+    if owner.disabled and kind is ActorKind.AGENT:
+        raise InvalidInputError("owner is disabled")

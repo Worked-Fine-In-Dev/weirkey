@@ -351,16 +351,20 @@ class Client:
         actor_id: str,
         *,
         external_id: str | None | Unset = UNSET,
+        owner: str | None | Unset = UNSET,
         approver: bool | None = None,
         disabled: bool | None = None,
     ) -> dict[str, Any]:
         """Change an actor (admin). Only the arguments you pass are changed.
 
-        Pass ``external_id=None`` to unlink the actor's identity.
+        Pass ``external_id=None`` to unlink the actor's identity, or ``owner=None`` to make an
+        agent org-owned (not tied to an individual human).
         """
         body: dict[str, Any] = {}
         if not isinstance(external_id, Unset):
             body["external_id"] = external_id
+        if not isinstance(owner, Unset):
+            body["owner_id"] = owner
         if approver is not None:
             body["is_approver"] = approver
         if disabled is not None:

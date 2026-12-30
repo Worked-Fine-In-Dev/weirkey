@@ -230,6 +230,17 @@
           "is_approver": {
             "title": "Is Approver",
             "type": "boolean"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
           }
         },
         "title": "ActorUpdate",

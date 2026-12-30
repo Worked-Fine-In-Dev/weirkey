@@ -51,7 +51,7 @@ class ApprovalVerdict(enum.StrEnum):
 
 
 class Actor(Base):
-    """A person or an agent. Agents may act on behalf of an owning human."""
+    """A person or an agent. Agents may be owned by a human or run as org-owned services."""
 
     __tablename__ = "actors"
 
