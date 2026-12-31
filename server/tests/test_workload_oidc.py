@@ -393,5 +393,18 @@ def test_shared_issuer_workload_discovery_failure_still_allows_cached_human_oidc
             r = client.get("/v1/actors/me", headers=auth(human_jwt))
             assert r.status_code == 200
             assert r.json()["id"] == jane["id"]
+
+            # If the same subject is also linked to a workload agent, discovery failure must not
+            # switch the caller identity to the human actor.
+            client.post(
+                "/v1/actors",
+                json={
+                    "kind": "agent",
+                    "name": "jane-bot",
+                    "external_id": "workload:shared:00u-jane",
+                },
+            )
+            r = client.get("/v1/actors/me", headers=auth(human_jwt))
+            assert r.status_code == 503
     finally:
         Base.metadata.drop_all(app.state.engine)

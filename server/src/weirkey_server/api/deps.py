@@ -161,6 +161,17 @@ def current_caller(
                 headers={"Retry-After": "30"},
             )
         if oidc is not None and sub is not None:
+            if workload_unavailable and workload_oidc is not None:
+                provider = workload_oidc.provider_for_issuer(oidc.issuer)
+                if (
+                    provider is not None
+                    and workload_oidc.actor_for(session, provider, sub) is not None
+                ):
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "can't reach the workload identity provider; try again shortly",
+                        headers={"Retry-After": "30"},
+                    )
             actor = oidc.actor_for(session, sub)
             if actor is not None:
                 return Caller(actor, None)

@@ -383,6 +383,10 @@ class WorkloadOidcAuth:
         provider = self._by_name.get(name)
         return provider.issuer if provider is not None else None
 
+    def provider_for_issuer(self, issuer: str) -> str | None:
+        provider = self._by_issuer.get(issuer)
+        return provider.name if provider is not None else None
+
     @classmethod
     def from_json(cls, raw: str) -> "WorkloadOidcAuth":
         try:
