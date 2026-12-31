@@ -2124,19 +2124,6 @@ def test_aso_check_existing_allows_defaulted_azure_name_matching_object_name(
     [
         (
             {
-                "metadata": {
-                    "name": "orders-db",
-                    "labels": {"team": "payments"},
-                    "uid": "u1",
-                    "annotations": {"crossplane.io/external-name": "other-cloud-db"},
-                },
-                "spec": {},
-            },
-            ["managed"],
-            "external-name",
-        ),
-        (
-            {
                 "metadata": {"name": "orders-db", "labels": {"team": "payments"}, "uid": "u1"},
                 "spec": {"providerConfigRef": {"kind": "ClusterProviderConfig", "name": "other"}},
             },
@@ -2169,7 +2156,7 @@ def test_crossplane_check_existing_refuses_mismatched_adopted_objects(
         xp_run(fake, lambda obj: None, categories, managed_labels={"team": "payments"})
 
 
-def test_crossplane_check_existing_allows_matching_external_name(fake: FakeCluster) -> None:
+def test_crossplane_check_existing_allows_cloud_assigned_external_name(fake: FakeCluster) -> None:
     fake.objects["orders-db"] = {
         "metadata": {
             "name": "orders-db",
@@ -2177,7 +2164,7 @@ def test_crossplane_check_existing_allows_matching_external_name(fake: FakeClust
             "uid": "u1",
             "generation": 1,
             "resourceVersion": "1",
-            "annotations": {"crossplane.io/external-name": "orders-db"},
+            "annotations": {"crossplane.io/external-name": "i-0a1b2c3d4e5f67890"},
         },
         "spec": {"providerConfigRef": {"kind": "ProviderConfig", "name": "aws-staging"}},
     }

@@ -1351,16 +1351,6 @@ class CrossplaneExecutor(ControllerExecutor):
         return plan
 
     def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
-        meta = current.get("metadata") or {}
-        annotations = meta.get("annotations") or {}
-        obj_name = meta.get("name")
-        if "crossplane.io/external-name" in annotations:
-            ext = annotations["crossplane.io/external-name"]
-            if ext != obj_name:
-                raise ExecutorError(
-                    f"{ref} has crossplane.io/external-name={ext!r} (differs from {obj_name!r}); "
-                    "refusing to change it"
-                )
         spec = current.get("spec")
         if not isinstance(spec, dict):
             return
