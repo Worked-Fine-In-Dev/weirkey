@@ -454,6 +454,12 @@ class WorkloadOidcAuth:
         provider = self._by_issuer.get(iss)
         if provider is None:
             return None
+        aud = unverified.get("aud")
+        auds = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
+        if provider.audience not in auds or (
+            len(auds) > 1 and unverified.get("azp") != provider.audience
+        ):
+            return None
         sub = provider.subject(token)
         return (provider.name, sub) if sub is not None else None
 
