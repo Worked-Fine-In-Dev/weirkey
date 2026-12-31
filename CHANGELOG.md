@@ -4,6 +4,22 @@ Notable changes to Weirkey. Each release's GitHub page lists every pull request.
 [Semantic Versioning](https://semver.org/); before 1.0, a minor version can include breaking
 changes, which are listed in an upgrade guide.
 
+## 0.5.0 - 2026-12-30
+
+Read [Upgrading](docs/upgrading.md#upgrading-to-05) before upgrading.
+
+- **Org-owned and transferable AI agents:** `owner_id` on `agent` actors is now optional, supporting shared or vendor-owned AI (observability AI, CI/CD bots, IDP assistants) with no single human owner, while keeping human-owned agents (`on_behalf_of_id` and offboarding auto-disable) unchanged. Admins can assign, transfer, or clear agent ownership via `PATCH /v1/actors/{id}`, `weirkey actors update --owner` / `--clear-owner`, and the Python and TypeScript SDKs. Changing or clearing an agent's human owner revokes its existing static API tokens.
+- **Federated Workload OIDC for agents:** set `WEIRKEY_WORKLOAD_OIDC_ISSUERS` (JSON array of `https://` issuers with `name`, `issuer`, `audience`, and optional `jwks_uri`) and link `agent` actors via `external_id: workload:<name>:<sub>` so GitHub Actions, Kubernetes projected service-account tokens, SPIFFE/SPIRE, cloud workload identities, and vendor AI can authenticate with short-lived asymmetric JWTs (`RS*`, `ES*`, `PS*`, `EdDSA`) instead of static API tokens. Coexists with human OIDC, Backstage, and static tokens, including safe shared-issuer discovery outage fallback.
+- **Standalone Argo CD and Flux GitOps app connectors:** added `argocd` (`argocd.sync`, `argocd.rollback`) and `flux` (`flux.reconcile`, `flux.suspend`, `flux.resume`) connectors on allowlisted applications and resources, with preflight checks, dry-run validation, cancellation handling, and dedicated Helm chart RBAC (`rbac.argoNamespaces`, `rbac.fluxApps`).
+- **Configurable `managed_labels` and cloud-controller adoption boundaries:** `ack`, `aso`, `kcc`, and `crossplane` systems accept optional `config.managed_labels` (defaulting to `{"app.kubernetes.io/managed-by": "weirkey"}`) so enterprises can adopt existing CRDs without relabeling. Validated fail-fast at `POST /v1/systems`, preserved across GitOps merges, and paired with existing-object adoption boundary checks across all four controllers (ACK `services.k8s.aws/*` account/region/adoption annotations, ASO `arm_scopes`/`owner.armId`/`azureName`, KCC project/folder/org/`resourceID`, and Crossplane `providerConfigRef`/`compositionRef`).
+- **Policy knobs (breaking default):** scaling to `0` replicas now requires human approval by default (`min_auto_replicas := 1`), `scale_within_limit` requires integer replicas, and optional `allow_prod_read_by_agents` and `max_auto_resources` policy knobs were added in `policies/weirkey/decision.rego`.
+- **Security hardening:**
+  - Startup check rejects a wrong `WEIRKEY_EVIDENCE_KEY` against the existing evidence chain (and validates under table lock in the head-MAC migration).
+  - Primary-key row locking (`_lock_actors` / `for_update=True`) across `create_actor`, `update_actor`, `rotate_my_token`, `create_token`, and `revoke_actor_tokens` prevents PostgreSQL deadlocks and token revocation/issuance races.
+  - Terraform `show` and `apply` read the exact plan bytes Weirkey hashed (closing plan-file TOCTOU) and report unsealed plans before exiting.
+  - Scope parameter names are restricted to identifier-like names in the API and OpenAPI schema and quoted in UI displays.
+- **Documentation and CI:** added the master enterprise AI architecture flowchart and 8 production use-case subpages under `docs/use-cases/`, updated all guides for coding agents, vendor AI, IDPs, workload OIDC, and `managed_labels`, and added a lightweight `docs-tests` CI job so docs-only PRs skip the full database test matrix.
+
 ## 0.4.0 - 2026-12-22
 
 Read [Upgrading](docs/upgrading.md#upgrading-to-04) before upgrading: this release has breaking

@@ -36,7 +36,7 @@ publishes. It pins `weirkey-server` and every dependency to one version and list
 SHA-256 hashes, so pip refuses any file that isn't the one the release was built and tested with:
 
 ```bash
-WEIRKEY_VERSION=0.4.0
+WEIRKEY_VERSION=0.5.0
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt
 gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \

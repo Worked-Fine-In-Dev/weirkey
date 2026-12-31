@@ -13,6 +13,26 @@ change.
   head of the evidence chain with it, so `weirkey verify` also catches removed recent events. A
   `--sql` (offline) migration can't do this; run it online.
 
+## Upgrading to 0.5
+
+0.5 requires no database schema migration from 0.4, and existing human-owned agents, static tokens,
+and cloud-controller systems keep working. Review these behavioral changes before upgrading:
+
+- **Scaling to zero requires approval by default:** the starter OPA policy now sets
+  `min_auto_replicas := 1` and requires integer `replicas`, so `kubernetes.scale` with
+  `replicas: 0` requires human approval unless you override `min_auto_replicas` in your policy.
+- **Startup evidence key verification:** `weirkey-server` now refuses to start if
+  `WEIRKEY_EVIDENCE_KEY` does not match the existing evidence chain in the database. Keep the same
+  key across upgrades.
+- **Agent ownership transfer revokes static tokens:** changing or clearing a human-owned agent's
+  `owner_id` via `PATCH /v1/actors/{id}` (or `weirkey actors update --owner` / `--clear-owner`)
+  now revokes the agent's existing static API tokens so a former owner cannot keep using them.
+  Workload OIDC agents are unaffected.
+- **Fail-fast `config.managed_labels` validation:** `POST /v1/systems` for `ack`, `aso`, `kcc`,
+  and `crossplane` now returns `422` immediately if `config.managed_labels` is empty or contains
+  invalid Kubernetes label keys or values.
+- **Scope parameter names:** request scope parameter names must be identifier-like (`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`).
+
 ## Upgrading to 0.4
 
 0.4 closes more ways for whoever holds the bootstrap token to approve their own requests, requires
