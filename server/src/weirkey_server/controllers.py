@@ -998,7 +998,9 @@ class KccExecutor(ControllerExecutor):
                 "requests name only the service accounts in config.allow_service_accounts, by "
                 'email, e.g. {"serviceAccountRef": {"external": "<listed email>"}}'
             )
-        if "resourceID" in spec and grant.system_config.get("allow_resource_id") is not True:
+        allow_resource_id = grant.system_config.get("allow_resource_id") is True
+        plan["allow_resource_id"] = allow_resource_id
+        if "resourceID" in spec and not allow_resource_id:
             # Names the cloud resource apart from the object, so a create could adopt any of them.
             raise InvalidInputError(
                 f"spec can't set resourceID on {grant.system_name}: the cloud name is the "
@@ -1008,13 +1010,25 @@ class KccExecutor(ControllerExecutor):
 
     def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
         project = plan["annotations"][KCC_PROJECT]
-        annotations = (current.get("metadata") or {}).get("annotations") or {}
+        meta = current.get("metadata") or {}
+        annotations = meta.get("annotations") or {}
         if annotations.get(KCC_PROJECT) != project or any(
             a in annotations for a in KCC_OTHER_SCOPES
         ):
             raise ExecutorError(f"{ref} is not scoped to project {project}; refusing to change it")
         spec = current.get("spec")
         if isinstance(spec, dict):
+            obj_name = meta.get("name")
+            if (
+                "resourceID" in spec
+                and spec["resourceID"] != obj_name
+                and plan.get("allow_resource_id") is not True
+            ):
+                raise ExecutorError(
+                    f"{ref} sets spec.resourceID={spec['resourceID']!r} "
+                    f"(differs from {obj_name!r}); refusing to change it unless "
+                    "config.allow_resource_id is set"
+                )
             if any(k in spec for k in KCC_SCOPE_FIELDS):
                 raise ExecutorError(
                     f"{ref} is not scoped to project {project}; refusing to change it"

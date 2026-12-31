@@ -137,6 +137,33 @@ def test_agent_owner_transfer_and_detach(client: TestClient, make_actor, staging
     assert r.status_code == 201 and r.json()["on_behalf_of_id"] is None
 
 
+def test_rotate_my_token_rejects_concurrently_revoked_token(
+    client: TestClient, make_actor, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    from weirkey_server.api.routes import actors as actors_route
+    from weirkey_server.auth import revoke_tokens
+
+    alice = make_actor("alice")
+    bot = client.post(
+        "/v1/actors",
+        json={"kind": "agent", "name": "race-bot", "owner_id": alice["id"]},
+    ).json()
+
+    real_get = actors_route._get
+
+    def revoke_just_before_lock(session, actor_id, *, for_update=False):  # type: ignore[no-untyped-def]
+        actor = real_get(session, actor_id, for_update=for_update)
+        if for_update and actor_id == bot["id"]:
+            revoke_tokens(session, actor)
+        return actor
+
+    before_ids = [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()]
+    monkeypatch.setattr(actors_route, "_get", revoke_just_before_lock)
+    r = client.post("/v1/actors/me/tokens", headers=auth(bot["token"]))
+    assert r.status_code == 401
+    assert [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()] == before_ids
+
+
 def test_scoped_request_flows_to_approval(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev, lead = make_actor("dev"), make_actor("lead")
     r = client.post(

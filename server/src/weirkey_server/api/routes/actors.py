@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,7 +46,7 @@ def create_actor(
     body: ActorCreate, caller: AdminCallerDep, session: SessionDep, settings: SettingsDep
 ) -> ActorWithToken:
     admin = caller.actor
-    lock_sign_in(session, caller.sign_in)
+    _lock_actors(session, body.owner_id, sign_in=caller.sign_in)
     expires_at = token_expiry(settings, body.token_expires_in_days)
     _check_external_id_free(session, body.external_id)
     if body.external_id:
@@ -117,7 +117,23 @@ def rotate_my_token(
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
-    lock_sign_in(session, current.issued_via_external_id)
+    initial_owner_id = actor.owner_id if actor.kind is ActorKind.AGENT else None
+    _lock_actors(
+        session,
+        actor.id,
+        initial_owner_id,
+        sign_in=current.issued_via_external_id,
+    )
+    actor = _get(session, actor.id, for_update=True)
+    session.refresh(current)
+    if current.revoked or is_disabled(session, actor):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "missing or invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if actor.kind is ActorKind.AGENT and actor.owner_id != initial_owner_id:
+        raise ConflictError("actor ownership changed during token rotation; retry")
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
     token, row = issue_token(
@@ -143,7 +159,13 @@ def update_actor(
     actor_id: str, body: ActorUpdate, caller: AdminCallerDep, session: SessionDep
 ) -> Actor:
     admin = caller.actor
-    # Locked so a concurrent relink can't pair one admin's external_id with another's attribution.
+    # Locked in primary-key order so concurrent relinks, owner transfers, creations, and token
+    # rotations serialize without deadlocking on PostgreSQL.
+    _lock_actors(
+        session,
+        actor_id,
+        body.owner_id if "owner_id" in body.model_fields_set else None,
+    )
     actor = _get(session, actor_id, for_update=True)
     previous_sign_in = actor.external_id
     previous_owner_id = actor.owner_id
@@ -306,6 +328,35 @@ def _tokens(session: Session, actor: Actor) -> list[ApiToken]:
             select(ApiToken).where(ApiToken.actor_id == actor.id).order_by(ApiToken.created_at)
         )
     )
+
+
+def _lock_actors(session: Session, *actor_ids: str | None, sign_in: str | None = None) -> None:
+    """Lock multiple Actor rows in ascending primary-key order to prevent PostgreSQL deadlocks."""
+    ids = {aid for aid in actor_ids if aid is not None}
+    sign_in_id: str | None = None
+    if sign_in is not None:
+        sign_in_id = session.scalars(
+            select(Actor.id).where(Actor.external_id == sign_in)
+        ).one_or_none()
+        if sign_in_id is None:
+            raise ConflictError("the sign-in this token would come from is no longer linked")
+        ids.add(sign_in_id)
+    if not ids:
+        return
+    locked = {
+        row.id: row
+        for row in session.scalars(
+            select(Actor)
+            .where(Actor.id.in_(sorted(ids)))
+            .order_by(Actor.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    }
+    if sign_in is not None and (
+        sign_in_id not in locked or locked[sign_in_id].external_id != sign_in
+    ):
+        raise ConflictError("the sign-in this token would come from is no longer linked")
 
 
 def _get(session: Session, actor_id: str, for_update: bool = False) -> Actor:
