@@ -108,9 +108,12 @@ def test_agent_owner_transfer_and_detach(client: TestClient, make_actor, staging
         )
         assert r.status_code == 403
 
-    # Disabling Alice no longer locks out bot now that Bob owns it.
+    # Transferring from a human owner revokes old static tokens so the former owner cannot keep
+    # using a token they held. A freshly issued token works and survives disabling Alice.
+    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 401
+    bob_bot_token = client.post(f"/v1/actors/{bot['id']}/tokens").json()["token"]
     assert client.patch(f"/v1/actors/{alice['id']}", json={"disabled": True}).status_code == 200
-    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(bob_bot_token)).status_code == 200
 
     # Transferring to a disabled human, another agent, or updating a human's owner is refused.
     r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": alice["id"]})
@@ -118,16 +121,18 @@ def test_agent_owner_transfer_and_detach(client: TestClient, make_actor, staging
     assert client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": bot["id"]}).status_code == 422
     assert client.patch(f"/v1/actors/{bob['id']}", json={"owner_id": bob["id"]}).status_code == 422
 
-    # Detaching to org-owned (owner_id: null) survives disabling Bob too.
+    # Detaching to org-owned (owner_id: null) revokes Bob's token; a new one survives disabling Bob.
     r = client.patch(f"/v1/actors/{bot['id']}", json={"owner_id": None})
     assert r.status_code == 200, r.text
     assert r.json()["owner_id"] is None
+    assert client.get("/v1/actors/me", headers=auth(bob_bot_token)).status_code == 401
+    org_bot_token = client.post(f"/v1/actors/{bot['id']}/tokens").json()["token"]
     assert client.patch(f"/v1/actors/{bob['id']}", json={"disabled": True}).status_code == 200
-    assert client.get("/v1/actors/me", headers=auth(bot["token"])).status_code == 200
+    assert client.get("/v1/actors/me", headers=auth(org_bot_token)).status_code == 200
     r = client.post(
         "/v1/requests",
         json={"system_id": staging["id"], "scope": SCOPE},
-        headers=auth(bot["token"]),
+        headers=auth(org_bot_token),
     )
     assert r.status_code == 201 and r.json()["on_behalf_of_id"] is None
 

@@ -114,6 +114,7 @@ def current_caller(
         ref = sub = None
         workload: tuple[str, str] | None = None
         oidc_unavailable = False
+        workload_unavailable = False
         if not cred.startswith(TOKEN_PREFIX):
             if backstage is not None:
                 ref = backstage.user_ref(cred, request.method, api_path(request))
@@ -121,11 +122,13 @@ def current_caller(
                 try:
                     workload = workload_oidc.verify(cred)
                 except DiscoveryUnavailable:
-                    raise HTTPException(
-                        status.HTTP_503_SERVICE_UNAVAILABLE,
-                        "can't reach the workload identity provider; try again shortly",
-                        headers={"Retry-After": "30"},
-                    ) from None
+                    if oidc is None:
+                        raise HTTPException(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "can't reach the workload identity provider; try again shortly",
+                            headers={"Retry-After": "30"},
+                        ) from None
+                    workload_unavailable = True
             same_issuer = (
                 oidc is not None
                 and workload is not None
@@ -158,9 +161,28 @@ def current_caller(
                 headers={"Retry-After": "30"},
             )
         if oidc is not None and sub is not None:
+            if workload_unavailable and workload_oidc is not None:
+                provider = workload_oidc.provider_for_issuer(oidc.issuer)
+                jwt_sub = workload_oidc.unverified_subject(cred)
+                if (
+                    provider is not None
+                    and jwt_sub is not None
+                    and workload_oidc.actor_for(session, provider, jwt_sub) is not None
+                ):
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "can't reach the workload identity provider; try again shortly",
+                        headers={"Retry-After": "30"},
+                    )
             actor = oidc.actor_for(session, sub)
             if actor is not None:
                 return Caller(actor, None)
+        if workload_unavailable:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "can't reach the workload identity provider; try again shortly",
+                headers={"Retry-After": "30"},
+            )
         if ref is None and workload is None and sub is None:
             token = token_for(session, cred)
             if token is not None:

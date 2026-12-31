@@ -561,3 +561,73 @@ def test_an_approved_null_the_api_server_dropped_still_counts_as_applied(argo: F
     plan["spec"] = {**SPEC, "versioning": None}
     out = executor_.run(g, plan)["resources"][f"{BUCKETS}/logs"]
     assert out["ready"] is True
+
+
+@pytest.mark.parametrize("action", ["gcp.apply", "gcp.delete"])
+@pytest.mark.parametrize(
+    "bad_annotations",
+    [
+        {"cnrm.cloud.google.com/project-id": "other-proj"},
+        {
+            "cnrm.cloud.google.com/project-id": "acme-staging",
+            "cnrm.cloud.google.com/folder-id": "12345",
+        },
+    ],
+)
+def test_gitops_kcc_refuses_out_of_project_manifest_in_git(
+    argo: FakeArgo, action: str, bad_annotations: dict[str, str]
+) -> None:
+    from weirkey_server.controllers import KccExecutor
+
+    kcc_buckets = "storagebuckets.storage.cnrm.cloud.google.com"
+    custom = {"team": "payments"}
+    kcc_file = f"clusters/prod/weirkey/cloud/{kcc_buckets}/logs.json"
+    git_repo = GitRepo("t", "weirkey", "Weirkey", "weirkey@example.com")
+    git_repo.change(
+        URL,
+        "main",
+        kcc_file,
+        json.dumps(
+            {
+                "apiVersion": "storage.cnrm.cloud.google.com/v1beta1",
+                "kind": "StorageBucket",
+                "metadata": {
+                    "name": "logs",
+                    "namespace": "cloud",
+                    "labels": custom,
+                    "annotations": bad_annotations,
+                },
+                "spec": {"location": "US"},
+            }
+        ),
+        "seed",
+        lambda _: True,
+    )
+    before = commits(argo.bare)
+    argo.cluster.group = "storage.cnrm.cloud.google.com"
+    argo.cluster.plural = "storagebuckets"
+    argo.cluster.kind = "StorageBucket"
+    ex = KccExecutor(
+        api_client=lambda cfg: object(),  # type: ignore[arg-type, return-value]
+        git=git_repo,
+        argocd=ArgoCd(
+            "https://argocd.example.com", "argo-token", httpx.MockTransport(argo.handler)
+        ),
+        sleep=lambda s: None,
+    )
+    g = grant(
+        action=action,
+        resources=[f"{kcc_buckets}/logs"],
+        params={"spec": {"location": "US"}} if action == "gcp.apply" else {},
+        system_config={
+            "namespace": "cloud",
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-staging"},
+            "kinds": [kcc_buckets],
+            "gitops": GITOPS,
+            "managed_labels": custom,
+        },
+    )
+    plan = ex.plan(g)
+    with pytest.raises(ExecutorError, match="not scoped to project acme-staging"):
+        ex.run(g, plan)
+    assert commits(argo.bare) == before

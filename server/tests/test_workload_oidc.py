@@ -358,3 +358,106 @@ def test_workload_oidc_config_validation() -> None:
     ]:
         with pytest.raises(ValueError):
             WorkloadOidcAuth.from_json(bad)
+
+
+def test_shared_issuer_workload_discovery_failure_still_allows_cached_human_oidc(
+    settings: Settings,
+) -> None:
+    def failing(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("workload discovery unreachable")
+
+    shared = "https://shared.example.com"
+    human_oidc = OidcAuth(shared, "0oa-weirkey", user_claim="email", jwks=StaticJWKS(KEY_A))
+    human_oidc._doc = {"issuer": shared}
+    workload_oidc = WorkloadOidcAuth(
+        [
+            WorkloadOidcProvider(
+                "shared",
+                shared,
+                AUDIENCE,
+                http=httpx.Client(transport=httpx.MockTransport(failing)),
+            )
+        ]
+    )
+    app = create_app(settings, oidc=human_oidc, workload_oidc=workload_oidc)
+    Base.metadata.drop_all(app.state.engine)
+    Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
+    try:
+        with TestClient(app) as client:
+            client.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
+            jane = client.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
+            client.patch(f"/v1/actors/{jane['id']}", json={"external_id": "oidc:jane@example.com"})
+            human_jwt = make_jwt(
+                issuer=shared,
+                sub="00u-jane",
+                aud="0oa-weirkey",
+                key=KEY_A,
+                email="jane@example.com",
+                email_verified=True,
+            )
+            r = client.get("/v1/actors/me", headers=auth(human_jwt))
+            assert r.status_code == 200
+            assert r.json()["id"] == jane["id"]
+
+            # A human-only token whose audience does not match the workload provider must still
+            # succeed even if the same JWT sub is linked to an enabled workload agent.
+            client.post(
+                "/v1/actors",
+                json={
+                    "kind": "agent",
+                    "name": "jane-bot",
+                    "external_id": "workload:shared:00u-jane",
+                },
+            )
+            r = client.get("/v1/actors/me", headers=auth(human_jwt))
+            assert r.status_code == 200
+            assert r.json()["id"] == jane["id"]
+    finally:
+        Base.metadata.drop_all(app.state.engine)
+
+    # When both verifiers accept the same audience and the subject is linked to both actors,
+    # workload discovery failure must return 503 instead of switching identity to the human.
+    human_same_aud = OidcAuth(shared, AUDIENCE, user_claim="email", jwks=StaticJWKS(KEY_A))
+    human_same_aud._doc = {"issuer": shared}
+    workload_same_aud = WorkloadOidcAuth(
+        [
+            WorkloadOidcProvider(
+                "shared",
+                shared,
+                AUDIENCE,
+                http=httpx.Client(transport=httpx.MockTransport(failing)),
+            )
+        ]
+    )
+    app2 = create_app(settings, oidc=human_same_aud, workload_oidc=workload_same_aud)
+    Base.metadata.drop_all(app2.state.engine)
+    Base.metadata.create_all(app2.state.engine)
+    with app2.state.session_factory() as s:
+        seed_root_admin(s)
+    try:
+        with TestClient(app2) as client:
+            client.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
+            jane = client.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
+            client.patch(f"/v1/actors/{jane['id']}", json={"external_id": "oidc:jane@example.com"})
+            client.post(
+                "/v1/actors",
+                json={
+                    "kind": "agent",
+                    "name": "jane-bot",
+                    "external_id": "workload:shared:00u-jane",
+                },
+            )
+            dual_jwt = make_jwt(
+                issuer=shared,
+                sub="00u-jane",
+                aud=AUDIENCE,
+                key=KEY_A,
+                email="jane@example.com",
+                email_verified=True,
+            )
+            r = client.get("/v1/actors/me", headers=auth(dual_jwt))
+            assert r.status_code == 503
+    finally:
+        Base.metadata.drop_all(app2.state.engine)
