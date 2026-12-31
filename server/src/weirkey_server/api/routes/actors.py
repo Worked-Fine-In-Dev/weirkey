@@ -117,10 +117,11 @@ def rotate_my_token(
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
+    initial_owner_id = actor.owner_id if actor.kind is ActorKind.AGENT else None
     _lock_actors(
         session,
         actor.id,
-        actor.owner_id if actor.kind is ActorKind.AGENT else None,
+        initial_owner_id,
         sign_in=current.issued_via_external_id,
     )
     actor = _get(session, actor.id, for_update=True)
@@ -131,6 +132,8 @@ def rotate_my_token(
             "missing or invalid token",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if actor.kind is ActorKind.AGENT and actor.owner_id != initial_owner_id:
+        raise ConflictError("actor ownership changed during token rotation; retry")
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
     token, row = issue_token(
