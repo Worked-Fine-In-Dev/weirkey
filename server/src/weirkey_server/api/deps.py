@@ -163,9 +163,11 @@ def current_caller(
         if oidc is not None and sub is not None:
             if workload_unavailable and workload_oidc is not None:
                 provider = workload_oidc.provider_for_issuer(oidc.issuer)
+                jwt_sub = workload_oidc.unverified_subject(cred)
                 if (
                     provider is not None
-                    and workload_oidc.actor_for(session, provider, sub) is not None
+                    and jwt_sub is not None
+                    and workload_oidc.actor_for(session, provider, jwt_sub) is not None
                 ):
                     raise HTTPException(
                         status.HTTP_503_SERVICE_UNAVAILABLE,

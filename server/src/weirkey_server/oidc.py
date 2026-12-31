@@ -387,6 +387,18 @@ class WorkloadOidcAuth:
         provider = self._by_issuer.get(issuer)
         return provider.name if provider is not None else None
 
+    @staticmethod
+    def unverified_subject(token: str) -> str | None:
+        try:
+            claims = jwt.decode(
+                token,
+                options={"verify_signature": False, "verify_exp": False},
+            )
+        except jwt.PyJWTError:
+            return None
+        sub = claims.get("sub") if isinstance(claims, dict) else None
+        return sub if isinstance(sub, str) and sub else None
+
     @classmethod
     def from_json(cls, raw: str) -> "WorkloadOidcAuth":
         try:

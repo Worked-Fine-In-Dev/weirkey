@@ -367,7 +367,7 @@ def test_shared_issuer_workload_discovery_failure_still_allows_cached_human_oidc
         raise httpx.ConnectError("workload discovery unreachable")
 
     shared = "https://shared.example.com"
-    human_oidc = OidcAuth(shared, "0oa-weirkey", jwks=StaticJWKS(KEY_A))
+    human_oidc = OidcAuth(shared, "0oa-weirkey", user_claim="email", jwks=StaticJWKS(KEY_A))
     human_oidc._doc = {"issuer": shared}
     workload_oidc = WorkloadOidcAuth(
         [
@@ -388,14 +388,21 @@ def test_shared_issuer_workload_discovery_failure_still_allows_cached_human_oidc
         with TestClient(app) as client:
             client.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
             jane = client.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
-            client.patch(f"/v1/actors/{jane['id']}", json={"external_id": "oidc:00u-jane"})
-            human_jwt = make_jwt(issuer=shared, sub="00u-jane", aud="0oa-weirkey", key=KEY_A)
+            client.patch(f"/v1/actors/{jane['id']}", json={"external_id": "oidc:jane@example.com"})
+            human_jwt = make_jwt(
+                issuer=shared,
+                sub="00u-jane",
+                aud="0oa-weirkey",
+                key=KEY_A,
+                email="jane@example.com",
+                email_verified=True,
+            )
             r = client.get("/v1/actors/me", headers=auth(human_jwt))
             assert r.status_code == 200
             assert r.json()["id"] == jane["id"]
 
-            # If the same subject is also linked to a workload agent, discovery failure must not
-            # switch the caller identity to the human actor.
+            # Even when human OIDC uses a non-sub user_claim (email), discovery failure must not
+            # switch caller identity to the human actor if the JWT's sub is linked to a workload.
             client.post(
                 "/v1/actors",
                 json={
