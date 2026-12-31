@@ -117,14 +117,18 @@ def rotate_my_token(
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
-    # Lock actor before any other Actor row (sign-in issuer or owner), matching update_actor's
-    # lock order so concurrent disable, owner transfer, and rotation serialize without deadlocks.
-    actor = _get(session, actor.id, for_update=True)
-    lock_sign_in(session, current.issued_via_external_id)
-    if actor.kind is ActorKind.AGENT and actor.owner_id is not None:
-        session.get(
-            Actor, actor.owner_id, with_for_update={"key_share": True}, populate_existing=True
-        )
+    # Lock in global order: agent -> sign-in admin -> target/owner human.
+    # Matches update_actor (agent -> owner) and create_actor (sign-in -> owner) to avoid deadlocks.
+    if actor.kind is ActorKind.AGENT:
+        actor = _get(session, actor.id, for_update=True)
+        lock_sign_in(session, current.issued_via_external_id)
+        if actor.owner_id is not None:
+            session.get(
+                Actor, actor.owner_id, with_for_update={"key_share": True}, populate_existing=True
+            )
+    else:
+        lock_sign_in(session, current.issued_via_external_id)
+        actor = _get(session, actor.id, for_update=True)
     session.refresh(current)
     if current.revoked or is_disabled(session, actor):
         raise HTTPException(
