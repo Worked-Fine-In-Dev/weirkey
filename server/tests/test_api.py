@@ -185,6 +185,25 @@ def test_create_token_rejects_concurrently_changed_owner(
     assert [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()] == before_ids
 
 
+def test_revoke_actor_tokens_locks_actor_row(
+    client: TestClient, make_actor, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    from weirkey_server.api.routes import actors as actors_route
+
+    alice = make_actor("alice")
+    seen: list[tuple[str, bool]] = []
+    real_get = actors_route._get
+
+    def spy_get(session, actor_id, *, for_update=False):  # type: ignore[no-untyped-def]
+        seen.append((actor_id, for_update))
+        return real_get(session, actor_id, for_update=for_update)
+
+    monkeypatch.setattr(actors_route, "_get", spy_get)
+    r = client.delete(f"/v1/actors/{alice['id']}/tokens")
+    assert r.status_code == 200 and r.json()["revoked"] == 1
+    assert (alice["id"], True) in seen
+
+
 def test_scoped_request_flows_to_approval(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev, lead = make_actor("dev"), make_actor("lead")
     r = client.post(
