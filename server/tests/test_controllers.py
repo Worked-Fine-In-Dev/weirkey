@@ -2186,3 +2186,77 @@ def test_crossplane_check_existing_allows_cloud_assigned_external_name(fake: Fak
         provider_config={"kind": "ProviderConfig", "name": "aws-staging"},
     )
     assert out["resources"][f"{PG}/orders-db"]["ready"] is True
+
+
+@pytest.mark.parametrize("action", ["gcp.apply", "gcp.delete"])
+def test_kcc_check_existing_refuses_mismatched_resource_id(fake: FakeCluster, action: str) -> None:
+    custom = {"team": "payments"}
+    kcc_buckets = "storagebuckets.storage.cnrm.cloud.google.com"
+    fake.group, fake.plural, fake.kind = (
+        "storage.cnrm.cloud.google.com",
+        "storagebuckets",
+        "StorageBucket",
+    )
+    fake.objects["logs"] = {
+        "metadata": {
+            "name": "logs",
+            "labels": custom,
+            "uid": "u1",
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-staging"},
+        },
+        "spec": {"resourceID": "prod-billing-bucket", "location": "US"},
+    }
+    ex = KccExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action=action,
+        resources=[f"{kcc_buckets}/logs"],
+        params={"spec": {"location": "US"}} if action == "gcp.apply" else {},
+        system_config={
+            "namespace": "cloud",
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-staging"},
+            "kinds": [kcc_buckets],
+            "managed_labels": custom,
+        },
+    )
+    with pytest.raises(ExecutorError, match="resourceID"):
+        ex.run(g, ex.plan(g))
+    assert "logs" in fake.objects
+
+
+def test_kcc_check_existing_allows_matching_resource_id(fake: FakeCluster) -> None:
+    kcc_buckets = "storagebuckets.storage.cnrm.cloud.google.com"
+    fake.group, fake.plural, fake.kind = (
+        "storage.cnrm.cloud.google.com",
+        "storagebuckets",
+        "StorageBucket",
+    )
+    fake.objects["logs"] = {
+        "metadata": {
+            "name": "logs",
+            "labels": dict(MINE["labels"]),
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "1",
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-staging"},
+        },
+        "spec": {"resourceID": "logs", "location": "US"},
+    }
+    fake.react = lambda obj: obj.setdefault("status", {}).update(
+        {
+            "observedGeneration": obj["metadata"]["generation"],
+            "conditions": [{"type": "Ready", "status": "True"}],
+        }
+    )
+    ex = KccExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action="gcp.apply",
+        resources=[f"{kcc_buckets}/logs"],
+        params={"spec": {"location": "US"}},
+        system_config={
+            "namespace": "cloud",
+            "annotations": {"cnrm.cloud.google.com/project-id": "acme-staging"},
+            "kinds": [kcc_buckets],
+        },
+    )
+    out = ex.run(g, ex.plan(g))
+    assert out["resources"][f"{kcc_buckets}/logs"]["ready"] is True

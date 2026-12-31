@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -118,6 +118,20 @@ def rotate_my_token(
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
     lock_sign_in(session, current.issued_via_external_id)
+    # Lock actor (then owner, matching update_actor's order) so a concurrent disable or owner
+    # transfer serializes with rotation and cannot leave a newly minted token active.
+    actor = _get(session, actor.id, for_update=True)
+    if actor.kind is ActorKind.AGENT and actor.owner_id is not None:
+        session.get(
+            Actor, actor.owner_id, with_for_update={"key_share": True}, populate_existing=True
+        )
+    session.refresh(current)
+    if current.revoked or is_disabled(session, actor):
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "missing or invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     issuer = session.get(Actor, current.issued_by_id) if current.issued_by_id else None
     revoke_tokens(session, actor)
     token, row = issue_token(
