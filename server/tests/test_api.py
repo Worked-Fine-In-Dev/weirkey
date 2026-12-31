@@ -164,6 +164,27 @@ def test_rotate_my_token_rejects_concurrently_revoked_token(
     assert [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()] == before_ids
 
 
+def test_create_token_rejects_concurrently_changed_owner(
+    client: TestClient, make_actor, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    from weirkey_server.api.routes import actors as actors_route
+
+    alice = make_actor("alice")
+    bot = client.post("/v1/actors", json={"kind": "agent", "name": "issue-race-bot"}).json()
+    real_lock = actors_route._lock_actors
+
+    def assign_owner_at_lock(session, *actor_ids, sign_in=None):  # type: ignore[no-untyped-def]
+        real_lock(session, *actor_ids, sign_in=sign_in)
+        row = actors_route._get(session, bot["id"], for_update=True)
+        row.owner_id = alice["id"]
+
+    before_ids = [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()]
+    monkeypatch.setattr(actors_route, "_lock_actors", assign_owner_at_lock)
+    r = client.post(f"/v1/actors/{bot['id']}/tokens")
+    assert r.status_code == 409
+    assert [t["id"] for t in client.get(f"/v1/actors/{bot['id']}/tokens").json()] == before_ids
+
+
 def test_scoped_request_flows_to_approval(client: TestClient, make_actor, staging) -> None:  # type: ignore[no-untyped-def]
     dev, lead = make_actor("dev"), make_actor("lead")
     r = client.post(

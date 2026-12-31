@@ -16,7 +16,6 @@ from weirkey_server.auth import (
     enroll_token,
     is_disabled,
     issue_token,
-    lock_sign_in,
     record_control,
     revoke_sign_in_tokens,
     revoke_tokens,
@@ -234,14 +233,18 @@ def create_token(
     body: TokenCreate | None = None,
 ) -> TokenOut:
     admin = caller.actor
-    lock_sign_in(session, caller.sign_in)
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     actor = _get(session, actor_id)
+    initial_owner_id = actor.owner_id if actor.kind is ActorKind.AGENT else None
+    _lock_actors(session, actor.id, initial_owner_id, sign_in=caller.sign_in)
+    actor = _get(session, actor_id, for_update=True)
     _refuse_bootstrap_admin(session, actor)
     if actor.disabled:
         raise InvalidInputError("actor is disabled")
     if is_disabled(session, actor):
         raise InvalidInputError("the actor's owner is disabled")
+    if actor.kind is ActorKind.AGENT and actor.owner_id != initial_owner_id:
+        raise ConflictError("actor ownership changed during token issuance; retry")
     issuer = _own_credential_setter(session, caller) if actor.id == admin.id else admin
     token, row = issue_token(
         session, actor, issued_by=issuer, expires_at=expires_at, via_external_id=caller.sign_in

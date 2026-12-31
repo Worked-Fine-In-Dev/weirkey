@@ -2260,3 +2260,84 @@ def test_kcc_check_existing_allows_matching_resource_id(fake: FakeCluster) -> No
     )
     out = ex.run(g, ex.plan(g))
     assert out["resources"][f"{kcc_buckets}/logs"]["ready"] is True
+
+
+@pytest.mark.parametrize(
+    "annotations",
+    [
+        {"services.k8s.aws/owner-account-id": "999999999999"},
+        {"services.k8s.aws/region": "us-east-1"},
+        {"services.k8s.aws/adoption-policy": "adopt"},
+        {"services.k8s.aws/adoption-fields": '{"name": "prod-bucket"}'},
+    ],
+)
+@pytest.mark.parametrize("action", ["aws.apply", "aws.delete"])
+def test_ack_check_existing_refuses_mismatched_scope_or_adoption_annotations(
+    fake: FakeCluster, action: str, annotations: dict[str, str]
+) -> None:
+    custom = {"team": "payments"}
+    fake.objects["logs"] = {
+        "metadata": {
+            "name": "logs",
+            "labels": custom,
+            "uid": "u1",
+            "annotations": {"services.k8s.aws/region": "eu-west-1", **annotations},
+        },
+        "spec": {"name": "acme-logs"},
+    }
+    ex = AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action=action,
+        resources=[f"{BUCKETS}/logs"],
+        params={"spec": {"name": "acme-logs"}} if action == "aws.apply" else {},
+        system_config={
+            "namespace": "cloud",
+            "annotations": {"services.k8s.aws/region": "eu-west-1"},
+            "kinds": [BUCKETS],
+            "managed_labels": custom,
+        },
+    )
+    with pytest.raises(ExecutorError, match="refusing to change it"):
+        ex.run(g, ex.plan(g))
+    assert "logs" in fake.objects
+
+
+def test_ack_check_existing_allows_matching_annotations(fake: FakeCluster) -> None:
+    custom = {"team": "payments"}
+    fake.objects["logs"] = {
+        "metadata": {
+            "name": "logs",
+            "labels": custom,
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "1",
+            "annotations": {
+                "services.k8s.aws/region": "eu-west-1",
+                "services.k8s.aws/owner-account-id": "111111111111",
+            },
+        },
+        "spec": {"name": "acme-logs"},
+    }
+    fake.react = lambda obj: obj.setdefault("status", {}).update(
+        {
+            "observedGeneration": obj["metadata"]["generation"],
+            "conditions": [{"type": "ACK.ResourceSynced", "status": "True"}],
+        }
+    )
+    ex = AckExecutor(api_client=lambda cfg: object(), sleep=lambda s: None)  # type: ignore[arg-type, return-value]
+    g = grant(
+        action="aws.apply",
+        resources=[f"{BUCKETS}/logs"],
+        params={"spec": {"name": "acme-logs"}},
+        system_config={
+            "namespace": "cloud",
+            "annotations": {
+                "services.k8s.aws/region": "eu-west-1",
+                "services.k8s.aws/owner-account-id": "111111111111",
+            },
+            "kinds": [BUCKETS],
+            "managed_labels": custom,
+        },
+    )
+    out = ex.run(g, ex.plan(g))
+    assert out["resources"][f"{BUCKETS}/logs"]["ready"] is True
