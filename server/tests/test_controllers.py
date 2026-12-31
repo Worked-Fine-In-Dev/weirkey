@@ -2087,6 +2087,38 @@ def test_aso_check_existing_refuses_out_of_scope_adopted_objects(
     assert "payments" in fake.objects
 
 
+def test_aso_check_existing_allows_defaulted_azure_name_matching_object_name(
+    fake: FakeCluster,
+) -> None:
+    fake.objects["payments"] = {
+        "metadata": {
+            "name": "payments",
+            "labels": dict(MINE["labels"]),
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "1",
+            "annotations": {"serviceoperator.azure.com/reconcile-policy": "manage"},
+        },
+        "spec": {"azureName": "payments", "location": "eastus"},
+    }
+    out = aso_run(
+        fake,
+        lambda obj: obj.setdefault("status", {}).update(
+            {
+                "conditions": [
+                    {
+                        "type": "Ready",
+                        "status": "True",
+                        "observedGeneration": obj["metadata"]["generation"],
+                    }
+                ]
+            }
+        ),
+        params={"spec": {"location": "eastus"}},
+    )
+    assert out["resources"][f"{RGS}/payments"]["ready"] is True
+
+
 @pytest.mark.parametrize(
     ("existing", "categories", "match"),
     [

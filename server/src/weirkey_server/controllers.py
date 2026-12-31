@@ -694,10 +694,15 @@ class AsoExecutor(ControllerExecutor):
         spec = current.get("spec")
         if not isinstance(spec, dict):
             return
-        if "azureName" in spec and plan.get("allow_azure_name") is not True:
+        obj_name = (current.get("metadata") or {}).get("name")
+        if (
+            "azureName" in spec
+            and spec["azureName"] != obj_name
+            and plan.get("allow_azure_name") is not True
+        ):
             raise ExecutorError(
-                f"{ref} sets spec.azureName; refusing to change it unless "
-                "config.allow_azure_name is set"
+                f"{ref} sets spec.azureName={spec['azureName']!r} (differs from {obj_name!r}); "
+                "refusing to change it unless config.allow_azure_name is set"
             )
         owner = spec.get("owner")
         if owner is not None and (not isinstance(owner, dict) or "armId" in owner):
