@@ -635,6 +635,21 @@ class AckExecutor(ControllerExecutor):
         terminal = conditions.get("ACK.Terminal")
         return terminal if terminal and terminal.get("status") == "True" else None
 
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        annotations = (current.get("metadata") or {}).get("annotations") or {}
+        expected = plan.get("annotations") or {}
+        for key in (
+            "services.k8s.aws/owner-account-id",
+            "services.k8s.aws/region",
+            "services.k8s.aws/adoption-policy",
+            "services.k8s.aws/adoption-fields",
+        ):
+            if annotations.get(key) != expected.get(key):
+                raise ExecutorError(
+                    f"{ref} has {key}={annotations.get(key)!r} "
+                    f"(expected {expected.get(key)!r}); refusing to change it"
+                )
+
 
 class AsoExecutor(ControllerExecutor):
     """Azure Service Operator v2: systems of kind `aso`, actions `azure.apply`/`azure.delete`."""
