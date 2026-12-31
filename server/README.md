@@ -11,7 +11,7 @@ that release's hashed requirements file, after checking with the
 [GitHub CLI](https://cli.github.com/) that the release workflow made it:
 
 ```bash
-WEIRKEY_VERSION=0.4.0
+WEIRKEY_VERSION=0.5.0
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt
 gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \

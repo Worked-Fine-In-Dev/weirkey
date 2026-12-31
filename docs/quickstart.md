@@ -14,7 +14,7 @@ cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evi
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
 export WEIRKEY_ALLOW_ENROLLED_TOKENS=true   # admins sign in without OIDC, for this trial only
-WEIRKEY_VERSION=0.4.0
+WEIRKEY_VERSION=0.5.0
 weirkey() { uvx "weirkey@$WEIRKEY_VERSION" "$@"; }   # the CLI from the same release
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt   # exact, hashed versions
 gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \

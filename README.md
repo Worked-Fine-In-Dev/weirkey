@@ -35,7 +35,7 @@ for, checked by policy, approved by a person when it matters, and on the record 
 Not a fit if you need interactive shells or session recording for people (use an access proxy
 such as Teleport), or a secrets store (use Vault). See [How it compares](docs/compare.md).
 
-> Status: 0.4. Kubernetes is the place to start. GitOps app deploys (Argo CD, Flux), Terraform
+> Status: 0.5. Kubernetes is the place to start. GitOps app deploys (Argo CD, Flux), Terraform
 > runs, cloud resources (AWS, Azure, Google), the CI gate, Slack, Backstage, OIDC sign-in, the web
 > UI, the Python and TypeScript SDKs, the MCP server and pipeline and agent-framework integrations
 > also work today. Upgrading from an earlier version? Read [Upgrading](docs/upgrading.md) first.
@@ -55,7 +55,7 @@ Needs [uv](https://docs.astral.sh/uv/getting-started/installation/), [GitHub CLI
 cd "$(mktemp -d)"   # a new database each time: it is signed with this run's evidence key
 export WEIRKEY_BOOTSTRAP_ADMIN_TOKEN=$(openssl rand -hex 32)
 export WEIRKEY_EVIDENCE_KEY=$(openssl rand -hex 32)
-WEIRKEY_VERSION=0.4.0
+WEIRKEY_VERSION=0.5.0
 curl -fsSLO https://github.com/Worked-Fine-In-Dev/weirkey/releases/download/v$WEIRKEY_VERSION/weirkey-server-requirements.txt   # exact, hashed versions
 gh attestation verify weirkey-server-requirements.txt --repo Worked-Fine-In-Dev/weirkey \
     --signer-workflow Worked-Fine-In-Dev/weirkey/.github/workflows/release.yml \
