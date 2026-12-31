@@ -117,10 +117,10 @@ def rotate_my_token(
     """
     expires_at = token_expiry(settings, body.expires_in_days if body else None)
     _refuse_bootstrap_admin(session, actor)
-    lock_sign_in(session, current.issued_via_external_id)
-    # Lock actor (then owner, matching update_actor's order) so a concurrent disable or owner
-    # transfer serializes with rotation and cannot leave a newly minted token active.
+    # Lock actor before any other Actor row (sign-in issuer or owner), matching update_actor's
+    # lock order so concurrent disable, owner transfer, and rotation serialize without deadlocks.
     actor = _get(session, actor.id, for_update=True)
+    lock_sign_in(session, current.issued_via_external_id)
     if actor.kind is ActorKind.AGENT and actor.owner_id is not None:
         session.get(
             Actor, actor.owner_id, with_for_update={"key_share": True}, populate_existing=True
