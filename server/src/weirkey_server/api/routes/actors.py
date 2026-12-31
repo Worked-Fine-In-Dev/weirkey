@@ -261,7 +261,7 @@ def create_token(
 
 @router.delete("/{actor_id}/tokens", response_model=RevokedOut)
 def revoke_actor_tokens(actor_id: str, admin: AdminDep, session: SessionDep) -> RevokedOut:
-    actor = _get(session, actor_id)
+    actor = _get(session, actor_id, for_update=True)
     if actor.id == admin.id:
         raise InvalidInputError("rotate your own token with POST /v1/actors/me/tokens instead")
     _refuse_bootstrap_admin(session, actor)
