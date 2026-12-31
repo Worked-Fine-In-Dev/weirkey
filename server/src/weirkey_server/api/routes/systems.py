@@ -33,6 +33,13 @@ def create_system(
     for key in ("namespaces", "workspaces"):
         if body.config.get(key) is not None and not is_name_list(body.config[key]):
             raise InvalidInputError(f'config.{key} must be a list of names, e.g. ["staging"]')
+    if (
+        body.kind in ("ack", "aso", "kcc", "crossplane")
+        and body.config.get("managed_labels") is not None
+    ):
+        from weirkey_server.controllers import parse_managed_labels
+
+        parse_managed_labels(body.config["managed_labels"])
     if session.scalars(select(System).where(System.name == body.name)).first():
         raise ConflictError(f"system {body.name} already exists")
     system = System(**body.model_dump())

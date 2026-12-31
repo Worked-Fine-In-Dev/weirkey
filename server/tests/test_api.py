@@ -719,3 +719,28 @@ def test_link_external_id_on_existing_actor(client: TestClient, make_actor) -> N
     assert r.status_code == 409
     bot = make_actor("bot", kind="agent", owner_id=lead["id"])
     assert client.patch(f"/v1/actors/{bot['id']}", json={"is_approver": True}).status_code == 422
+
+
+def test_create_system_validates_managed_labels(client: TestClient) -> None:
+    for kind in ("ack", "aso", "kcc", "crossplane"):
+        for bad in ({}, {"bad key!": "payments"}, {"team": ""}):
+            r = client.post(
+                "/v1/systems",
+                json={
+                    "name": f"{kind}-bad-{len(bad)}",
+                    "kind": kind,
+                    "environment": "staging",
+                    "config": {"namespace": "cloud", "managed_labels": bad},
+                },
+            )
+            assert r.status_code == 422, f"{kind} accepted {bad!r}: {r.text}"
+        r = client.post(
+            "/v1/systems",
+            json={
+                "name": f"{kind}-ok",
+                "kind": kind,
+                "environment": "staging",
+                "config": {"namespace": "cloud", "managed_labels": {"team": "payments"}},
+            },
+        )
+        assert r.status_code == 201, r.text

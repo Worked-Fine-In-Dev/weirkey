@@ -73,6 +73,7 @@ existingSecret: ""
 #     -----END PUBLIC KEY-----
 #   WEIRKEY_OIDC_ISSUER: https://acme.okta.com/oauth2/default
 #   WEIRKEY_OIDC_CLIENT_ID: 0oa1abcd
+#   WEIRKEY_WORKLOAD_OIDC_ISSUERS: '[{"name":"github","issuer":"https://token.actions.githubusercontent.com","audience":"https://weirkey.example.com"}]'
 #   WEIRKEY_ALLOW_ENROLLED_TOKENS: "true"   # until OIDC is ready; see docs/security.md first
 config: {}
 
