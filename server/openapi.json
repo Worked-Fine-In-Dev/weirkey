@@ -1,1340 +1,25 @@
 {
-  "openapi": "3.1.0",
-  "info": {
-    "title": "Weirkey",
-    "version": "0.5.0"
-  },
-  "paths": {
-    "/healthz": {
-      "get": {
-        "tags": [
-          "health"
-        ],
-        "summary": "Healthz",
-        "operationId": "healthz_healthz_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Healthz Healthz Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/auth/config": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Auth Config",
-        "description": "How people can sign in. Needs no token, so `weirkey login` can find the provider.",
-        "operationId": "auth_config_v1_auth_config_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthConfigOut"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/actors": {
-      "get": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "List Actors",
-        "operationId": "list_actors_v1_actors_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ActorOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Actors V1 Actors Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Create Actor",
-        "operationId": "create_actor_v1_actors_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActorCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActorWithToken"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/actors/me": {
-      "get": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Me",
-        "operationId": "me_v1_actors_me_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActorOut"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/actors/me/tokens": {
-      "get": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "My Tokens",
-        "operationId": "my_tokens_v1_actors_me_tokens_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/TokenInfo"
-                  },
-                  "type": "array",
-                  "title": "Response My Tokens V1 Actors Me Tokens Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Rotate My Token",
-        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer and sign-in of the one used to rotate: whoever minted your\ntoken could have rotated it too, so rotating never makes it count as independently yours.\nAn enrolled token stays enrolled, so turning enrolled tokens off still revokes it.",
-        "operationId": "rotate_my_token_v1_actors_me_tokens_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/TokenCreate"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/actors/{actor_id}": {
-      "patch": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Update Actor",
-        "operationId": "update_actor_v1_actors__actor_id__patch",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "actor_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Actor Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActorUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActorOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/actors/{actor_id}/tokens": {
-      "get": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "List Tokens",
-        "operationId": "list_tokens_v1_actors__actor_id__tokens_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "actor_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Actor Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/TokenInfo"
-                  },
-                  "title": "Response List Tokens V1 Actors  Actor Id  Tokens Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Create Token",
-        "operationId": "create_token_v1_actors__actor_id__tokens_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "actor_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Actor Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/TokenCreate"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "actors"
-        ],
-        "summary": "Revoke Actor Tokens",
-        "operationId": "revoke_actor_tokens_v1_actors__actor_id__tokens_delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "actor_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Actor Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RevokedOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/systems": {
-      "get": {
-        "tags": [
-          "systems"
-        ],
-        "summary": "List Systems",
-        "operationId": "list_systems_v1_systems_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SystemOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Systems V1 Systems Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "systems"
-        ],
-        "summary": "Create System",
-        "operationId": "create_system_v1_systems_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SystemCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SystemOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/requests": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Submit Request",
-        "operationId": "submit_request_v1_requests_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RequestCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "List Requests",
-        "operationId": "list_requests_v1_requests_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/RequestStatus"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 500,
-              "minimum": 1,
-              "default": 100,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "mine",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Only requests you made or that are for you",
-              "default": false,
-              "title": "Mine"
-            },
-            "description": "Only requests you made or that are for you"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/RequestOut"
-                  },
-                  "title": "Response List Requests V1 Requests Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}": {
-      "get": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Get Request",
-        "operationId": "get_request_v1_requests__request_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}/scope": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Set Scope",
-        "operationId": "set_scope_v1_requests__request_id__scope_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScopeUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}/approvals": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Approve",
-        "operationId": "approve_v1_requests__request_id__approvals_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApprovalCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}/cancel": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Cancel",
-        "operationId": "cancel_v1_requests__request_id__cancel_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}/execute": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Execute",
-        "description": "Have Weirkey make the approved change itself (restart, scale). No credentials are issued.",
-        "operationId": "execute_v1_requests__request_id__execute_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/requests/{request_id}/credentials": {
-      "post": {
-        "tags": [
-          "requests"
-        ],
-        "summary": "Issue Credentials",
-        "operationId": "issue_credentials_v1_requests__request_id__credentials_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Request Id"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CredentialOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/evidence": {
-      "get": {
-        "tags": [
-          "evidence"
-        ],
-        "summary": "List Evidence",
-        "operationId": "list_evidence_v1_evidence_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "request_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Request Id"
-            }
-          },
-          {
-            "name": "after_seq",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "default": 0,
-              "title": "After Seq"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 1000,
-              "minimum": 1,
-              "default": 200,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/EvidenceOut"
-                  },
-                  "title": "Response List Evidence V1 Evidence Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/evidence/verify": {
-      "get": {
-        "tags": [
-          "evidence"
-        ],
-        "summary": "Verify",
-        "operationId": "verify_v1_evidence_verify_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VerifyOut"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/connectors": {
-      "get": {
-        "tags": [
-          "connectors"
-        ],
-        "summary": "List Connectors",
-        "description": "The connectors this server has enabled: the system kinds it can carry out requests for.\n\nAdmins only: it names the plugin packages and versions installed.",
-        "operationId": "list_connectors_v1_connectors_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ConnectorOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Connectors V1 Connectors Get"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/terraform/runs/claim": {
-      "post": {
-        "tags": [
-          "terraform"
-        ],
-        "summary": "Claim",
-        "operationId": "claim_v1_terraform_runs_claim_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunClaim"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClaimedRun"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/terraform/runs/{run_id}/plan": {
-      "post": {
-        "tags": [
-          "terraform"
-        ],
-        "summary": "Report Plan",
-        "operationId": "report_plan_v1_terraform_runs__run_id__plan_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PlanReport"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PlanVerdict"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/terraform/runs/{run_id}/apply": {
-      "post": {
-        "tags": [
-          "terraform"
-        ],
-        "summary": "Start Apply",
-        "operationId": "start_apply_v1_terraform_runs__run_id__apply_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApplyStart"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApplyStarted"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/terraform/runs/{run_id}/result": {
-      "post": {
-        "tags": [
-          "terraform"
-        ],
-        "summary": "Report Result",
-        "operationId": "report_result_v1_terraform_runs__run_id__result_post",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StepResult"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  },
   "components": {
     "schemas": {
       "AIProposalOut": {
         "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
           "id": {
-            "type": "string",
-            "title": "Id"
+            "title": "Id",
+            "type": "string"
           },
           "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "system_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "System Id"
+            "title": "Model",
+            "type": "string"
           },
           "proposed_scope": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Proposed Scope"
+            "title": "Proposed Scope",
+            "type": "object"
           },
           "rationale": {
             "anyOf": [
@@ -1347,13 +32,18 @@
             ],
             "title": "Rationale"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "system_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Id"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "model",
@@ -1362,30 +52,41 @@
           "rationale",
           "created_at"
         ],
-        "title": "AIProposalOut"
+        "title": "AIProposalOut",
+        "type": "object"
       },
       "ActorCreate": {
         "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/ActorKind"
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name"
-          },
           "external_id": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 500
+                "maxLength": 500,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "External Id"
+          },
+          "is_admin": {
+            "default": false,
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_approver": {
+            "default": false,
+            "title": "Is Approver",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           },
           "owner_id": {
             "anyOf": [
@@ -1397,71 +98,59 @@
               }
             ],
             "title": "Owner Id"
-          },
-          "is_admin": {
-            "type": "boolean",
-            "title": "Is Admin",
-            "default": false
-          },
-          "is_approver": {
-            "type": "boolean",
-            "title": "Is Approver",
-            "default": false
           },
           "token_expires_in_days": {
             "anyOf": [
               {
-                "type": "integer",
-                "minimum": 1.0
+                "minimum": 1.0,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Token Expires In Days",
-            "description": "Lifetime of the first token; defaults to the server's."
+            "description": "Lifetime of the first token; defaults to the server's.",
+            "title": "Token Expires In Days"
           },
           "token_sha256": {
             "anyOf": [
               {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Token Sha256",
-            "description": "Enroll a token the human made themselves (`weirkey token new`) by its SHA-256, instead of minting one; needs WEIRKEY_ALLOW_ENROLLED_TOKENS=true."
+            "description": "Enroll a token the human made themselves (`weirkey token new`) by its SHA-256, instead of minting one; needs WEIRKEY_ALLOW_ENROLLED_TOKENS=true.",
+            "title": "Token Sha256"
           }
         },
-        "type": "object",
         "required": [
           "kind",
           "name"
         ],
-        "title": "ActorCreate"
+        "title": "ActorCreate",
+        "type": "object"
       },
       "ActorKind": {
-        "type": "string",
         "enum": [
           "human",
           "agent"
         ],
-        "title": "ActorKind"
+        "title": "ActorKind",
+        "type": "string"
       },
       "ActorOut": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
-          "kind": {
-            "$ref": "#/components/schemas/ActorKind"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
           },
           "external_id": {
             "anyOf": [
@@ -1474,6 +163,25 @@
             ],
             "title": "External Id"
           },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_approver": {
+            "title": "Is Approver",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
           "owner_id": {
             "anyOf": [
               {
@@ -1484,26 +192,8 @@
               }
             ],
             "title": "Owner Id"
-          },
-          "is_admin": {
-            "type": "boolean",
-            "title": "Is Admin"
-          },
-          "is_approver": {
-            "type": "boolean",
-            "title": "Is Approver"
-          },
-          "disabled": {
-            "type": "boolean",
-            "title": "Disabled"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "kind",
@@ -1515,21 +205,31 @@
           "disabled",
           "created_at"
         ],
-        "title": "ActorOut"
+        "title": "ActorOut",
+        "type": "object"
       },
       "ActorUpdate": {
+        "description": "Fields an admin may change. Omitted fields are left as they are.",
         "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
           "external_id": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 500
+                "maxLength": 500,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "External Id"
+          },
+          "is_approver": {
+            "title": "Is Approver",
+            "type": "boolean"
           },
           "owner_id": {
             "anyOf": [
@@ -1541,43 +241,51 @@
               }
             ],
             "title": "Owner Id"
-          },
-          "is_approver": {
-            "type": "boolean",
-            "title": "Is Approver"
-          },
-          "disabled": {
-            "type": "boolean",
-            "title": "Disabled"
           }
         },
-        "type": "object",
         "title": "ActorUpdate",
-        "description": "Fields an admin may change. Omitted fields are left as they are."
+        "type": "object"
       },
       "ActorWithToken": {
         "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
           "id": {
-            "type": "string",
-            "title": "Id"
+            "title": "Id",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_approver": {
+            "title": "Is Approver",
+            "type": "boolean"
           },
           "kind": {
             "$ref": "#/components/schemas/ActorKind"
           },
           "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "external_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "External Id"
+            "title": "Name",
+            "type": "string"
           },
           "owner_id": {
             "anyOf": [
@@ -1589,23 +297,6 @@
               }
             ],
             "title": "Owner Id"
-          },
-          "is_admin": {
-            "type": "boolean",
-            "title": "Is Admin"
-          },
-          "is_approver": {
-            "type": "boolean",
-            "title": "Is Approver"
-          },
-          "disabled": {
-            "type": "boolean",
-            "title": "Disabled"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
           },
           "token": {
             "anyOf": [
@@ -1616,14 +307,14 @@
                 "type": "null"
               }
             ],
-            "title": "Token",
-            "description": "None when the token was enrolled by its hash."
+            "description": "None when the token was enrolled by its hash.",
+            "title": "Token"
           },
           "token_expires_at": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -1632,7 +323,6 @@
             "title": "Token Expires At"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "kind",
@@ -1646,62 +336,53 @@
           "token",
           "token_expires_at"
         ],
-        "title": "ActorWithToken"
+        "title": "ActorWithToken",
+        "type": "object"
       },
       "ApplyStart": {
+        "description": "The apply ticket the accepted plan gave, and the digest of the plan about to be applied.",
         "properties": {
           "apply_ticket": {
-            "type": "string",
             "maxLength": 100,
-            "title": "Apply Ticket"
-          },
-          "plan_digest": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Plan Digest",
-            "description": "SHA-256 of the saved plan file, in hex."
+            "title": "Apply Ticket",
+            "type": "string"
           },
           "commit": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 64
+                "maxLength": 64,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Commit"
+          },
+          "plan_digest": {
+            "description": "SHA-256 of the saved plan file, in hex.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Digest",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "apply_ticket",
           "plan_digest"
         ],
         "title": "ApplyStart",
-        "description": "The apply ticket the accepted plan gave, and the digest of the plan about to be applied."
+        "type": "object"
       },
       "ApplyStarted": {
+        "description": "The apply may start; report its outcome with `apply_token`.",
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "action": {
-            "type": "string",
-            "title": "Action"
+            "title": "Action",
+            "type": "string"
           },
-          "targets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Targets"
-          },
-          "state": {
-            "type": "string",
-            "title": "State"
+          "apply_token": {
+            "title": "Apply Token",
+            "type": "string"
           },
           "changes": {
             "anyOf": [
@@ -1730,16 +411,26 @@
             "title": "Detail"
           },
           "expires_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Expires At"
+            "title": "Expires At",
+            "type": "string"
           },
-          "apply_token": {
-            "type": "string",
-            "title": "Apply Token"
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "action",
@@ -1751,44 +442,37 @@
           "apply_token"
         ],
         "title": "ApplyStarted",
-        "description": "The apply may start; report its outcome with `apply_token`."
+        "type": "object"
       },
       "ApprovalCreate": {
         "properties": {
-          "verdict": {
-            "$ref": "#/components/schemas/ApprovalVerdict"
-          },
           "comment": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 4000
+                "maxLength": 4000,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Comment"
-          }
-        },
-        "type": "object",
-        "required": [
-          "verdict"
-        ],
-        "title": "ApprovalCreate"
-      },
-      "ApprovalOut": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "approver_id": {
-            "type": "string",
-            "title": "Approver Id"
           },
           "verdict": {
             "$ref": "#/components/schemas/ApprovalVerdict"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "ApprovalCreate",
+        "type": "object"
+      },
+      "ApprovalOut": {
+        "properties": {
+          "approver_id": {
+            "title": "Approver Id",
+            "type": "string"
           },
           "comment": {
             "anyOf": [
@@ -1802,12 +486,18 @@
             "title": "Comment"
           },
           "created_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Created At"
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/ApprovalVerdict"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "approver_id",
@@ -1815,15 +505,16 @@
           "comment",
           "created_at"
         ],
-        "title": "ApprovalOut"
+        "title": "ApprovalOut",
+        "type": "object"
       },
       "ApprovalVerdict": {
-        "type": "string",
         "enum": [
           "approve",
           "deny"
         ],
-        "title": "ApprovalVerdict"
+        "title": "ApprovalVerdict",
+        "type": "string"
       },
       "AuthConfigOut": {
         "properties": {
@@ -1838,32 +529,18 @@
             ]
           }
         },
-        "type": "object",
         "required": [
           "oidc"
         ],
-        "title": "AuthConfigOut"
+        "title": "AuthConfigOut",
+        "type": "object"
       },
       "ClaimedRun": {
+        "description": "The run this step serves. `run_key` is set for the step that claimed it first, or with an\napply ticket: send it with this step's plan and failure reports. The key a CI pipeline was\nstarted with, and the ticket, work no more.",
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "action": {
-            "type": "string",
-            "title": "Action"
-          },
-          "targets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Targets"
-          },
-          "state": {
-            "type": "string",
-            "title": "State"
+            "title": "Action",
+            "type": "string"
           },
           "changes": {
             "anyOf": [
@@ -1892,9 +569,13 @@
             "title": "Detail"
           },
           "expires_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Expires At"
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
           },
           "run_key": {
             "anyOf": [
@@ -1906,9 +587,19 @@
               }
             ],
             "title": "Run Key"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "action",
@@ -1919,16 +610,28 @@
           "expires_at"
         ],
         "title": "ClaimedRun",
-        "description": "The run this step serves. `run_key` is set for the step that claimed it first, or with an\napply ticket: send it with this step's plan and failure reports. The key a CI pipeline was\nstarted with, and the ticket, work no more."
+        "type": "object"
       },
       "ConnectorOut": {
         "properties": {
           "name": {
-            "type": "string",
-            "title": "Name",
             "examples": [
               "kubernetes"
-            ]
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The package of a plugin connector",
+            "title": "Package"
           },
           "runners": {
             "anyOf": [
@@ -1942,20 +645,8 @@
                 "type": "null"
               }
             ],
-            "title": "Runners",
-            "description": "The Terraform runners enabled; null for other connectors"
-          },
-          "package": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Package",
-            "description": "The package of a plugin connector"
+            "description": "The Terraform runners enabled; null for other connectors",
+            "title": "Runners"
           },
           "version": {
             "anyOf": [
@@ -1969,75 +660,100 @@
             "title": "Version"
           }
         },
-        "type": "object",
         "required": [
           "name"
         ],
-        "title": "ConnectorOut"
+        "title": "ConnectorOut",
+        "type": "object"
       },
       "CredentialOut": {
         "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "kind": {
+            "examples": [
+              "kubeconfig"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "kubeconfig": {
+            "description": "Shown once; Weirkey does not store it.",
+            "title": "Kubeconfig",
+            "type": "string"
+          },
           "request": {
             "$ref": "#/components/schemas/RequestOut"
           },
-          "kind": {
-            "type": "string",
-            "title": "Kind",
-            "examples": [
-              "kubeconfig"
-            ]
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Expires At"
-          },
-          "kubeconfig": {
-            "type": "string",
-            "title": "Kubeconfig",
-            "description": "Shown once; Weirkey does not store it."
-          },
           "resources": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Resources",
             "description": "What the credential can reach. A deployment's pods are named when issued.",
             "examples": [
               [
                 "pod/payments-7d9f8-abcde"
               ]
-            ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Resources",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "request",
           "kind",
           "expires_at",
           "kubeconfig"
         ],
-        "title": "CredentialOut"
+        "title": "CredentialOut",
+        "type": "object"
       },
       "DecisionOutcome": {
-        "type": "string",
         "enum": [
           "allow",
           "require_approval",
           "deny"
         ],
-        "title": "DecisionOutcome"
+        "title": "DecisionOutcome",
+        "type": "string"
       },
       "EvidenceOut": {
         "properties": {
-          "seq": {
-            "type": "integer",
-            "title": "Seq"
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
           },
           "event_type": {
-            "type": "string",
-            "title": "Event Type"
+            "title": "Event Type",
+            "type": "string"
+          },
+          "hash": {
+            "title": "Hash",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "prev_hash": {
+            "title": "Prev Hash",
+            "type": "string"
           },
           "request_id": {
             "anyOf": [
@@ -2050,37 +766,11 @@
             ],
             "title": "Request Id"
           },
-          "actor_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Actor Id"
-          },
-          "payload": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Payload"
-          },
-          "prev_hash": {
-            "type": "string",
-            "title": "Prev Hash"
-          },
-          "hash": {
-            "type": "string",
-            "title": "Hash"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "seq",
           "event_type",
@@ -2091,7 +781,8 @@
           "hash",
           "created_at"
         ],
-        "title": "EvidenceOut"
+        "title": "EvidenceOut",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2099,56 +790,44 @@
             "items": {
               "$ref": "#/components/schemas/ValidationError"
             },
-            "type": "array",
-            "title": "Detail"
+            "title": "Detail",
+            "type": "array"
           }
         },
-        "type": "object",
-        "title": "HTTPValidationError"
+        "title": "HTTPValidationError",
+        "type": "object"
       },
       "OidcConfigOut": {
         "properties": {
-          "issuer": {
-            "type": "string",
-            "title": "Issuer"
-          },
           "client_id": {
-            "type": "string",
-            "title": "Client Id"
+            "title": "Client Id",
+            "type": "string"
+          },
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
           },
           "user_claim": {
-            "type": "string",
-            "title": "User Claim"
+            "title": "User Claim",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "issuer",
           "client_id",
           "user_claim"
         ],
-        "title": "OidcConfigOut"
+        "title": "OidcConfigOut",
+        "type": "object"
       },
       "PlanReport": {
+        "description": "`resource_changes` from `terraform show -json`, without values.",
         "properties": {
-          "run_key": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Run Key",
-            "description": "The run key; required."
-          },
           "commit": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 64
+                "maxLength": 64,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2156,65 +835,78 @@
             ],
             "title": "Commit"
           },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url",
-            "description": "The pipeline job's URL."
-          },
-          "resource_changes": {
-            "items": {
-              "$ref": "#/components/schemas/PlannedResource"
-            },
-            "type": "array",
-            "maxItems": 10000,
-            "title": "Resource Changes"
-          },
           "plan_digest": {
             "anyOf": [
               {
-                "type": "string",
+                "description": "SHA-256 of the saved plan file, in hex.",
                 "pattern": "^[0-9a-f]{64}$",
-                "description": "SHA-256 of the saved plan file, in hex."
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Plan Digest"
+          },
+          "resource_changes": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedResource"
+            },
+            "maxItems": 10000,
+            "title": "Resource Changes",
+            "type": "array"
+          },
+          "run_key": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run key; required.",
+            "title": "Run Key"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pipeline job's URL.",
+            "title": "Url"
           }
         },
-        "type": "object",
         "title": "PlanReport",
-        "description": "`resource_changes` from `terraform show -json`, without values."
+        "type": "object"
       },
       "PlanVerdict": {
+        "description": "Whether the step may apply the plan. If so, `apply_ticket` starts that apply once, for\nthis plan file only; the run key works no more.",
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "action": {
-            "type": "string",
-            "title": "Action"
+            "title": "Action",
+            "type": "string"
           },
-          "targets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Targets"
+          "apply": {
+            "title": "Apply",
+            "type": "boolean"
           },
-          "state": {
-            "type": "string",
-            "title": "State"
+          "apply_ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Ticket"
           },
           "changes": {
             "anyOf": [
@@ -2243,27 +935,26 @@
             "title": "Detail"
           },
           "expires_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Expires At"
+            "title": "Expires At",
+            "type": "string"
           },
-          "apply": {
-            "type": "boolean",
-            "title": "Apply"
+          "id": {
+            "title": "Id",
+            "type": "string"
           },
-          "apply_ticket": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Apply Ticket"
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "action",
@@ -2275,37 +966,37 @@
           "apply"
         ],
         "title": "PlanVerdict",
-        "description": "Whether the step may apply the plan. If so, `apply_ticket` starts that apply once, for\nthis plan file only; the run key works no more."
+        "type": "object"
       },
       "PlannedResource": {
         "properties": {
           "address": {
-            "type": "string",
             "maxLength": 1000,
-            "title": "Address"
+            "title": "Address",
+            "type": "string"
+          },
+          "change": {
+            "$ref": "#/components/schemas/PlannedResourceChange"
           },
           "previous_address": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 1000
+                "maxLength": 1000,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Previous Address"
-          },
-          "change": {
-            "$ref": "#/components/schemas/PlannedResourceChange"
           }
         },
-        "type": "object",
         "required": [
           "address",
           "change"
         ],
-        "title": "PlannedResource"
+        "title": "PlannedResource",
+        "type": "object"
       },
       "PlannedResourceChange": {
         "properties": {
@@ -2313,9 +1004,9 @@
             "items": {
               "type": "string"
             },
-            "type": "array",
             "maxItems": 10,
-            "title": "Actions"
+            "title": "Actions",
+            "type": "array"
           },
           "importing": {
             "anyOf": [
@@ -2330,31 +1021,29 @@
             "title": "Importing"
           }
         },
-        "type": "object",
         "required": [
           "actions"
         ],
-        "title": "PlannedResourceChange"
+        "title": "PlannedResourceChange",
+        "type": "object"
       },
       "PolicyDecisionOut": {
         "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
           "id": {
-            "type": "string",
-            "title": "Id"
+            "title": "Id",
+            "type": "string"
           },
           "outcome": {
             "$ref": "#/components/schemas/DecisionOutcome"
-          },
-          "reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Reasons"
-          },
-          "engine": {
-            "type": "string",
-            "title": "Engine"
           },
           "policy_version": {
             "anyOf": [
@@ -2367,13 +1056,14 @@
             ],
             "title": "Policy Version"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "outcome",
@@ -2382,33 +1072,43 @@
           "policy_version",
           "created_at"
         ],
-        "title": "PolicyDecisionOut"
+        "title": "PolicyDecisionOut",
+        "type": "object"
       },
       "RequestCreate": {
         "properties": {
-          "text": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 4000
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Text"
-          },
           "justification": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 4000
+                "maxLength": 4000,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Justification"
+          },
+          "on_behalf_of_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Behalf Of Id"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "system_id": {
             "anyOf": [
@@ -2421,40 +1121,81 @@
             ],
             "title": "System Id"
           },
-          "scope": {
+          "text": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Scope"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "on_behalf_of_id": {
-            "anyOf": [
-              {
+                "maxLength": 4000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "On Behalf Of Id"
+            "title": "Text"
           }
         },
-        "type": "object",
-        "title": "RequestCreate"
+        "title": "RequestCreate",
+        "type": "object"
       },
       "RequestOut": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOut"
+            },
+            "title": "Approvals",
+            "type": "array"
           },
-          "requester_id": {
-            "type": "string",
-            "title": "Requester Id"
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyDecisionOut"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
           },
           "on_behalf_of_id": {
             "anyOf": [
@@ -2466,6 +1207,13 @@
               }
             ],
             "title": "On Behalf Of Id"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/AIProposalOut"
+            },
+            "title": "Proposals",
+            "type": "array"
           },
           "raw_text": {
             "anyOf": [
@@ -2478,27 +1226,9 @@
             ],
             "title": "Raw Text"
           },
-          "justification": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Justification"
-          },
-          "system_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "System Id"
+          "requester_id": {
+            "title": "Requester Id",
+            "type": "string"
           },
           "scope": {
             "anyOf": [
@@ -2515,63 +1245,23 @@
           "status": {
             "$ref": "#/components/schemas/RequestStatus"
           },
-          "expires_at": {
+          "system_id": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Expires At"
-          },
-          "execution": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+            "title": "System Id"
           },
           "updated_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Updated At"
-          },
-          "proposals": {
-            "items": {
-              "$ref": "#/components/schemas/AIProposalOut"
-            },
-            "type": "array",
-            "title": "Proposals"
-          },
-          "decisions": {
-            "items": {
-              "$ref": "#/components/schemas/PolicyDecisionOut"
-            },
-            "type": "array",
-            "title": "Decisions"
-          },
-          "approvals": {
-            "items": {
-              "$ref": "#/components/schemas/ApprovalOut"
-            },
-            "type": "array",
-            "title": "Approvals"
+            "title": "Updated At",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "requester_id",
@@ -2589,10 +1279,10 @@
           "decisions",
           "approvals"
         ],
-        "title": "RequestOut"
+        "title": "RequestOut",
+        "type": "object"
       },
       "RequestStatus": {
-        "type": "string",
         "enum": [
           "submitted",
           "scoped",
@@ -2605,76 +1295,43 @@
           "expired",
           "cancelled"
         ],
-        "title": "RequestStatus"
+        "title": "RequestStatus",
+        "type": "string"
       },
       "RevokedOut": {
         "properties": {
           "revoked": {
-            "type": "integer",
-            "title": "Revoked"
+            "title": "Revoked",
+            "type": "integer"
           }
         },
-        "type": "object",
         "required": [
           "revoked"
         ],
-        "title": "RevokedOut"
+        "title": "RevokedOut",
+        "type": "object"
       },
       "RunClaim": {
+        "description": "Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.\n\nEither way the step's branch must be the one Weirkey ran the pipeline on.",
         "properties": {
-          "run_id": {
+          "apply_ticket": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 36
+                "maxLength": 100,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Run Id"
-          },
-          "runner": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runner"
-          },
-          "repository": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repository"
-          },
-          "project": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project"
+            "description": "The apply ticket an accepted plan gave, which claims the run again once (Atlantis's apply phase plans again).",
+            "title": "Apply Ticket"
           },
           "branch": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 255
+                "maxLength": 255,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2682,47 +1339,11 @@
             ],
             "title": "Branch"
           },
-          "workspace": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Workspace"
-          },
-          "head_repository": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Head Repository"
-          },
-          "pull_num": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 20
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pull Num"
-          },
           "commit": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 64
+                "maxLength": 64,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2730,57 +1351,112 @@
             ],
             "title": "Commit"
           },
+          "head_repository": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Repository"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "pull_num": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Num"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "run_key": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "maxLength": 100,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Run Key",
-            "description": "The key Weirkey started the pipeline with, which claims the run once, or the run key the claim gave."
+            "description": "The key Weirkey started the pipeline with, which claims the run once, or the run key the claim gave.",
+            "title": "Run Key"
           },
-          "apply_ticket": {
+          "runner": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "maxLength": 32,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Apply Ticket",
-            "description": "The apply ticket an accepted plan gave, which claims the run again once (Atlantis's apply phase plans again)."
+            "title": "Runner"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
-        "type": "object",
         "title": "RunClaim",
-        "description": "Which run a pipeline step serves: its ID (CI), or the Atlantis project it runs in.\n\nEither way the step's branch must be the one Weirkey ran the pipeline on."
+        "type": "object"
       },
       "RunOut": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "action": {
-            "type": "string",
-            "title": "Action"
-          },
-          "targets": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Targets"
-          },
-          "state": {
-            "type": "string",
-            "title": "State"
+            "title": "Action",
+            "type": "string"
           },
           "changes": {
             "anyOf": [
@@ -2809,12 +1485,26 @@
             "title": "Detail"
           },
           "expires_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Expires At"
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "action",
@@ -2824,94 +1514,94 @@
           "detail",
           "expires_at"
         ],
-        "title": "RunOut"
+        "title": "RunOut",
+        "type": "object"
       },
       "Scope": {
+        "description": "A precise, least-privilege description of what is being asked for.",
         "properties": {
           "action": {
-            "type": "string",
-            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$",
-            "title": "Action",
             "examples": [
               "kubernetes.rollout_restart"
-            ]
+            ],
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$",
+            "title": "Action",
+            "type": "string"
+          },
+          "duration_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Duration Seconds",
+            "type": "integer"
+          },
+          "params": {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[A-Za-z][A-Za-z0-9_./-]{0,63}$": {}
+            },
+            "title": "Params",
+            "type": "object"
           },
           "resources": {
-            "items": {
-              "type": "string",
-              "maxLength": 253,
-              "minLength": 1
-            },
-            "type": "array",
-            "maxItems": 50,
-            "minItems": 1,
-            "title": "Resources",
             "examples": [
               [
                 "deployment/payments"
               ]
-            ]
-          },
-          "duration_seconds": {
-            "type": "integer",
-            "exclusiveMinimum": 0.0,
-            "title": "Duration Seconds"
-          },
-          "params": {
-            "patternProperties": {
-              "^[A-Za-z][A-Za-z0-9_./-]{0,63}$": {}
+            ],
+            "items": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
             },
-            "additionalProperties": false,
-            "type": "object",
-            "title": "Params"
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Resources",
+            "type": "array"
           }
         },
-        "type": "object",
         "required": [
           "action",
           "resources",
           "duration_seconds"
         ],
         "title": "Scope",
-        "description": "A precise, least-privilege description of what is being asked for."
+        "type": "object"
       },
       "ScopeUpdate": {
         "properties": {
-          "system_id": {
-            "type": "string",
-            "title": "System Id"
-          },
           "scope": {
             "$ref": "#/components/schemas/Scope"
+          },
+          "system_id": {
+            "title": "System Id",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "system_id",
           "scope"
         ],
-        "title": "ScopeUpdate"
+        "title": "ScopeUpdate",
+        "type": "object"
       },
       "StepResult": {
         "properties": {
-          "run_key": {
+          "apply_token": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "maxLength": 100,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Run Key",
-            "description": "The run key; required."
+            "title": "Apply Token"
           },
           "commit": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 64
+                "maxLength": 64,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2919,15 +1609,11 @@
             ],
             "title": "Commit"
           },
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
           "detail": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 2000
+                "maxLength": 2000,
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2935,97 +1621,101 @@
             ],
             "title": "Detail"
           },
-          "apply_token": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "run_key": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 100
+                "maxLength": 100,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Apply Token"
+            "description": "The run key; required.",
+            "title": "Run Key"
           }
         },
-        "type": "object",
         "required": [
           "ok"
         ],
-        "title": "StepResult"
+        "title": "StepResult",
+        "type": "object"
       },
       "SystemCreate": {
         "properties": {
-          "name": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "kind": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Kind",
-            "examples": [
-              "kubernetes",
-              "terraform"
-            ]
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
           },
           "environment": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Environment",
             "examples": [
               "staging",
               "production"
-            ]
+            ],
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Environment",
+            "type": "string"
           },
-          "config": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+          "kind": {
+            "examples": [
+              "kubernetes",
+              "terraform"
+            ],
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "name",
           "kind",
           "environment"
         ],
-        "title": "SystemCreate"
+        "title": "SystemCreate",
+        "type": "object"
       },
       "SystemOut": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          },
-          "environment": {
-            "type": "string",
-            "title": "Environment"
-          },
           "config": {
             "additionalProperties": true,
-            "type": "object",
-            "title": "Config"
+            "title": "Config",
+            "type": "object"
           },
           "created_at": {
-            "type": "string",
             "format": "date-time",
-            "title": "Created At"
+            "title": "Created At",
+            "type": "string"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "name",
@@ -3034,36 +1724,55 @@
           "config",
           "created_at"
         ],
-        "title": "SystemOut"
+        "title": "SystemOut",
+        "type": "object"
       },
       "TokenCreate": {
         "properties": {
           "expires_in_days": {
             "anyOf": [
               {
-                "type": "integer",
-                "minimum": 1.0
+                "minimum": 1.0,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Expires In Days",
-            "description": "Defaults to WEIRKEY_DEFAULT_TOKEN_TTL_DAYS; at most WEIRKEY_MAX_TOKEN_TTL_DAYS."
+            "description": "Defaults to WEIRKEY_DEFAULT_TOKEN_TTL_DAYS; at most WEIRKEY_MAX_TOKEN_TTL_DAYS.",
+            "title": "Expires In Days"
           }
         },
-        "type": "object",
-        "title": "TokenCreate"
+        "title": "TokenCreate",
+        "type": "object"
       },
       "TokenInfo": {
+        "description": "An API token's metadata; the token itself is never shown again.",
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
           "actor_id": {
-            "type": "string",
-            "title": "Actor Id"
+            "title": "Actor Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
           },
           "issued_by_id": {
             "anyOf": [
@@ -3087,28 +1796,11 @@
             ],
             "title": "Issued Via External Id"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Expires At"
-          },
           "last_used_at": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -3117,11 +1809,10 @@
             "title": "Last Used At"
           },
           "revoked": {
-            "type": "boolean",
-            "title": "Revoked"
+            "title": "Revoked",
+            "type": "boolean"
           }
         },
-        "type": "object",
         "required": [
           "id",
           "actor_id",
@@ -3133,36 +1824,43 @@
           "revoked"
         ],
         "title": "TokenInfo",
-        "description": "An API token's metadata; the token itself is never shown again."
+        "type": "object"
       },
       "TokenOut": {
         "properties": {
-          "token": {
-            "type": "string",
-            "title": "Token"
-          },
           "expires_at": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Expires At"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "token",
           "expires_at"
         ],
-        "title": "TokenOut"
+        "title": "TokenOut",
+        "type": "object"
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -3174,42 +1872,42 @@
                 }
               ]
             },
-            "type": "array",
-            "title": "Location"
+            "title": "Location",
+            "type": "array"
           },
           "msg": {
-            "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "type": "string"
           },
           "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
+            "title": "Error Type",
+            "type": "string"
           }
         },
-        "type": "object",
         "required": [
           "loc",
           "msg",
           "type"
         ],
-        "title": "ValidationError"
+        "title": "ValidationError",
+        "type": "object"
       },
       "VerifyOut": {
         "properties": {
-          "valid": {
-            "type": "boolean",
-            "title": "Valid"
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
           },
           "events_checked": {
-            "type": "integer",
-            "title": "Events Checked"
+            "title": "Events Checked",
+            "type": "integer"
           },
           "first_invalid_seq": {
             "anyOf": [
@@ -3222,23 +1920,15 @@
             ],
             "title": "First Invalid Seq"
           },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
           "keyed": {
-            "type": "boolean",
-            "title": "Keyed"
+            "title": "Keyed",
+            "type": "boolean"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
           }
         },
-        "type": "object",
         "required": [
           "valid",
           "events_checked",
@@ -3246,13 +1936,1323 @@
           "error",
           "keyed"
         ],
-        "title": "VerifyOut"
+        "title": "VerifyOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Weirkey",
+    "version": "0.5.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "healthz_healthz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Healthz Healthz Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Healthz",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/v1/actors": {
+      "get": {
+        "operationId": "list_actors_v1_actors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActorOut"
+                  },
+                  "title": "Response List Actors V1 Actors Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Actors",
+        "tags": [
+          "actors"
+        ]
+      },
+      "post": {
+        "operationId": "create_actor_v1_actors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActorCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorWithToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Actor",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/actors/me": {
+      "get": {
+        "operationId": "me_v1_actors_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Me",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/actors/me/tokens": {
+      "get": {
+        "operationId": "my_tokens_v1_actors_me_tokens_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenInfo"
+                  },
+                  "title": "Response My Tokens V1 Actors Me Tokens Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
+      "post": {
+        "description": "Replace every token you hold with a new one.\n\nThe new token keeps the issuer and sign-in of the one used to rotate: whoever minted your\ntoken could have rotated it too, so rotating never makes it count as independently yours.\nAn enrolled token stays enrolled, so turning enrolled tokens off still revokes it.",
+        "operationId": "rotate_my_token_v1_actors_me_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rotate My Token",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/actors/{actor_id}": {
+      "patch": {
+        "operationId": "update_actor_v1_actors__actor_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActorUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Actor",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/actors/{actor_id}/tokens": {
+      "delete": {
+        "operationId": "revoke_actor_tokens_v1_actors__actor_id__tokens_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Actor Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
+      "get": {
+        "operationId": "list_tokens_v1_actors__actor_id__tokens_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenInfo"
+                  },
+                  "title": "Response List Tokens V1 Actors  Actor Id  Tokens Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Tokens",
+        "tags": [
+          "actors"
+        ]
+      },
+      "post": {
+        "operationId": "create_token_v1_actors__actor_id__tokens_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "actor_id",
+            "required": true,
+            "schema": {
+              "title": "Actor Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TokenCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Token",
+        "tags": [
+          "actors"
+        ]
+      }
+    },
+    "/v1/auth/config": {
+      "get": {
+        "description": "How people can sign in. Needs no token, so `weirkey login` can find the provider.",
+        "operationId": "auth_config_v1_auth_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Auth Config",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/connectors": {
+      "get": {
+        "description": "The connectors this server has enabled: the system kinds it can carry out requests for.\n\nAdmins only: it names the plugin packages and versions installed.",
+        "operationId": "list_connectors_v1_connectors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectorOut"
+                  },
+                  "title": "Response List Connectors V1 Connectors Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Connectors",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/v1/evidence": {
+      "get": {
+        "operationId": "list_evidence_v1_evidence_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Request Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvidenceOut"
+                  },
+                  "title": "Response List Evidence V1 Evidence Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Evidence",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/v1/evidence/verify": {
+      "get": {
+        "operationId": "verify_v1_evidence_verify_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/v1/requests": {
+      "get": {
+        "operationId": "list_requests_v1_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RequestStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only requests you made or that are for you",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only requests you made or that are for you",
+              "title": "Mine",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RequestOut"
+                  },
+                  "title": "Response List Requests V1 Requests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Requests",
+        "tags": [
+          "requests"
+        ]
+      },
+      "post": {
+        "operationId": "submit_request_v1_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Request",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}": {
+      "get": {
+        "operationId": "get_request_v1_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Request",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}/approvals": {
+      "post": {
+        "operationId": "approve_v1_requests__request_id__approvals_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}/cancel": {
+      "post": {
+        "operationId": "cancel_v1_requests__request_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}/credentials": {
+      "post": {
+        "operationId": "issue_credentials_v1_requests__request_id__credentials_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Issue Credentials",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}/execute": {
+      "post": {
+        "description": "Have Weirkey make the approved change itself (restart, scale). No credentials are issued.",
+        "operationId": "execute_v1_requests__request_id__execute_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/requests/{request_id}/scope": {
+      "post": {
+        "operationId": "set_scope_v1_requests__request_id__scope_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScopeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Scope",
+        "tags": [
+          "requests"
+        ]
+      }
+    },
+    "/v1/systems": {
+      "get": {
+        "operationId": "list_systems_v1_systems_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SystemOut"
+                  },
+                  "title": "Response List Systems V1 Systems Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Systems",
+        "tags": [
+          "systems"
+        ]
+      },
+      "post": {
+        "operationId": "create_system_v1_systems_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create System",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/v1/terraform/runs/claim": {
+      "post": {
+        "operationId": "claim_v1_terraform_runs_claim_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimedRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Claim",
+        "tags": [
+          "terraform"
+        ]
+      }
+    },
+    "/v1/terraform/runs/{run_id}/apply": {
+      "post": {
+        "operationId": "start_apply_v1_terraform_runs__run_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Apply",
+        "tags": [
+          "terraform"
+        ]
+      }
+    },
+    "/v1/terraform/runs/{run_id}/plan": {
+      "post": {
+        "operationId": "report_plan_v1_terraform_runs__run_id__plan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanVerdict"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Plan",
+        "tags": [
+          "terraform"
+        ]
+      }
+    },
+    "/v1/terraform/runs/{run_id}/result": {
+      "post": {
+        "operationId": "report_result_v1_terraform_runs__run_id__result_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Result",
+        "tags": [
+          "terraform"
+        ]
       }
     }
   }
