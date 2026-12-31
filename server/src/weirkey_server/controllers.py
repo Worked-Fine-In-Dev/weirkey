@@ -179,7 +179,7 @@ class ControllerExecutor:
             isinstance(k, str) and isinstance(v, str) for k, v in annotations.items()
         ):
             raise InvalidInputError("config.annotations must map strings to strings")
-        managed_labels = _parse_managed_labels(cfg.get("managed_labels"))
+        managed_labels = parse_managed_labels(cfg.get("managed_labels"))
         defaults = sorted(set(self.explicit_annotations) - set(annotations))
         annotations = {**self.explicit_annotations, **annotations}
         wait = cfg.get("wait_seconds", DEFAULT_WAIT_SECONDS)
@@ -519,7 +519,7 @@ def _valid_k8s_label_key(key: str) -> bool:
     return bool(_K8S_LABEL_NAME.fullmatch(name))
 
 
-def _parse_managed_labels(raw: Any) -> dict[str, str]:
+def parse_managed_labels(raw: Any) -> dict[str, str]:
     if raw is None:
         return dict(MANAGED_BY)
     if (
