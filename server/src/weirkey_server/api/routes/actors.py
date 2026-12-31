@@ -146,6 +146,7 @@ def update_actor(
     # Locked so a concurrent relink can't pair one admin's external_id with another's attribution.
     actor = _get(session, actor_id, for_update=True)
     previous_sign_in = actor.external_id
+    previous_owner_id = actor.owner_id
     changes = body.model_dump(exclude_unset=True)
     linking = bool(changes.get("external_id"))
     if linking and is_bootstrap_admin(session, actor):
@@ -177,6 +178,12 @@ def update_actor(
     payload: dict[str, object] = {"actor": actor.id, "changes": changes}
     if previous_sign_in is not None and actor.external_id != previous_sign_in:
         payload["sign_in_tokens_revoked"] = revoke_sign_in_tokens(session, previous_sign_in)
+    if (
+        actor.kind is ActorKind.AGENT
+        and previous_owner_id is not None
+        and actor.owner_id != previous_owner_id
+    ):
+        payload["owner_tokens_revoked"] = revoke_tokens(session, actor)
     if actor.disabled:
         revoke_tokens(session, actor)
         # Its agents act on its behalf, so they lose their tokens with it.

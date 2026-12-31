@@ -358,3 +358,40 @@ def test_workload_oidc_config_validation() -> None:
     ]:
         with pytest.raises(ValueError):
             WorkloadOidcAuth.from_json(bad)
+
+
+def test_shared_issuer_workload_discovery_failure_still_allows_cached_human_oidc(
+    settings: Settings,
+) -> None:
+    def failing(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("workload discovery unreachable")
+
+    shared = "https://shared.example.com"
+    human_oidc = OidcAuth(shared, "0oa-weirkey", jwks=StaticJWKS(KEY_A))
+    human_oidc._doc = {"issuer": shared}
+    workload_oidc = WorkloadOidcAuth(
+        [
+            WorkloadOidcProvider(
+                "shared",
+                shared,
+                AUDIENCE,
+                http=httpx.Client(transport=httpx.MockTransport(failing)),
+            )
+        ]
+    )
+    app = create_app(settings, oidc=human_oidc, workload_oidc=workload_oidc)
+    Base.metadata.drop_all(app.state.engine)
+    Base.metadata.create_all(app.state.engine)
+    with app.state.session_factory() as s:
+        seed_root_admin(s)
+    try:
+        with TestClient(app) as client:
+            client.headers["Authorization"] = f"Bearer {ADMIN_TOKEN}"
+            jane = client.post("/v1/actors", json={"kind": "human", "name": "jane"}).json()
+            client.patch(f"/v1/actors/{jane['id']}", json={"external_id": "oidc:00u-jane"})
+            human_jwt = make_jwt(issuer=shared, sub="00u-jane", aud="0oa-weirkey", key=KEY_A)
+            r = client.get("/v1/actors/me", headers=auth(human_jwt))
+            assert r.status_code == 200
+            assert r.json()["id"] == jane["id"]
+    finally:
+        Base.metadata.drop_all(app.state.engine)

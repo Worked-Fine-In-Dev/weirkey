@@ -362,13 +362,20 @@ class ControllerExecutor:
             content = _build_content
         managed = plan.get("managed_labels") or MANAGED_BY
         verb = "apply" if apply else "delete"
+
+        def _owned(found: str) -> bool:
+            if not gitops.ours(found, managed):
+                return False
+            self._check_existing(ref, json.loads(found), plan)
+            return True
+
         commit, existed = self._git.change(
             cfg["repo"],
             cfg["branch"],
             path,
             content,
             f"weirkey: {verb} {ref} in {ns}\n\nWeirkey request {plan['request_id']}",
-            lambda found: gitops.ours(found, managed),
+            _owned,
         )
         result: dict[str, Any] = {"commit": commit, "path": path}
         if not apply and current is None and not existed:
@@ -647,10 +654,18 @@ class AsoExecutor(ControllerExecutor):
         its owner is an object in the request's namespace, its Azure name is the object's name,
         and any other ARM ID lies in a scope the system's admin allows."""
         plan = super().plan(grant)
+        cfg = grant.system_config
+        scopes = cfg.get("arm_scopes") or []
+        if not isinstance(scopes, list) or not all(_arm_scope(s) for s in scopes):
+            raise InvalidInputError(
+                "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
+            )
+        plan["arm_scopes"] = scopes
+        if cfg.get("allow_azure_name") is True:
+            plan["allow_azure_name"] = True
         spec = plan.get("spec")
         if spec is None:
             return plan
-        cfg = grant.system_config
         if "azureName" in spec and cfg.get("allow_azure_name") is not True:
             raise InvalidInputError(
                 f"spec can't set azureName on {grant.system_name}: the Azure name is the "
@@ -667,11 +682,6 @@ class AsoExecutor(ControllerExecutor):
                 'spec.owner must be {"name": ...}, an object in the request\'s namespace; '
                 "an armId could point outside the system"
             )
-        scopes = cfg.get("arm_scopes") or []
-        if not isinstance(scopes, list) or not all(_arm_scope(s) for s in scopes):
-            raise InvalidInputError(
-                "config.arm_scopes must list ARM IDs, e.g. /subscriptions/<id>/resourceGroups/<rg>"
-            )
         for path, arm_id in _arm_ids(spec, "spec"):
             if not any(_arm_within(arm_id, s) for s in scopes):
                 raise InvalidInputError(
@@ -679,6 +689,27 @@ class AsoExecutor(ControllerExecutor):
                     "(config.arm_scopes)"
                 )
         return plan
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        spec = current.get("spec")
+        if not isinstance(spec, dict):
+            return
+        if "azureName" in spec and plan.get("allow_azure_name") is not True:
+            raise ExecutorError(
+                f"{ref} sets spec.azureName; refusing to change it unless "
+                "config.allow_azure_name is set"
+            )
+        owner = spec.get("owner")
+        if owner is not None and (not isinstance(owner, dict) or "armId" in owner):
+            raise ExecutorError(
+                f"{ref} has spec.owner outside the request's namespace; refusing to change it"
+            )
+        scopes = plan.get("arm_scopes") or []
+        for path, arm_id in _arm_ids(spec, "spec"):
+            if not any(_arm_within(arm_id, s) for s in scopes):
+                raise ExecutorError(
+                    f"{ref} has {path} {arm_id!r} outside config.arm_scopes; refusing to change it"
+                )
 
     def failure(self, conditions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
         # ASO keeps retrying Warning-severity errors; Error means it won't until the spec changes.
@@ -1313,6 +1344,48 @@ class CrossplaneExecutor(ControllerExecutor):
                     "config picks credentials, Compositions, deletion and connection secrets"
                 )
         return plan
+
+    def _check_existing(self, ref: str, current: dict[str, Any], plan: dict[str, Any]) -> None:
+        meta = current.get("metadata") or {}
+        annotations = meta.get("annotations") or {}
+        obj_name = meta.get("name")
+        if "crossplane.io/external-name" in annotations:
+            ext = annotations["crossplane.io/external-name"]
+            if ext != obj_name:
+                raise ExecutorError(
+                    f"{ref} has crossplane.io/external-name={ext!r} (differs from {obj_name!r}); "
+                    "refusing to change it"
+                )
+        spec = current.get("spec")
+        if not isinstance(spec, dict):
+            return
+        if "providerConfigRef" in spec:
+            want = plan.get("provider_config")
+            got = spec["providerConfigRef"]
+            if (
+                want is None
+                or not isinstance(got, dict)
+                or got.get("name") != want["name"]
+                or (got.get("kind") is not None and got.get("kind") != want["kind"])
+            ):
+                raise ExecutorError(
+                    f"{ref} uses a different providerConfigRef than config.provider_config; "
+                    "refusing to change it"
+                )
+        kind_ref = ref.partition("/")[0]
+        want_comp = (plan.get("compositions") or {}).get(kind_ref)
+        for container in (spec, spec.get("crossplane")):
+            if isinstance(container, dict) and "compositionRef" in container:
+                comp_ref = container["compositionRef"]
+                if (
+                    want_comp is None
+                    or not isinstance(comp_ref, dict)
+                    or comp_ref.get("name") != want_comp
+                ):
+                    raise ExecutorError(
+                        f"{ref} uses a different compositionRef than config.compositions; "
+                        "refusing to change it"
+                    )
 
     def _manifest(
         self,

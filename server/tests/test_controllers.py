@@ -2039,3 +2039,131 @@ def test_crossplane_refuses_to_delete_a_paused_object(fake: FakeCluster) -> None
     with pytest.raises(ExecutorError, match="paused"):
         xp_run(fake, lambda obj: None, ["managed"], action="crossplane.delete", params={})
     assert "orders-db" in fake.objects
+
+
+@pytest.mark.parametrize(
+    ("existing_spec", "match"),
+    [
+        ({"azureName": "hidden-prod-rg"}, "azureName"),
+        ({"owner": {"armId": "/subscriptions/other-sub/resourceGroups/other-rg"}}, "spec.owner"),
+        (
+            {
+                "subnetReference": {
+                    "armId": (
+                        "/subscriptions/other-sub/resourceGroups/other-rg"
+                        "/providers/Microsoft.Network/virtualNetworks/v/subnets/s"
+                    )
+                }
+            },
+            "config.arm_scopes",
+        ),
+    ],
+)
+@pytest.mark.parametrize("action", ["azure.apply", "azure.delete"])
+def test_aso_check_existing_refuses_out_of_scope_adopted_objects(
+    fake: FakeCluster, existing_spec: dict[str, Any], match: str, action: str
+) -> None:
+    custom = {"team": "payments"}
+    fake.objects["payments"] = {
+        "metadata": {
+            "name": "payments",
+            "labels": custom,
+            "uid": "u1",
+            "annotations": {"serviceoperator.azure.com/reconcile-policy": "manage"},
+        },
+        "spec": existing_spec,
+    }
+    with pytest.raises(ExecutorError, match=match):
+        aso_run(
+            fake,
+            lambda obj: None,
+            action=action,
+            params={"spec": {"location": "eastus"}} if action == "azure.apply" else {},
+            config={
+                "managed_labels": custom,
+                "arm_scopes": ["/subscriptions/own-sub/resourceGroups/own-rg"],
+            },
+        )
+    assert "payments" in fake.objects
+
+
+@pytest.mark.parametrize(
+    ("existing", "categories", "match"),
+    [
+        (
+            {
+                "metadata": {
+                    "name": "orders-db",
+                    "labels": {"team": "payments"},
+                    "uid": "u1",
+                    "annotations": {"crossplane.io/external-name": "other-cloud-db"},
+                },
+                "spec": {},
+            },
+            ["managed"],
+            "external-name",
+        ),
+        (
+            {
+                "metadata": {"name": "orders-db", "labels": {"team": "payments"}, "uid": "u1"},
+                "spec": {"providerConfigRef": {"kind": "ClusterProviderConfig", "name": "other"}},
+            },
+            ["managed"],
+            "providerConfigRef",
+        ),
+        (
+            {
+                "metadata": {"name": "orders-db", "labels": {"team": "payments"}, "uid": "u1"},
+                "spec": {"crossplane": {"compositionRef": {"name": "other-comp"}}},
+            },
+            ["composite"],
+            "compositionRef",
+        ),
+        (
+            {
+                "metadata": {"name": "orders-db", "labels": {"team": "payments"}, "uid": "u1"},
+                "spec": {"compositionRef": {"name": "other-comp"}},
+            },
+            ["claim"],
+            "compositionRef",
+        ),
+    ],
+)
+def test_crossplane_check_existing_refuses_mismatched_adopted_objects(
+    fake: FakeCluster, existing: dict[str, Any], categories: list[str], match: str
+) -> None:
+    fake.objects["orders-db"] = existing
+    with pytest.raises(ExecutorError, match=match):
+        xp_run(fake, lambda obj: None, categories, managed_labels={"team": "payments"})
+
+
+def test_crossplane_check_existing_allows_matching_external_name(fake: FakeCluster) -> None:
+    fake.objects["orders-db"] = {
+        "metadata": {
+            "name": "orders-db",
+            "labels": {"team": "payments"},
+            "uid": "u1",
+            "generation": 1,
+            "resourceVersion": "1",
+            "annotations": {"crossplane.io/external-name": "orders-db"},
+        },
+        "spec": {"providerConfigRef": {"kind": "ProviderConfig", "name": "aws-staging"}},
+    }
+
+    def _xp_ready(obj: dict[str, Any]) -> None:
+        gen = obj["metadata"]["generation"]
+        obj["status"] = {
+            "conditions": [
+                {"type": "Ready", "status": "True", "observedGeneration": gen},
+                {"type": "Synced", "status": "True", "observedGeneration": gen},
+            ]
+        }
+
+    out = xp_run(
+        fake,
+        _xp_ready,
+        ["managed"],
+        managed_labels={"team": "payments"},
+        provider_config={"kind": "ProviderConfig", "name": "aws-staging"},
+    )
+    assert out["resources"][f"{PG}/orders-db"]["ready"] is True
