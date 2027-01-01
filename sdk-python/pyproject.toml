@@ -22,7 +22,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27",
-    "typer>=0.29.4",
+    "typer>=0.29.5",
 ]
 
 [project.optional-dependencies]
